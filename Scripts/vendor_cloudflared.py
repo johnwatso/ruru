@@ -3,11 +3,11 @@
 from pathlib import Path
 import hashlib, io, subprocess, tarfile, tempfile, urllib.request
 
-VERSION = '2026.9.3'
+VERSION = '2026.10.7'
 # GitHub release asset SHA-256 digests from Cloudflare's release API.
 DIGESTS = {
-    'amd64': 'd1155d0837487f261183b15c1eab6c4ebcad9dc49b94675f1524c3564cea3977',
-    'arm64': '587c2cfb1c230fe36c7fa7727da78be459dae028cabe8c001291999350f07095',
+    'amd64': '02f3edfd87684dd5b705607688e4eb4b323f6e777b81e7b3a85af556aa356848',
+    'arm64': '3586ccf397e98e5f437e60e7c307ca6ac463e110580503af8bb8e6f9ebf831bd',
 }
 root = Path(__file__).resolve().parents[1]
 resources = root / 'Resources'

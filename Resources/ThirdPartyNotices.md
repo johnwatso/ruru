@@ -51,9 +51,9 @@ the MIT license reproduced above. Ruru keeps its own feeds and authority lifecyc
 
 ## cloudflared
 
-The application includes the official Cloudflare connector, version 2026.9.3,
+The application includes the official Cloudflare connector, version 2026.10.7,
 assembled from the upstream Intel and Apple silicon macOS release archives.
-Source and release: https://github.com/cloudflare/cloudflared/releases/tag/2026.9.3
+Source and release: https://github.com/cloudflare/cloudflared/releases/tag/2026.10.7
 
 Copyright Cloudflare, Inc. Licensed under the Apache License, Version 2.0.
 The upstream license is reproduced in cloudflared-LICENSE.txt beside this notice.

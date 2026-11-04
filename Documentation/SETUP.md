@@ -135,7 +135,7 @@ and enter its URL in **Internet Access → Connection Settings…**. If the endp
 must permit authenticated machine requests rather than require an interactive
 browser sign-in.
 
-The app bundles official `cloudflared` **2026.9.3** for Intel and Apple silicon,
+The app bundles official `cloudflared` **2026.10.7** for Intel and Apple silicon,
 with a Sequoia-compatible minimum OS. `Scripts/vendor_cloudflared.py` downloads
 both pinned upstream archives, verifies their GitHub release SHA-256 digests,
 and assembles/signs the universal helper. The build does not download the

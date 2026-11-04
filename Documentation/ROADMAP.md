@@ -1,3 +1,10 @@
+## 2026-11-04 — cloudflared update
+
+- Updated the vendored connector from 2026.9.3 to 2026.10.7 using
+  `Scripts/vendor_cloudflared.py`. Both upstream archive digests were verified,
+  both slices report a minimum of macOS 15, and the arm64 slice was run on this
+  Mac. The Intel slice was not run, and the app was not built or tested with it.
+
 # Development log and next steps
 
 ## 2026-10-24 — App icon refresh
