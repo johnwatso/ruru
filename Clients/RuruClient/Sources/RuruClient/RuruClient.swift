@@ -103,6 +103,43 @@ public struct RuruServiceDescription: Decodable, Sendable, Equatable {
     }
 }
 
+/// A lookup-specific failure, separate from the existing lease error API.
+public enum RuruOwnerLocationError: Error, Equatable, Sendable {
+    case ownerChanged
+}
+
+/// A short-lived discovery hint, never a lease or proof of peer identity.
+public struct RuruOwnerLocation: Sendable, Equatable {
+    public enum State: String, Decodable, Sendable { case located, ownerWithoutLocation, noOwner, recovering, unknown }
+    public enum UnavailableReason: String, Decodable, Sendable { case noReport, stale, noOrigin, unknown }
+    public let version: Int
+    public let clusterID: String
+    public let state: State
+    public let ownerNodeID: String?
+    public let term: Int64?
+    public let origin: URL?
+    public let ageSeconds: Double?
+    public let validForSeconds: Double?
+    /// Conservative local expiry, measured from request start, not response receipt.
+    public let deadline: ContinuousClock.Instant?
+    public let unavailableReason: UnavailableReason?
+    public let nodeBoundReport: Bool?
+    public var isUsable: Bool { deadline.map { ContinuousClock.now < $0 } ?? false }
+}
+
+private struct OwnerLocationWire: Decodable {
+    let version: Int
+    let clusterID: String
+    let state: String
+    let ownerNodeID: String?
+    let term: Int64?
+    let origin: String?
+    let ageSeconds: Double?
+    let validForSeconds: Double?
+    let unavailableReason: String?
+    let nodeBoundReport: Bool?
+}
+
 /// A credential issued by `RuruLeaseClient.rotateCredential()`.
 public struct RuruRotatedCredential: Sendable, Equatable {
     /// The new bearer token. Save it to Keychain before using it, then make a client with it.
@@ -177,6 +214,46 @@ public actor RuruLeaseClient {
     /// Gives up ownership so another server can take over without waiting.
     public func release(_ lease: RuruLease) async throws {
         _ = try await send("/v1/lease/release", body: request(term: lease.term))
+    }
+
+    /// Looks up the current owner's reported origin. Discover `ownerLocation` first.
+    /// The caller must authenticate the peer and bound caching by the returned lifetime.
+    public func ownerLocation() async throws -> RuruOwnerLocation {
+        let sent = ContinuousClock.now
+        let data: Data
+        do { data = try await send("/v1/participants/owner-location", body: nil) }
+        catch RuruError.server(status: 409, code: "owner_changed") { throw RuruOwnerLocationError.ownerChanged }
+        let wire: OwnerLocationWire
+        do { wire = try JSONDecoder().decode(OwnerLocationWire.self, from: data) }
+        catch { throw RuruError.server(status: 200, code: "invalid_response") }
+        let invalid = RuruError.server(status: 200, code: "invalid_response")
+        guard wire.version == 1, wire.clusterID == configuration.clusterID else { throw invalid }
+        let state = RuruOwnerLocation.State(rawValue: wire.state) ?? .unknown
+        let reason = wire.unavailableReason.map { RuruOwnerLocation.UnavailableReason(rawValue: $0) ?? .unknown }
+        var origin: URL?
+        var deadline: ContinuousClock.Instant?
+        if state == .located {
+            guard let id = wire.ownerNodeID, !id.isEmpty, let term = wire.term, term > 0,
+                  let raw = wire.origin, let parts = URLComponents(string: raw),
+                  parts.scheme?.lowercased() == "https", parts.host?.isEmpty == false,
+                  parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+                  parts.path.isEmpty || parts.path == "/", let parsed = parts.url,
+                  let age = wire.ageSeconds, age.isFinite, age >= 0,
+                  let validity = wire.validForSeconds, validity.isFinite, validity > 0,
+                  wire.nodeBoundReport != nil, reason == nil else { throw invalid }
+            origin = parsed
+            deadline = sent + .seconds(min(validity, 45))
+        } else if state == .ownerWithoutLocation {
+            guard let id = wire.ownerNodeID, !id.isEmpty, let term = wire.term, term > 0,
+                  reason != nil, wire.origin == nil, wire.validForSeconds == nil else { throw invalid }
+        } else if state == .noOwner || state == .recovering {
+            guard wire.ownerNodeID == nil, wire.term == nil, wire.origin == nil,
+                  wire.validForSeconds == nil, reason == nil else { throw invalid }
+        }
+        return RuruOwnerLocation(version: wire.version, clusterID: wire.clusterID, state: state,
+                                 ownerNodeID: wire.ownerNodeID, term: wire.term, origin: origin,
+                                 ageSeconds: wire.ageSeconds, validForSeconds: wire.validForSeconds,
+                                 deadline: deadline, unavailableReason: reason, nodeBoundReport: wire.nodeBoundReport)
     }
 
     /// The service's capabilities, lease length and current state.

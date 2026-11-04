@@ -5,7 +5,57 @@
   both slices report a minimum of macOS 15, and the arm64 slice was run on this
   Mac. The Intel slice was not run, and the app was not built or tested with it.
 
+## 2026-11-04 — Two-Mac colocated authority (design under revision)
+
+- Support Ruru running on the same Mac as a SwiftBot standby, with the other
+  SwiftBot reaching that single authority across a WAN without port forwarding.
+  John requires A to remain online if B loses power. The design for meeting that requirement with clear labelling is unresolved and not implemented or validated.
+- Pair each SwiftBot independently. Present one canonical authority identity
+  across all routes; today's SwiftBot fingerprint compares cluster ID and host,
+  so mixing a loopback URL on the standby with a public URL on the Primary can
+  trigger a mismatch. Do not assume URL equivalence proves authority identity.
+- Current lease semantics: losing B also loses Ruru, and the current owner must
+  stop at its confirmed deadline. This does not meet John's requirement that A
+  stay online after B loses power. Investigate an independent, durable lease
+  authority reachable across both WANs, or explicitly evaluate a weaker mode
+  with unbounded split-brain risk; neither is implemented or approved. Do not
+  automatically start a second independent authority on A.
+- Design advance notice when authority renewal fails while the owner's lease
+  remains valid, and local notification when output stops. Alerts must never
+  extend the deadline or perform an unfenced bot action.
+- Test independent tunnel failures, including the colocated SwiftBot reaching
+  Ruru via its shared public address, and both apps' tunnels running together.
+  Assess a secure local route with a canonical authority identity separately.
+- Measure lease-length and restart-quarantine tradeoffs; show replication and
+  return-path readiness independently. Preferred-primary and automatic handback
+  should reflect operator policy, never substitute for an ownership grant.
+- Document login/session and awake requirements, and validate the combined host
+  against SwiftBot's macOS requirement as well as Ruru's supported OS versions.
+- Validate tunnel reachability and startup ordering, sleep/wake, standby host
+  loss/recovery, authority restart, partitions and no-double-output across two
+  WANs. Consider an external monitor and authority backup/recovery procedure;
+  restoring old authority state while clients run is unsafe.
+
+## 2026-11-04 — Owner location lookup (in progress)
+
+- Added an optional service-scoped owner-location hint and typed client. The lookup
+  reads the lease twice around fresh presence, bounds its lifetime, and reports
+  report-time credential provenance; it grants no ownership or peer trust.
+- XcodeGen and 15 focused presence, node-token and real-server client tests
+  passed on arm64. This is not deployment validation: lookup load isolation, a Release universal build, Intel execution,
+  and two-WAN SwiftBot integration remain to be tested. No release or deployment.
+
 # Development log and next steps
+
+### 2026-11-03 — Backup enrollment investigation
+
+- SwiftBot credential sync is being updated to preserve each server's independently paired Ruru token. Ruru pairing alone does not enroll a SwiftMesh backup; discovery, credential approval and initial sync still need a complete integration and two-Mac validation.
+
+### 2026-11-02 — Pairing entry point
+
+- Added a Pair Another Server action beside a guarded service’s paired-server list. It opens the existing single-use Ruru pairing flow; it does not set up SwiftBot sync or credentials.
+- SwiftBot onboarding, browser pairing, and authenticated discovery/sync still need a complete Ruru-led workflow and two-Mac validation.
+
 
 ## 2026-10-24 — App icon refresh
 

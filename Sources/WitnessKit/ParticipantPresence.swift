@@ -91,7 +91,7 @@ public actor ParticipantPresence {
     public static let maxNodesPerService = 32
     private var authorization = WitnessAuthorization()
     private var tokens: [String: Data] = [:]
-    private struct Entry { let report: ParticipantReport; let at: Double }
+    private struct Entry { let report: ParticipantReport; let at: Double; let nodeBound: Bool }
     private var entries: [String: [String: Entry]] = [:]
     private let clock: @Sendable () -> Double
 
@@ -142,8 +142,23 @@ public actor ParticipantPresence {
         guard entries[cluster]?[report.nodeID] != nil || (entries[cluster]?.count ?? 0) < Self.maxNodesPerService else {
             return .error("participant_limit", status: 429)
         }
-        entries[cluster, default: [:]][report.nodeID] = Entry(report: report, at: now)
+        entries[cluster, default: [:]][report.nodeID] = Entry(report: report, at: now, nodeBound: identity.nodeID == report.nodeID)
         return LeaseReply(status: 200, body: Data(#"{"version":1,"accepted":true,"freshSeconds":45,"reportAfterSeconds":15}"#.utf8))
+    }
+
+    struct OwnerObservation: Sendable {
+        let age: Double
+        let origin: String?
+        let nodeBound: Bool
+    }
+
+    func ownerObservation(clusterID: String, nodeID: String) -> OwnerObservation? {
+        let now = clock()
+        prune(at: now)
+        guard let entry = entries[clusterID]?[nodeID] else { return nil }
+        return OwnerObservation(age: max(0, now - entry.at),
+                                origin: ParticipantWebUI.normalizedURL(entry.report.webUIURL),
+                                nodeBound: entry.nodeBound)
     }
 
     public func snapshot() -> [ParticipantObservation] {

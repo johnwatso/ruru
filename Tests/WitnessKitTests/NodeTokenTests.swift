@@ -49,6 +49,34 @@ final class NodeTokenTests: XCTestCase {
             nodeTokens: [.init(nodeID: "a", token: alpha), .init(nodeID: "a", token: beta)])]))
     }
 
+    func testOwnerLocationUsesLeaseAndBoundReport() async throws {
+        let router = try router(nodes: [.init(nodeID: "alpha", token: alpha)])
+        let lookup = HTTPRequest(method: "GET", path: "/v1/participants/owner-location",
+                                 headers: ["authorization": "Bearer " + alpha], body: Data())
+        let initial = await router.route(lookup)
+        let initialJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: initial.body) as? [String: Any])
+        XCTAssertEqual(initialJSON["state"] as? String, "noOwner")
+        let grant = await router.route(try lease(alpha, node: "alpha"))
+        XCTAssertEqual(grant.status, 200)
+        let noReport = await router.route(lookup)
+        let missing = try XCTUnwrap(JSONSerialization.jsonObject(with: noReport.body) as? [String: Any])
+        XCTAssertEqual(missing["unavailableReason"] as? String, "noReport")
+        let report = ParticipantReport(clusterID: "bot", nodeID: "alpha", webUIURL: "https://alpha.example.com")
+        let request = HTTPRequest(method: "POST", path: "/v1/participants/report",
+                                  headers: ["authorization": "Bearer " + alpha],
+                                  body: try JSONEncoder().encode(report))
+        let accepted = await router.route(request)
+        XCTAssertEqual(accepted.status, 200)
+        let located = await router.route(lookup)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: located.body) as? [String: Any])
+        XCTAssertEqual(json["state"] as? String, "located")
+        XCTAssertEqual(json["origin"] as? String, "https://alpha.example.com")
+        XCTAssertEqual(json["nodeBoundReport"] as? Bool, true)
+        XCTAssertGreaterThan(try XCTUnwrap(json["validForSeconds"] as? Double), 0)
+        let unauthorized = await router.route(.init(method: "GET", path: lookup.path, headers: [:], body: Data()))
+        XCTAssertEqual(unauthorized.status, 401)
+    }
+
     func testNodeTokenCannotReportForAnotherNode() async throws {
         let router = try router(nodes: [.init(nodeID: "alpha", token: alpha)])
         let body = try JSONSerialization.data(withJSONObject: ["version": 1, "clusterID": "bot", "nodeID": "beta", "role": "standby"])

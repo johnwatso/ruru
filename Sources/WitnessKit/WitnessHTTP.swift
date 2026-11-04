@@ -266,6 +266,8 @@ struct WitnessRouter: Sendable {
     private let policies: [String: WitnessServicePolicy]
     private let leaseSeconds: [String: Double]
     private let rotator: WitnessCredentialRotator?
+    private let lookupClock: @Sendable () -> Double
+    private let lookupObservationHook: @Sendable () async -> Void
 
     init(store: LeaseStore, clusterID: String, token: String, authorityVersion: String? = nil,
          authorityBuild: String? = nil) throws {
@@ -276,8 +278,12 @@ struct WitnessRouter: Sendable {
     init(store: LeaseStore, services: [WitnessServiceCredential], catalogue: CoordinationCatalogue? = nil,
          pairing: PairingDesk? = nil, participants: ParticipantPresence? = nil,
          operationalStatus: OperationalStatusRegistry? = nil, authorityVersion: String? = nil,
-         authorityBuild: String? = nil, rotator: WitnessCredentialRotator? = nil) throws {
+         authorityBuild: String? = nil, rotator: WitnessCredentialRotator? = nil,
+         lookupClock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
+         lookupObservationHook: @escaping @Sendable () async -> Void = {}) throws {
         self.rotator = rotator
+        self.lookupClock = lookupClock
+        self.lookupObservationHook = lookupObservationHook
         authorization = try WitnessAuthorization(services: services)
         self.services = services
         self.store = store
@@ -294,6 +300,9 @@ struct WitnessRouter: Sendable {
     }
 
     func route(_ request: HTTPRequest) async -> LeaseReply {
+        if request.method == "GET", request.path == "/v1/participants/owner-location" {
+            return await ownerLocation(request)
+        }
         if request.path.hasPrefix("/v1/participants/") { return await participants.route(request) }
         if request.path.hasPrefix("/v1/operational-status/") { return await operationalStatus.route(request) }
         if request.path.hasPrefix("/v1/coordination/") { return await catalogue.route(request) }
@@ -358,6 +367,74 @@ struct WitnessRouter: Sendable {
         guard identity.permits(nodeID: payload.nodeID) else { return .error("forbidden_node", status: 403) }
         return await store.apply(action, request: payload,
                                  leaseDuration: leaseSeconds[payload.clusterID] ?? LeaseStore.leaseDuration)
+    }
+}
+
+private struct OwnerLocationResponse: Encodable {
+    let version = 1
+    let clusterID: String
+    let state: String
+    var ownerNodeID: String? = nil
+    var term: Int64? = nil
+    var origin: String? = nil
+    var ageSeconds: Double? = nil
+    var validForSeconds: Double? = nil
+    var unavailableReason: String? = nil
+    var nodeBoundReport: Bool? = nil
+}
+
+extension WitnessRouter {
+    private func ownerLocation(_ request: HTTPRequest) async -> LeaseReply {
+        guard let identity = authorization.identity(for: request.headers["authorization"]) else {
+            return .error("unauthorized", status: 401)
+        }
+        let cluster = identity.clusterID
+        do {
+            for _ in 0..<2 {
+                let started = lookupClock()
+                let first = try await store.status(for: cluster)
+                if first.recoverySeconds > 0 { return locationReply(.init(clusterID: cluster, state: "recovering")) }
+                guard let lease = first.lease, !lease.ownerNodeID.isEmpty, lease.remainingSeconds > 0 else {
+                    return locationReply(.init(clusterID: cluster, state: "noOwner"))
+                }
+                let observation = await participants.ownerObservation(clusterID: cluster, nodeID: lease.ownerNodeID)
+                await lookupObservationHook()
+                let second = try await store.status(for: cluster)
+                guard second.recoverySeconds <= 0, let current = second.lease,
+                      current.ownerNodeID == lease.ownerNodeID, current.term == lease.term,
+                      current.remainingSeconds > 0 else { continue }
+                var result = OwnerLocationResponse(clusterID: cluster, state: "ownerWithoutLocation",
+                                                   ownerNodeID: current.ownerNodeID, term: current.term)
+                guard let observation else {
+                    result.unavailableReason = "noReport"
+                    return locationReply(result)
+                }
+                let elapsed = max(0, lookupClock() - started)
+                let age = observation.age + elapsed
+                result.ageSeconds = age
+                result.nodeBoundReport = observation.nodeBound
+                guard age < ParticipantPresence.freshSeconds else {
+                    result.unavailableReason = "stale"
+                    return locationReply(result)
+                }
+                guard let origin = observation.origin else {
+                    result.unavailableReason = "noOrigin"
+                    return locationReply(result)
+                }
+                let validity = min(ParticipantPresence.freshSeconds - age, current.remainingSeconds - elapsed)
+                guard validity > 0 else { continue }
+                result = OwnerLocationResponse(clusterID: cluster, state: "located", ownerNodeID: current.ownerNodeID,
+                                               term: current.term, origin: origin, ageSeconds: age,
+                                               validForSeconds: validity, nodeBoundReport: observation.nodeBound)
+                return locationReply(result)
+            }
+            return .error("owner_changed", status: 409)
+        } catch { return .error("authority_unavailable", status: 503) }
+    }
+
+    private func locationReply(_ value: OwnerLocationResponse) -> LeaseReply {
+        guard let body = try? JSONEncoder().encode(value) else { return .error("authority_unavailable", status: 503) }
+        return LeaseReply(status: 200, body: body)
     }
 }
 

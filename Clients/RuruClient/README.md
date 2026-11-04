@@ -120,3 +120,12 @@ for capability detection.
 Every RuruClient change must keep its unit suite and Ruru's real-server client
 conformance tests passing. A client release is tagged at the Ruru repository
 root so consuming apps can use a normal SwiftPM version requirement.
+
+### Owner location
+
+Feature-detect `ownerLocation` v1 with `describe()`, then call `ownerLocation()`
+to obtain a service-scoped, short-lived owner/location hint. Authenticate the
+peer independently and check the monotonic `deadline` / `isUsable`;
+a node-bound report only records which credential submitted it. Missing or
+stale location never changes lease eligibility. See
+[the wire contract](../../Documentation/OWNER_LOCATION_PROPOSAL.md).

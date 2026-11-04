@@ -213,7 +213,10 @@ private struct WitnessGuardedServiceDetails: View {
             })
         }
         if !(model.pairedNodes[service.clusterID] ?? []).isEmpty {
-            ConsoleSection(title: "Paired Servers", accessory: { Text("Each has its own token") }, content: {
+            ConsoleSection(title: "Paired Servers", accessory: {
+                Button("Pair Another Server", systemImage: "plus") { connecting = true }
+                    .buttonStyle(.bordered)
+            }, content: {
                 WitnessPairedServerList(service: service)
             })
         }

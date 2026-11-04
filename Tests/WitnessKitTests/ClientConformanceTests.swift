@@ -79,6 +79,28 @@ final class ClientConformanceTests: XCTestCase {
         XCTAssertGreaterThan(successor.term, original.term)
     }
 
+    func testOwnerLocationThroughPublicClient() async throws {
+        let (server, endpoint, _) = try await authority(leaseSeconds: 30)
+        defer { Task { await server.stop() } }
+        let owner = client(endpoint, node: "home"), backup = client(endpoint, node: "backup")
+        let description = try await backup.describe()
+        XCTAssertTrue(description.supports("ownerLocation"))
+        let empty = try await backup.ownerLocation()
+        XCTAssertEqual(empty.state, .noOwner)
+        let lease = try await owner.acquire()
+        try await owner.reportPresence(role: .active, webUIURL: URL(string: "https://home.example.com"))
+        let location = try await backup.ownerLocation()
+        XCTAssertEqual(location.state, .located)
+        XCTAssertEqual(location.ownerNodeID, "home")
+        XCTAssertEqual(location.term, lease.term)
+        XCTAssertEqual(location.origin?.absoluteString, "https://home.example.com")
+        XCTAssertEqual(location.nodeBoundReport, false)
+        XCTAssertGreaterThan(try XCTUnwrap(location.validForSeconds), 0)
+        try await owner.release(lease)
+        let released = try await backup.ownerLocation()
+        XCTAssertEqual(released.state, .noOwner)
+    }
+
     func testStandbyPresenceIsVisibleWithoutChangingOwnerOrTerm() async throws {
         let (server, endpoint, _) = try await authority(leaseSeconds: 30)
         defer { Task { await server.stop() } }

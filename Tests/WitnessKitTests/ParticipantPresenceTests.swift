@@ -38,6 +38,94 @@ final class ParticipantPresenceTests: XCTestCase {
         XCTAssertNil(snapshot.first?.webUIURL, "Omitting the website withdraws the prior address")
     }
 
+    func testOwnerObservationDistinguishesWithdrawalAndStaleness() async throws {
+        let clock = TestClock(0)
+        let presence = ParticipantPresence(clock: clock.now)
+        try await presence.configureServices(services)
+        _ = await presence.route(try request(webUIURL: "https://backup.example.com"))
+        let fresh = await presence.ownerObservation(clusterID: "app", nodeID: "backup")
+        XCTAssertEqual(fresh?.origin, "https://backup.example.com")
+        XCTAssertEqual(fresh?.nodeBound, false)
+        clock.advance(45)
+        let stale = await presence.ownerObservation(clusterID: "app", nodeID: "backup")
+        XCTAssertEqual(stale?.age, 45)
+        _ = await presence.route(try request())
+        let withdrawn = await presence.ownerObservation(clusterID: "app", nodeID: "backup")
+        XCTAssertNil(withdrawn?.origin)
+        XCTAssertEqual(withdrawn?.age, 0)
+    }
+
+    func testOwnerLocationRouterFreshStaleAndNoOrigin() async throws {
+        let clock = TestClock(1)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RuruLocation-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("leases.duckdb"), clock: clock.now)
+        let service = WitnessServiceCredential(clusterID: "app", token: token, leaseSeconds: 300)
+        let presence = ParticipantPresence(clock: clock.now)
+        try await presence.configureServices([service])
+        let router = try WitnessRouter(store: store, services: [service], participants: presence, lookupClock: clock.now)
+        let lookup = HTTPRequest(method: "GET", path: "/v1/participants/owner-location",
+                                 headers: ["authorization": "Bearer " + token], body: Data())
+        let grant = await store.apply(.acquire, request: LeaseRequest(clusterID: "app", nodeID: "backup", term: 0), leaseDuration: 300)
+        XCTAssertEqual(grant.status, 200)
+        func body(_ result: LeaseReply) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: result.body) as? [String: Any])
+        }
+        let absent = try body(await router.route(lookup))
+        XCTAssertEqual(absent["unavailableReason"] as? String, "noReport")
+        _ = await router.route(try request(webUIURL: "https://backup.example.com"))
+        let located = try body(await router.route(lookup))
+        XCTAssertEqual(located["state"] as? String, "located")
+        XCTAssertEqual(located["validForSeconds"] as? Double, 45)
+        clock.advance(45)
+        let stale = try body(await router.route(lookup))
+        XCTAssertEqual(stale["unavailableReason"] as? String, "stale")
+        XCTAssertNil(stale["origin"])
+        _ = await router.route(try request())
+        let withdrawn = try body(await router.route(lookup))
+        XCTAssertEqual(withdrawn["unavailableReason"] as? String, "noOrigin")
+        XCTAssertNil(withdrawn["origin"])
+    }
+
+    func testOwnerLocationShowsRestartQuarantine() async throws {
+        let clock = TestClock(1)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RuruLocationRestart-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("leases.duckdb")
+        var store: LeaseStore? = try LeaseStore(databaseURL: url, clock: clock.now)
+        _ = await store!.apply(.acquire, request: LeaseRequest(clusterID: "app", nodeID: "backup", term: 0))
+        store = nil
+        let restarted = try LeaseStore(databaseURL: url, clock: clock.now)
+        let service = WitnessServiceCredential(clusterID: "app", token: token)
+        let router = try WitnessRouter(store: restarted, services: [service], lookupClock: clock.now)
+        let lookup = HTTPRequest(method: "GET", path: "/v1/participants/owner-location",
+                                 headers: ["authorization": "Bearer " + token], body: Data())
+        let response = await router.route(lookup)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        XCTAssertEqual(json["state"] as? String, "recovering")
+        XCTAssertNil(json["origin"])
+    }
+
+    func testOwnerLocationReturnsConflictWhenOwnerChangesTwice() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RuruLocationRace-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("leases.duckdb"))
+        let service = WitnessServiceCredential(clusterID: "app", token: token)
+        _ = await store.apply(.acquire, request: LeaseRequest(clusterID: "app", nodeID: "a", term: 0))
+        let router = try WitnessRouter(store: store, services: [service], lookupObservationHook: {
+            guard let lease = try? await store.status(for: "app").lease, !lease.ownerNodeID.isEmpty else { return }
+            _ = await store.apply(.release, request: LeaseRequest(clusterID: "app", nodeID: lease.ownerNodeID, term: lease.term))
+            let next = lease.ownerNodeID == "a" ? "b" : "a"
+            _ = await store.apply(.acquire, request: LeaseRequest(clusterID: "app", nodeID: next, term: lease.term))
+        })
+        let lookup = HTTPRequest(method: "GET", path: "/v1/participants/owner-location",
+                                 headers: ["authorization": "Bearer " + token], body: Data())
+        let reply = await router.route(lookup)
+        XCTAssertEqual(reply.status, 409)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: String])
+        XCTAssertEqual(json["error"], "owner_changed")
+    }
+
     func testAuthenticationValidationAndServiceIsolation() async throws {
         let presence = ParticipantPresence()
         try await presence.configureServices(services)

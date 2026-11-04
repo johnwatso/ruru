@@ -97,6 +97,25 @@ final class RuruClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.map(\.url?.path), ["/v1/lease/acquire"])
     }
 
+    func testOwnerLocationValidatesAndMapsErrors() async throws {
+        let valid = #"{"version":1,"clusterID":"bot","state":"located","ownerNodeID":"home","term":4,"origin":"https://home.example.com","ageSeconds":1,"validForSeconds":20,"nodeBoundReport":true}"#
+        StubProtocol.replies = [(200, valid)]
+        let location = try await client().ownerLocation()
+        XCTAssertEqual(location.state, .located)
+        XCTAssertTrue(location.isUsable)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(location.deadline), ContinuousClock.now + .seconds(20))
+        for invalid in [valid.replacingOccurrences(of: "https://", with: "http://"),
+                        valid.replacingOccurrences(of: "\"validForSeconds\":20", with: "\"validForSeconds\":0"),
+                        valid.replacingOccurrences(of: "\"term\":4,", with: "")] {
+            StubProtocol.replies = [(200, invalid)]
+            do { _ = try await client().ownerLocation(); XCTFail("accepted invalid location") }
+            catch { XCTAssertEqual(error as? RuruError, .server(status: 200, code: "invalid_response")) }
+        }
+        StubProtocol.replies = [(409, #"{"error":"owner_changed"}"#)]
+        do { _ = try await client().ownerLocation(); XCTFail("expected owner change") }
+        catch { XCTAssertEqual(error as? RuruOwnerLocationError, .ownerChanged) }
+    }
+
     func testDescribeReportsCapabilities() async throws {
         StubProtocol.replies = [(200, #"{"version":1,"authority":"Ruru","authorityVersion":"0.2.0","authorityBuild":"2026100615","clusterID":"bot","leaseSeconds":60,"recoverySeconds":0,"capabilities":{"lease":{"version":1,"enabled":true},"coordination":{"version":1,"enabled":false}},"lease":null}"#)]
         let description = try await client().describe()
