@@ -12,6 +12,26 @@
   passed with `ruru.icns` and `Assets.car` present. Not checked on a Sequoia or
   Intel Mac, or at menu bar or Finder list sizes.
 
+## 2026-11-08 — ShipHook public key configured
+
+- Set the publisher-supplied shared ShipHook Sparkle public key in `project.yml`
+  and regenerated the Xcode project for Debug and Release. The stable and beta
+  feed URLs remain configured for ruru; ShipHook handles signing and publishing.
+- Updated release, development and architecture documentation to reflect the
+  configured key. Validation: Xcode generation and Release build-setting
+  inspection passed. No app build or live update installation was performed.
+
+## 2026-11-07 — Website restyle
+
+- Restyled `Website/` after the Teitunnel site: neutral light and dark themes
+  that follow the system with a persisted header toggle, Geist and Geist Mono,
+  a sticky blurred header, pill buttons, mono eyebrows, macOS-style window
+  shadows and scroll reveals that respect Reduce Motion. Ruru's purple stays the
+  accent; copy, demo behaviour and class names are unchanged.
+- Validation: checked locally in a browser at 1280px in light and dark and at
+  375px (no horizontal scroll). Not checked in Safari or on the deployed site.
+  App screenshots are dark-only, so they stay dark in the light theme.
+
 ## 2026-11-04 — cloudflared update
 
 - Updated the vendored connector from 2026.9.3 to 2026.10.7 using

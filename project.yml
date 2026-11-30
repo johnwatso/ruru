@@ -98,9 +98,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Configuration/Development.entitlements
         ENABLE_APP_SANDBOX: NO
         SPARKLE_FEED_URL: https://johnwatso.github.io/ruru/appcast.xml
-        # ShipHook owns the private release key. Set its public Ed25519 key here
-        # or through the publishing build's SPARKLE_PUBLIC_ED_KEY override.
-        SPARKLE_PUBLIC_ED_KEY: ""
+        # ShipHook owns the private release key; use its shared public Ed25519 key.
+        SPARKLE_PUBLIC_ED_KEY: "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck="
   WitnessKitTests:
     type: bundle.unit-test
     platform: macOS

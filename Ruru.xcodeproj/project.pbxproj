@@ -980,7 +980,7 @@
 				PRODUCT_NAME = Ruru;
 				SDKROOT = macosx;
 				SPARKLE_FEED_URL = "https://johnwatso.github.io/ruru/appcast.xml";
-				SPARKLE_PUBLIC_ED_KEY = "";
+				SPARKLE_PUBLIC_ED_KEY = "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=";
 			};
 			name = Debug;
 		};
@@ -1027,7 +1027,7 @@
 				PRODUCT_NAME = Ruru;
 				SDKROOT = macosx;
 				SPARKLE_FEED_URL = "https://johnwatso.github.io/ruru/appcast.xml";
-				SPARKLE_PUBLIC_ED_KEY = "";
+				SPARKLE_PUBLIC_ED_KEY = "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=";
 			};
 			name = Release;
 		};

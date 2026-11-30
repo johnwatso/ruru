@@ -300,9 +300,9 @@ is no second polling timer. A separate Ruru preference selects the channel.
 ShipHook owns release signing, publication and appcast items. The stable feed is
 `https://johnwatso.github.io/ruru/appcast.xml`; beta uses `/ruru/beta/appcast.xml`.
 `Website/` holds the public website and source feeds for publishing. The ShipHook
-Ed25519 public key is pending; the build setting `SPARKLE_PUBLIC_ED_KEY` is empty
-and the updater cannot start until a valid public key is embedded. No private
-release key or local signing pipeline is part of this repository.
+Ed25519 public key is configured in `SPARKLE_PUBLIC_ED_KEY`, using the same
+publisher-supplied shared key as SwiftMiner and Squirrel. No private release
+key or local signing pipeline is part of this repository.
 
 Downloaded updates follow Sparkle's normal install-on-quit behavior. Ruru does
 not copy SwiftMiner's mining-specific forced/scheduled restart policy. A requested

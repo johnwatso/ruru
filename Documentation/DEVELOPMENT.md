@@ -94,9 +94,9 @@ Release builds ignore it and always use the configured HTTP URL directly.
 
 `AppUpdater.swift` adapts SwiftMiner's Sparkle integration. ShipHook owns the
 release private key and publishing; this app needs only its public Ed25519 key.
-`SPARKLE_PUBLIC_ED_KEY` is intentionally empty until ShipHook supplies it, so
-development builds show updates as unavailable. Never substitute a developer's
-local key or disable signature validation to make updates appear enabled.
+`SPARKLE_PUBLIC_ED_KEY` contains the publisher-supplied shared ShipHook public
+key, matching SwiftMiner and Squirrel. Never substitute a developer's local key
+or disable signature validation.
 
 Run the read-only built-bundle preflight after building:
 

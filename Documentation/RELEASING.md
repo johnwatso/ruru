@@ -22,14 +22,13 @@ Ruru embeds Sparkle **2.9.5**, matching SwiftMiner, with these publishing inputs
 - `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` come from `project.yml`.
 - Background checks default on; automatic downloads default off.
 
-Before the first release, obtain **only ShipHook's public Ed25519 key** and set
-`SPARKLE_PUBLIC_ED_KEY` in `project.yml`, regenerate the project, and build with
-that exact key. ShipHook can instead supply a build-setting override, provided
-the override is recorded and verified in the shipped app. The source setting is
-intentionally empty until the publisher supplies it; such builds disable updates.
-Do not use a local developer key, copy SwiftMiner's embedded key, or disable
-signature verification. The feed files are empty until ShipHook publishes a real
-release; do not create an enclosure for the local development ZIP.
+`SPARKLE_PUBLIC_ED_KEY` in `project.yml` contains the shared ShipHook public
+Ed25519 key supplied by the publisher, matching SwiftMiner and Squirrel:
+`rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=`. Regenerate the project after
+changing this setting and verify that exact key in the shipped app. ShipHook
+holds the corresponding private key; do not generate a local release key or
+disable signature verification. The feed files are empty until ShipHook
+publishes a real release; do not create an enclosure for the local development ZIP.
 
 ShipHook must sign the **final distributed archive** and include its
 `sparkle:edSignature`, exact byte length, archive URL and shipped bundle build

@@ -2,6 +2,19 @@
 (() => {
   const $ = id => document.getElementById(id);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  document.querySelector('.theme-toggle').addEventListener('click', () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('theme', root.dataset.theme); } catch (e) {}
+  });
+  if (!reducedMotion.matches && 'IntersectionObserver' in window) {
+    document.documentElement.classList.add('motion');
+    const io = new IntersectionObserver(entries => entries.forEach(e => {
+      if (e.isIntersecting) { e.target.dataset.shown = ''; io.unobserve(e.target); }
+    }), {rootMargin: '0px 0px -10% 0px'});
+    document.querySelectorAll('[data-reveal]').forEach(el => io.observe(el));
+  }
   const shell = document.querySelector('.demo-shell');
   const phases = [
     {key:'healthy',duration:4800,title:'Business as usual.',description:'Server A renews its permission while Server B waits.',owner:'Server A',authority:'Keeping watch',message:'One active owner. One ready standby.',a:['active','Active','Running','Handling the workload','Lease renewed. Output enabled.','Ownership granted','TERM 041'],b:['','Standby','Waiting','Ready when needed','Watching for available permission.','No active lease','STANDBY'],pathA:true,pathB:false},
