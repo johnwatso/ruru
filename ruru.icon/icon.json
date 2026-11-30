@@ -1,49 +1,206 @@
 {
-  "fill-specializations" : [
+  "groups": [
     {
-      "value" : {
-        "linear-gradient" : [
-          "display-p3:0.65882,0.80784,0.93333,1.00000",
-          "display-p3:0.40784,0.61176,0.80784,1.00000"
+      "name": "Features",
+      "layers": [
+        {
+          "image-name": "eye-left.svg",
+          "name": "Left Eye",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.22745,0.11373,0.43137,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "eye-right.svg",
+          "name": "Right Eye",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.22745,0.11373,0.43137,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "beak.svg",
+          "name": "Beak",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.22745,0.11373,0.43137,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "Face and Wing",
+      "layers": [
+        {
+          "image-name": "wing.svg",
+          "name": "Wing",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.90196,0.85490,0.94902,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "mask.svg",
+          "name": "Facial Mask",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.98824,0.97647,1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.6
+      },
+      "blur-material": 0.8
+    },
+    {
+      "name": "Body",
+      "layers": [
+        {
+          "image-name": "body.svg",
+          "name": "Body",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.93725,0.89412,0.96863,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.85
+      },
+      "blur-material": 0.8
+    },
+    {
+      "name": "Background",
+      "layers": [
+        {
+          "image-name": "background.svg",
+          "name": "Gradient",
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "lighting": "individual",
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.70588,0.33333,0.94902,1.00000",
+          "display-p3:0.25000,0.78431,1.00000,1.00000"
         ]
       }
     },
     {
-      "appearance" : "dark",
-      "value" : {
-        "linear-gradient" : [
-          "display-p3:0.07843,0.07843,0.09020,1.00000",
-          "display-p3:0.00000,0.00000,0.00000,1.00000"
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.10588,0.12941,0.30196,1.00000",
+          "display-p3:0.00784,0.00784,0.03137,1.00000"
         ]
       }
     }
-  ],
-  "groups" : [
-    {
-      "layers" : [
-        {
-          "image-name" : "ruru-owl.png",
-          "name" : "Ruru Owl",
-          "position" : {
-            "scale" : 0.76,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.3
-      }
-    }
-  ],
-  "supported-platforms" : {
-    "squares" : "shared"
-  }
+  ]
 }

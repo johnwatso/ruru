@@ -1,3 +1,17 @@
+## 2026-11-30 — Frosted owl app icon
+
+- Redrew `ruru.icon` as layered vector SVGs (body, facial mask, wing, eyes,
+  beak) from the Recraft reference. The mask is no longer heart-shaped, and the
+  wing sits clear of it. The owl is larger and is frosted, translucent glass in
+  four groups, which is Icon Composer's limit.
+- Light mode uses a yellow, magenta and cyan gradient background layer, styled
+  after Rex's icon. Dark mode hides that layer and uses a midnight-to-black
+  fill. `ruru-owl.png` was removed, and the README icon was re-exported from
+  the compiled `ruru.icns`.
+- Validation: checked Default, Dark and Mono in Icon Composer; Debug build
+  passed with `ruru.icns` and `Assets.car` present. Not checked on a Sequoia or
+  Intel Mac, or at menu bar or Finder list sizes.
+
 ## 2026-11-04 — cloudflared update
 
 - Updated the vendored connector from 2026.9.3 to 2026.10.7 using
