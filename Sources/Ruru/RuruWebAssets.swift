@@ -102,10 +102,10 @@ enum RuruWebAssets {
     .login-card details{margin-top:18px;text-align:left}
     .login-card summary{cursor:pointer;color:var(--muted);text-align:center}
 
-    .owl{border-radius:22%;background:linear-gradient(160deg,#bc8cf8,#778af7);display:grid;place-items:center;box-shadow:0 4px 12px rgba(80,60,160,.3);overflow:hidden}
-    .owl img{width:82%;height:82%;object-fit:contain;display:block;margin-top:-4%}
-    @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .owl{background:linear-gradient(160deg,#7b4f8d,#4c4789)}}
-    :root[data-theme=dark] .owl{background:linear-gradient(160deg,#7b4f8d,#4c4789)}
+    .owl{border-radius:22%;background:radial-gradient(circle at 100% 0,rgba(255,210,58,.95),transparent 60%),radial-gradient(circle at 0 100%,rgba(61,214,255,.95),transparent 55%),linear-gradient(45deg,#3fc8ff,#b455f2 38%,#ff5f7e 68%,#ffc21a);display:grid;place-items:center;box-shadow:0 4px 12px rgba(80,60,160,.3);overflow:hidden}
+    .owl img{width:100%;height:100%;object-fit:contain;display:block}
+    @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .owl{background:linear-gradient(180deg,#1b214d,#020208)}}
+    :root[data-theme=dark] .owl{background:linear-gradient(180deg,#1b214d,#020208)}
 
     .app{display:grid;grid-template-columns:272px minmax(0,1fr);gap:0;margin:20px;min-height:calc(100vh - 40px);background:var(--panel);border-radius:30px;box-shadow:0 24px 70px rgba(10,10,40,.35);overflow:hidden}
     .sidebar{background:var(--sidebar);padding:24px 16px 16px;display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--line)}

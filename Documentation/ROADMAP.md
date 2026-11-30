@@ -7,7 +7,9 @@
 - Light mode uses a yellow, magenta and cyan gradient background layer, styled
   after Rex's icon. Dark mode hides that layer and uses a midnight-to-black
   fill. `ruru-owl.png` was removed, and the README icon was re-exported from
-  the compiled `ruru.icns`.
+  the compiled `ruru.icns`. The website and the built-in web console use the
+  new owl too; the console's tile follows the same gradient, and dark mode
+  uses midnight.
 - Validation: checked Default, Dark and Mono in Icon Composer; Debug build
   passed with `ruru.icns` and `Assets.car` present. Not checked on a Sequoia or
   Intel Mac, or at menu bar or Finder list sizes.
