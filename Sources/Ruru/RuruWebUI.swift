@@ -347,8 +347,11 @@ actor RuruWebUI {
     /// Discoverable sign-in: the browser offers the passkeys it holds for this
     /// site, so the response is identical whether or not anyone is enrolled and
     /// reveals nothing about operators.
+    private static let maxSessions = 64
+
     private func beginAuthentication(client: String, origin: String) -> WitnessWebResponse {
         guard !isThrottled(client) else { return Self.jsonError("too_many_attempts", status: 429) }
+        recordFailure(client)
         let options = Self.manager(for: origin).beginAuthentication(timeout: .seconds(120), allowCredentials: nil, userVerification: .required)
         return startCeremony(.authentication, email: "", challenge: options.challenge, body: options)
     }
@@ -413,6 +416,10 @@ actor RuruWebUI {
 
     private func createSession(email: String) -> WitnessWebResponse {
         do {
+            if sessions.count >= Self.maxSessions,
+               let oldest = sessions.min(by: { $0.value.expires < $1.value.expires })?.key {
+                sessions.removeValue(forKey: oldest)
+            }
             let id = try Self.randomToken(), csrf = try Self.randomToken()
             sessions[id] = Session(email: email, csrf: csrf, expires: Date().addingTimeInterval(8 * 60 * 60))
             return Self.json(AuthenticationResult(authenticated: true, csrf: csrf),

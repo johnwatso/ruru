@@ -150,7 +150,7 @@ struct WitnessIdentity: Sendable, Equatable {
 }
 
 struct WitnessAuthorization: Sendable {
-    private struct NodeCode: Sendable { let identity: WitnessIdentity; let code: Data }
+    private struct NodeCode: Sendable { let identity: WitnessIdentity; let code: Data; let expires: Date? }
     private let codes: [String: Data]
     private let nodeCodes: [NodeCode]
     private let previousCodes: [String: Data]
@@ -195,11 +195,11 @@ struct WitnessAuthorization: Sendable {
                       node.token.utf8.count >= 32, node.token.utf8.count <= 512,
                       !node.token.contains(where: \.isWhitespace) else { throw WitnessError.invalidConfiguration }
                 nodeCodes.append(NodeCode(identity: WitnessIdentity(clusterID: service.clusterID, nodeID: node.nodeID),
-                                          code: code(node.token)))
+                                          code: code(node.token), expires: nil))
                 if let previous = node.previousToken {
                     guard valid(previous) else { throw WitnessError.invalidConfiguration }
                     previousNodeCodes.append(NodeCode(identity: WitnessIdentity(clusterID: service.clusterID, nodeID: node.nodeID, usedPrevious: true),
-                                                      code: code(previous)))
+                                                      code: code(previous), expires: node.previousExpires))
                 }
             }
         }
@@ -230,9 +230,12 @@ struct WitnessAuthorization: Sendable {
                 matched = WitnessIdentity(clusterID: cluster, nodeID: nil, usedPrevious: true)
             }
         }
+        let now = Date()
         for node in previousNodeCodes {
             if HMAC<SHA256>.isValidAuthenticationCode(node.code, authenticating: Self.authContext, using: suppliedKey) {
-                matched = node.identity
+                if node.expires.map({ $0 > now }) ?? true {
+                    matched = node.identity
+                }
             }
         }
         return matched

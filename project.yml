@@ -14,7 +14,7 @@ settings:
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2026102212"
+    CURRENT_PROJECT_VERSION: "2026121119"
   configs:
     Debug:
       ONLY_ACTIVE_ARCH: YES
@@ -100,6 +100,9 @@ targets:
         SPARKLE_FEED_URL: https://johnwatso.github.io/ruru/appcast.xml
         # ShipHook owns the private release key; use its shared public Ed25519 key.
         SPARKLE_PUBLIC_ED_KEY: "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck="
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Configuration/Distribution.entitlements
   WitnessKitTests:
     type: bundle.unit-test
     platform: macOS

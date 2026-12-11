@@ -123,11 +123,12 @@ public actor PairingDesk {
         prune()
         let now = clock()
         guard failures.count < Self.maxFailuresPerMinute else { return .throttled }
+        guard requests.count < Self.maxRequests else { return .full }
         guard let normalized = Self.normalized(code), let active = codes.removeValue(forKey: normalized) else {
             failures.append(now)
             return .invalid
         }
-        guard requests.count < Self.maxRequests, let id = try? Self.randomID() else { return .full }
+        guard let id = try? Self.randomID() else { return .full }
         requests[id] = Pending(clusterID: active.clusterID, nodeID: nodeID, nodeName: nodeName, created: now)
         return .accepted(id)
     }

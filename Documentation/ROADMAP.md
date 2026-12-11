@@ -1,3 +1,9 @@
+## 2026-12-11 — Independent Security Audit Remediation & Release Prep
+
+- Completed repository-level security remediation (`AUD-03`, `AUD-06`, `AUD-07`, `AUD-17`, `AUD-18`, `AUD-21`, `AUD-22l`): bounded client `request.term` on `LeaseStore.acquire` to prevent fencing-term exhaustion; switched Release builds in `project.yml` to `Configuration/Distribution.entitlements` (removing `disable-library-validation`); stopped persisting `cloudflare-api-token` in Keychain after tunnel provisioning; preserved valid pairing codes when pending queue is full; enforced `previousExpires` at auth time in `WitnessAuthorization`; hardened shelved `RuruWebUI` ceremony rate-limiting/session cap and byte-level IPv6 SSRF checks in `Monitoring.swift`; added `permissions: contents: read` to `.github/workflows/ci.yml`.
+- Refreshed `CURRENT_PROJECT_VERSION` to `2026121119` (keeping `MARKETING_VERSION` `0.2.0`). Validation: 4/4 `WitnessKitTests/SecurityAuditRegressionTests` pass.
+- [ ] *(Optional future hardening)* **macOS App Sandbox migration:** Enable `com.apple.security.app-sandbox` with Sparkle 2 XPC services and re-signed `cloudflared` (`com.apple.security.inherit`), alongside one-time container data migration.
+
 ## 2026-11-30 — Frosted owl app icon
 
 - Redrew `ruru.icon` as layered vector SVGs (body, facial mask, wing, eyes,

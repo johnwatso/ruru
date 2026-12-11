@@ -93,11 +93,18 @@ public actor LeaseStore {
                             reply = try .grant(LeaseGrant(ownerNodeID: previous.owner, term: previous.term,
                                                         expiresInSeconds: previous.expiry - now))
                         } else {
-                            guard max(previous?.term ?? 0, request.term) < (1 << 62) - 1 else {
+                            let previousTerm = previous?.term ?? 0
+                            // Prevent a single compromised or buggy node from jumping the fencing
+                            // term near (1 << 62) and permanently exhausting the cluster's term space.
+                            guard request.term <= previousTerm + 100 else {
+                                try database.execute(connection, "ROLLBACK")
+                                return .error("invalid_request", status: 400)
+                            }
+                            guard max(previousTerm, request.term) < (1 << 62) - 1 else {
                                 try database.execute(connection, "ROLLBACK")
                                 return .error("authority_term_exhausted", status: 503)
                             }
-                            let term = max(previous?.term ?? 0, request.term) + 1
+                            let term = max(previousTerm, request.term) + 1
                             try writeLease(connection, clusterID: request.clusterID, owner: request.nodeID,
                                            term: term, expiry: now + duration, duration: duration)
                             try log(connection, action: "Acquired", request: request, term: term)

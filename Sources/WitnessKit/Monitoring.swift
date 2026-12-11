@@ -166,8 +166,15 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
         let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
         if name.isEmpty || name == "localhost" || name.hasSuffix(".localhost") { return true }
         if name.contains(":") {
-            return name == "::" || name == "::1" || name.hasPrefix("fe80") || name.hasPrefix("::ffff:")
-                || name.hasPrefix("ff")
+            guard let v6 = IPv6Address(name) else { return true }
+            let bytes = Array(v6.rawValue)
+            guard bytes.count == 16 else { return true }
+            // Reserved 0000::/8 (includes ::, ::1, ::ffff:0:0/96, and 00ff::)
+            if bytes[0] == 0x00 { return true }
+            // Link-local (fe80::/10) and multicast (ff00::/8)
+            if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }
+            if bytes[0] == 0xFF { return true }
+            return false
         }
         let octets = name.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
         if octets.count == 4, octets.allSatisfy({ $0 != nil && (0...255).contains($0!) }) {

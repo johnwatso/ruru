@@ -913,7 +913,9 @@ final class WitnessAppModel: ObservableObject {
 
     private func saveProvisionedTunnel(_ result: ProvisionedWitnessTunnel, apiToken: String) throws {
         guard !shuttingDown else { throw CancellationError() }
-        try WitnessKeychain.save(apiToken, account: "cloudflare-api-token")
+        // Do not retain the broad Cloudflare API token after provisioning:
+        // runtime tunnel operation only requires the single-tunnel connector token.
+        try? WitnessKeychain.delete("cloudflare-api-token")
         try WitnessKeychain.save(result.connectorToken, account: "cloudflare-connector-token")
         var saved = configuration
         saved.bindAddress = "127.0.0.1"
