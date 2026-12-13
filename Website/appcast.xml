@@ -1,10 +1,14 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" standalone="yes"?>
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
-  <channel>
-    <title>Ruru</title>
-    <link>https://github.com/johnwatso/ruru/releases</link>
-    <description>Stable Ruru updates published by ShipHook.</description>
-    <language>en</language>
-    <!-- ShipHook owns published items. No release has been published yet. -->
-  </channel>
+    <channel>
+        <title>Ruru</title>
+        <item>
+            <title>0.2.0</title>
+            <pubDate>Sun, 13 Dec 2026 17:41:18 +1300</pubDate>
+            <sparkle:version>2026121314</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/johnwatso/ruru/releases/download/v0.2.0/Ruru-0.2.0.zip" length="75901697" type="application/octet-stream" sparkle:edSignature="N6bGSG9iU0wUTeO38dtb7ctY6wzzYU/v2c6anwkr9rmJEi5gujP3gTKhGYy6UnMHZxRnrCA3MJslkSSh7xz+Bg=="/>
+        </item>
+    </channel>
 </rss>
