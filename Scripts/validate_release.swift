@@ -69,6 +69,9 @@ func verifyLinkedLibraries(_ binary: URL, relative: String, architecture: String
         guard let marker = line.range(of: " (compatibility version") else { continue }
         let name = String(line[..<marker.lowerBound]).trimmingCharacters(in: .whitespaces)
         if name.hasPrefix("/System/Library/") || name.hasPrefix("/usr/lib/") { continue }
+        // Older-deployment SwiftPM dependencies (e.g. DuckDB on Xcode 16 x86_64) link
+        // Apple's system Swift runtime via @rpath/libswift*.dylib, resolved from /usr/lib/swift on macOS 15+.
+        if name.hasPrefix("@rpath/libswift"), name.hasSuffix(".dylib") { continue }
         let candidates = name.hasPrefix("@rpath/")
             ? runpaths.map { $0.appendingPathComponent(String(name.dropFirst(7))) } : expand(name)
         let contained = candidates.contains { candidate in
