@@ -2,7 +2,12 @@ name: Deploy Ruru website
 on:
   push:
     branches: [main]
-    paths: ['Website/**', '.github/workflows/pages.yml']
+    paths:
+      - 'Website/**'
+      - 'docs/appcast.xml'
+      - 'docs/beta/appcast.xml'
+      - 'docs/release-notes/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +25,19 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/configure-pages@v5
+      - name: Merge ShipHook appcast and release notes
+        run: |
+          if [ -f docs/appcast.xml ]; then
+            cp docs/appcast.xml Website/appcast.xml
+          fi
+          if [ -f docs/beta/appcast.xml ]; then
+            mkdir -p Website/beta
+            cp docs/beta/appcast.xml Website/beta/appcast.xml
+          fi
+          if [ -d docs/release-notes ]; then
+            mkdir -p Website/release-notes
+            cp -R docs/release-notes/. Website/release-notes/
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: Website
