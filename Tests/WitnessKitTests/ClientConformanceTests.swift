@@ -181,7 +181,18 @@ final class ClientConformanceTests: XCTestCase {
         let held = try await primary.acquire()
         await first!.0.stop()
         first = nil
-        let (server, endpoint, _) = try await authority(clock: clock.now, url: database)
+        // NWListener cancellation releases its closures asynchronously on its
+        // background queue; allow the previous LeaseStore to deinit its lock.
+        var restarted: (WitnessHTTPServer, URL, URL)?
+        let deadline = ContinuousClock.now + .seconds(2)
+        while restarted == nil {
+            do {
+                restarted = try await authority(clock: clock.now, url: database)
+            } catch WitnessError.alreadyRunning where ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        let (server, endpoint, _) = try XCTUnwrap(restarted)
         defer { Task { await server.stop() } }
         // The loopback fixture receives a new ephemeral port after restart;
         // production clients retain the same public endpoint. Rebuild only the

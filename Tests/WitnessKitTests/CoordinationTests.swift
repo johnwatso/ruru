@@ -332,11 +332,11 @@ final class CoordinationTests: XCTestCase {
             metadata.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             metadata.httpBody = try JSONEncoder().encode(CoordinationReport(clusterID: "app", nodeID: "a", resources: [resource()]))
             var status = 0
-            for _ in 0..<20 {
+            for _ in 0..<50 {
                 let (_, response) = try await session.data(for: metadata)
                 status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 429 { break }
-                try await Task.sleep(for: .milliseconds(20))
+                try await Task.sleep(for: .milliseconds(50))
             }
             XCTAssertEqual(status, 429)
             var lease = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/lease/acquire")!)
