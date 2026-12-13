@@ -50,8 +50,7 @@ final class RuruAlertDelivery {
     func send(_ alert: RuruAlert, to destination: AlertDestination, credentials: Credentials) async -> DeliveryOutcome {
         switch destination {
         case .macOS:
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            if settings.authorizationStatus == .denied {
+            if await Self.notificationAuthorizationStatus() == .denied {
                 return DeliveryOutcome(destination: .macOS, ok: false,
                                        message: "macOS notifications are turned off for Ruru in System Settings → Notifications.")
             }
@@ -77,6 +76,14 @@ final class RuruAlertDelivery {
         // Network problems and rate limits are worth one more try; a rejected webhook is not.
         let transient = error is URLError || message.contains("rate-limiting")
         return DeliveryOutcome(destination: destination, ok: false, message: message, retryable: transient)
+    }
+
+    private nonisolated static func notificationAuthorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
     }
 
     private func notify(_ alert: RuruAlert) async {
