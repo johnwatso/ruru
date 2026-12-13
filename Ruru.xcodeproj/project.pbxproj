@@ -676,6 +676,7 @@
 				D6682B03D75D2C1A127EACDD /* Resources */,
 				8F011A9D2CB54B5B8D0C1C41 /* Frameworks */,
 				465F85834018A2FF9534BFB8 /* Embed Frameworks */,
+				73429432E3A5CE9A3E326E72 /* Sign bundled cloudflared */,
 			);
 			buildRules = (
 			);
@@ -768,6 +769,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		73429432E3A5CE9A3E326E72 /* Sign bundled cloudflared */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Sign bundled cloudflared";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\n[ \"${CODE_SIGNING_ALLOWED:-YES}\" = \"YES\" ] || exit 0\nHELPER=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/cloudflared\"\n[ -f \"$HELPER\" ] || exit 0\nIDENTITY=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:--}}\"\nif [ -z \"$IDENTITY\" ] || [ \"$IDENTITY\" = \"-\" ]; then\n  /usr/bin/codesign --force --sign - --options runtime \"$HELPER\"\nelse\n  /usr/bin/codesign --force --sign \"$IDENTITY\" --options runtime --timestamp \"$HELPER\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		13CA2D9A130AF2DDF72450D1 /* Sources */ = {
@@ -971,6 +994,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = "Configuration/Ruru-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Ruru;
 				INFOPLIST_KEY_CFBundleIconFile = ruru;
@@ -1018,6 +1042,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = "Configuration/Ruru-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Ruru;
 				INFOPLIST_KEY_CFBundleIconFile = ruru;
@@ -1104,7 +1129,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026121119;
+				CURRENT_PROJECT_VERSION = 2026121314;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1267,7 +1292,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026121119;
+				CURRENT_PROJECT_VERSION = 2026121314;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;

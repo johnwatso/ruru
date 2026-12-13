@@ -1,10 +1,10 @@
 # Preparing a release
 
-The planned GitHub repository is **johnwatso/ruru**. **ShipHook owns release
+The GitHub repository is **johnwatso/ruru**. **ShipHook owns release
 signing, notarisation, publishing and appcast items.** We do not own or export
-its private Sparkle signing key. Public assets are not yet published. Version
-**0.2.0** is a development preview; ShipHook provisioning, actual Intel execution,
-target-Mac resource measurements and a complete paired-bot failure drill remain outstanding.
+its private Sparkle signing key. Version **0.2.0** is Ruru's first official
+pre-1.0 release; actual Intel execution, target-Mac resource measurements and a
+complete paired-bot failure drill remain part of ongoing pre-1.0 validation.
 
 ## ShipHook and Sparkle handoff
 
@@ -50,12 +50,11 @@ swift Scripts/validate_release.swift /path/to/Ruru.app
 
 It checks every bundled Mach-O binary, including RuruAlerting, cloudflared and
 Sparkle's nested helpers, for Intel and Apple silicon slices and a macOS minimum
-no later than Sequoia. It checks non-system linked libraries are bundled and
-also runs the Sparkle preflight. Launch the final bundle in isolated preview
-mode too; static dependency checks do not simulate every dyld load path. CI uses
-`--allow-unconfigured` while ShipHook's public key is pending; that development
-exception does not establish distribution readiness. Neither script signs,
-notarises, publishes, or proves a successful update installation.
+no later than Sequoia. It checks non-system linked libraries are bundled,
+verifies `Contents/Resources/cloudflared` carries a hardened runtime signature,
+and also runs the Sparkle preflight. Launch the final bundle in isolated preview
+mode too; static dependency checks do not simulate every dyld load path. Neither
+script signs, notarises, publishes, or proves a successful update installation.
 
 The preflight rejects missing public keys, generated-plist/version drift,
 missing embedded Sparkle and unsigned/malformed published items. It checks
@@ -82,10 +81,13 @@ archive signature. Use `--allow-unconfigured` only for development validation.
 
 ShipHook must configure a Developer ID Application identity and team for the
 app, frameworks and helpers, including Sparkle's nested executables and XPC
-services. Override the app's `CODE_SIGN_ENTITLEMENTS` with
+services. The `Release` configuration in `project.yml` already uses
 `Configuration/Distribution.entitlements`, which omits development
-library-validation relaxation, without removing any
-upstream entitlements needed by Sparkle helpers. The repository's
+library-validation relaxation, without removing any upstream entitlements needed
+by Sparkle helpers. A `Sign bundled cloudflared` build phase signs
+`Contents/Resources/cloudflared` with `EXPANDED_CODE_SIGN_IDENTITY`, hardened
+runtime (`--options runtime`), and `--timestamp` (for Developer ID identities)
+before Xcode seals `Ruru.app`. The repository's
 `Configuration/Development.entitlements` is only for ad-hoc development builds.
 ShipHook signs all embedded code, notarises the distribution and staples the
 ticket. Verify the finished app with `codesign --verify --deep --strict` and

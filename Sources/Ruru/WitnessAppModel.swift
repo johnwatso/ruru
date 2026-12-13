@@ -1933,7 +1933,7 @@ final class WitnessAppModel: ObservableObject {
     }
 
     func approvePairing(_ request: PairingDesk.Request) async throws {
-        guard let service = service(for: request.clusterID), let token = serviceCredentials[request.clusterID] else {
+        guard let service = service(for: request.clusterID), serviceCredentials[request.clusterID] != nil else {
             throw RuruBackup.Failure("This service no longer exists or its credential is unavailable.")
         }
         // Each server gets its own token, bound to the node ID it paired with, so

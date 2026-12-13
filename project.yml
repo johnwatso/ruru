@@ -14,7 +14,7 @@ settings:
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2026121119"
+    CURRENT_PROJECT_VERSION: "2026121314"
   configs:
     Debug:
       ONLY_ACTIVE_ARCH: YES
@@ -76,6 +76,20 @@ targets:
         product: DuckDB
       - package: Sparkle
         product: Sparkle
+    postBuildScripts:
+      - name: Sign bundled cloudflared
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          [ "${CODE_SIGNING_ALLOWED:-YES}" = "YES" ] || exit 0
+          HELPER="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/cloudflared"
+          [ -f "$HELPER" ] || exit 0
+          IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:--}}"
+          if [ -z "$IDENTITY" ] || [ "$IDENTITY" = "-" ]; then
+            /usr/bin/codesign --force --sign - --options runtime "$HELPER"
+          else
+            /usr/bin/codesign --force --sign "$IDENTITY" --options runtime --timestamp "$HELPER"
+          fi
     info:
       path: Configuration/Ruru-Info.plist
       properties:
@@ -95,6 +109,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_LSUIElement: YES
         ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         CODE_SIGN_ENTITLEMENTS: Configuration/Development.entitlements
         ENABLE_APP_SANDBOX: NO
         SPARKLE_FEED_URL: https://johnwatso.github.io/ruru/appcast.xml

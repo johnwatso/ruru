@@ -1,3 +1,15 @@
+## 2026-12-13 — First Official Pre-1.0 Release Prep (0.2.0 / 2026121314) & ShipHook Audit
+
+- Audited Ruru against ShipHook's macOS archive, signing, notarisation, and Sparkle pipeline:
+  - Added a `Sign bundled cloudflared` post-build phase (and `ENABLE_USER_SCRIPT_SANDBOXING: NO`) in `project.yml` so `Contents/Resources/cloudflared` (re-packaged as a universal binary via `lipo`) is signed with `EXPANDED_CODE_SIGN_IDENTITY`, hardened runtime (`--options runtime`), and `--timestamp` (for Developer ID identities) before Xcode seals `Ruru.app`. Previously it retained an ad-hoc non-runtime signature that would fail Apple notarisation.
+  - Extended `Scripts/validate_release.swift` to verify `Contents/Resources/cloudflared` carries a hardened runtime signature.
+  - Fixed `LeaseStoreTests.testTermExhaustionFailsClosedWithoutOverflowOrUnrenewableGrant()` to seed the exhausted term `(1 << 62) - 1` directly in DuckDB instead of attempting a single-request jump blocked by `AUD-06`.
+  - Cleared the unused `token` compiler warning in `Sources/Ruru/WitnessAppModel.swift`.
+  - Removed `--allow-unconfigured` from `.github/workflows/ci.yml` so CI strictly enforces the embedded ShipHook Sparkle public key.
+  - Refreshed `CURRENT_PROJECT_VERSION` to `2026121314` (keeping `MARKETING_VERSION` `0.2.0`), regenerated `Ruru.xcodeproj`, and updated `CHANGELOG.md` and `Documentation/RELEASING.md`.
+- Validation: full Xcode test suite (`WitnessKitTests` + `RuruClientTests`, 0 failures), `RuruClient` SwiftPM tests (14/14), Python lease example tests (4/4), universal Release `xcodebuild archive` (`arm64` + `x86_64`, zero Swift compiler warnings), strict `Scripts/validate_release.swift`, and `codesign --verify --deep --strict` all passed. Confirmed `https://johnwatso.github.io/ruru/appcast.xml` and `/beta/appcast.xml` return HTTP 301 → `https://ruruapp.dev/...` (HTTP 200).
+- Limits: Ruru is not yet registered/enabled in ShipHook Developer on this Mac; actual ShipHook Developer ID signing, notarisation, GitHub Release publishing, live Sparkle update installation, physical Intel/Sequoia execution, and multi-day resource checks remain outside this local prep.
+
 ## 2026-12-11 — Independent Security Audit Remediation & Release Prep
 
 - Completed repository-level security remediation (`AUD-03`, `AUD-06`, `AUD-07`, `AUD-17`, `AUD-18`, `AUD-21`, `AUD-22l`): bounded client `request.term` on `LeaseStore.acquire` to prevent fencing-term exhaustion; switched Release builds in `project.yml` to `Configuration/Distribution.entitlements` (removing `disable-library-validation`); stopped persisting `cloudflare-api-token` in Keychain after tunnel provisioning; preserved valid pairing codes when pending queue is full; enforced `previousExpires` at auth time in `WitnessAuthorization`; hardened shelved `RuruWebUI` ceremony rate-limiting/session cap and byte-level IPv6 SSRF checks in `Monitoring.swift`; added `permissions: contents: read` to `.github/workflows/ci.yml`.

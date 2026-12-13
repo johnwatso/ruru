@@ -49,4 +49,4 @@ jobs:
       - name: Verify all bundled architectures, Sequoia compatibility and update configuration
         run: >
           swift Scripts/validate_release.swift
-          build/DerivedData/Build/Products/Release/Ruru.app --allow-unconfigured
+          build/DerivedData/Build/Products/Release/Ruru.app

@@ -130,6 +130,13 @@ do {
         print("Universal: \(relative)")
     }
     if checked.isEmpty { failures.append("No Mach-O binaries found in app bundle") }
+    let cloudflared = app.appendingPathComponent("Contents/Resources/cloudflared")
+    if FileManager.default.fileExists(atPath: cloudflared.path) {
+        let signInfo = try run("/usr/bin/codesign", ["-dv", cloudflared.path])
+        if signInfo.status != 0 || !signInfo.output.contains("runtime") {
+            failures.append("Contents/Resources/cloudflared: missing hardened runtime code signature")
+        }
+    }
     var sparkleArguments = [root.appendingPathComponent("Scripts/validate_sparkle.swift").path, app.path]
     if arguments.contains("--allow-unconfigured") { sparkleArguments.append("--allow-unconfigured") }
     let sparkle = try run("/usr/bin/swift", sparkleArguments)

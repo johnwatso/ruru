@@ -228,11 +228,24 @@ final class LeaseStoreTests: XCTestCase {
     }
 
     func testTermExhaustionFailsClosedWithoutOverflowOrUnrenewableGrant() async throws {
-        let store = try LeaseStore(databaseURL: location())
-        let refused = await store.apply(.acquire, request: request(term: (1 << 62) - 1))
+        let url = try location()
+        do {
+            let store = try LeaseStore(databaseURL: url)
+            _ = try grant(await store.apply(.acquire, request: request()))
+        }
+        let exhaustedTerm: Int64 = (1 << 62) - 1
+        do {
+            let database = try DuckDBDatabase(url: url)
+            try database.open { connection in
+                try database.execute(connection, "UPDATE leases SET owner = '', term = \(exhaustedTerm), expires = 0 WHERE cluster = 'bot'")
+            }
+        }
+        let store = try LeaseStore(databaseURL: url)
+        let refused = await store.apply(.acquire, request: request(term: 0))
         XCTAssertEqual(refused.status, 503)
         let state = try await store.snapshot()
-        XCTAssertTrue(state.leases.isEmpty)
+        XCTAssertEqual(state.leases.first?.term, exhaustedTerm)
+        XCTAssertEqual(state.leases.first?.ownerNodeID, "")
     }
 
     func testInvalidIDsAndTermsAreRejected() async throws {

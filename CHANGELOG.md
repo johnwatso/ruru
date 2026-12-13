@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.2.0 — Unreleased development preview
+## 0.2.0 — First official pre-1.0 release
 
 - Adds **Alerts**: configurable alert rules with persistent incidents, recovery, cooldowns, quiet hours and flapping control, default rules that follow what you set up, and a native rule builder. Monitoring and Alerts now work without any guarded service, and checks that can't run (no network, Mac asleep) no longer count as outages. Existing notification settings migrate to equivalent rules.
 - Introduces **Ruru**, the new name for SwiftMesh Witness, with the owl app icon.
@@ -19,8 +19,11 @@
 - Adds removal for every service, retaining ownership terms/history and supporting an empty catalog.
 - Adds a saved **Show in Dock** option alongside the background menu bar service.
 - Adds Sparkle 2.9.5, Stable/Beta update channels, background-check and automatic
-  download preferences, and Check for Updates in Settings and both menus.
-  Activation awaits ShipHook's public signing key and published feeds.
+  download preferences, and Check for Updates in Settings and both menus, with
+  ShipHook's Ed25519 public signing key configured.
+- Hardens lease fencing, per-server pairing credentials, Release library
+  validation (`Distribution.entitlements`), IPv6 monitoring SSRF filtering, and
+  bundled `cloudflared` hardened-runtime signing.
 - Aligns Overview with SwiftBot's app-icon summary, adaptive service cards,
   lifecycle controls, Quick Actions and read-only System panel.
 - Adds explicit **Set Up DuckDB** to archive SQLite storage and create fresh pairing details.
@@ -33,7 +36,7 @@ startup from silently creating fresh ownership terms. Replace an old authority
 only while every participating client is stopped and unpaired, then use a new cluster
 configuration; see [ownership and storage](Documentation/STORAGE.md).
 
-Current builds are signed for development. Distribution signing, notarisation,
-actual Intel execution, target-Mac measurements and the complete paired-bot
-failover drill remain outstanding. See [the development log](Documentation/ROADMAP.md)
-for the recorded validation.
+This is Ruru's first official pre-1.0 release, built and signed by ShipHook.
+Physical Intel execution, target-Mac resource measurements and a full
+paired-bot failure drill remain part of ongoing pre-1.0 validation. See
+[the development log](Documentation/ROADMAP.md) for the recorded validation.
