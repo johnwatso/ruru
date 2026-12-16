@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 620" preserveAspectRatio="none" fill="#9481f1">
+  <defs>
+    <path id="spark" d="M0-11C1.6-2 2-1.6 11 0 2 1.6 1.6 2 0 11-1.6 2-2 1.6-11 0-2-1.6-1.6-2 0-11"/>
+    <g id="dust">
+      <circle cx="41" cy="115" r="1.7"/><circle cx="129" cy="171" r="2"/>
+      <circle cx="191" cy="82" r="1.2"/><circle cx="87" cy="303" r="1.25"/>
+      <circle cx="232" cy="255" r="2.2"/><circle cx="159" cy="323" r="1.45"/>
+      <circle cx="332" cy="61" r="1.8"/><circle cx="308" cy="281" r="1.4"/>
+      <circle cx="524" cy="102" r="1.5"/><circle cx="592" cy="28" r="1.2"/>
+      <circle cx="58" cy="404" r="2"/><circle cx="315" cy="384" r="1.4"/>
+    </g>
+  </defs>
+  <g opacity=".54"><use href="#dust"/><use href="#dust" transform="translate(1440 37) scale(-1 1)"/></g>
+  <use href="#spark" transform="translate(628 73) scale(.76)"/>
+  <use href="#spark" transform="translate(796 55) scale(.54)"/>
+  <use href="#spark" transform="translate(821 88) scale(.95)"/>
+  <g opacity=".76">
+    <use href="#spark" transform="translate(281 167) scale(.94)"/>
+    <use href="#spark" transform="translate(1100 90) scale(.62)"/>
+    <use href="#spark" transform="translate(1208 240) scale(1.05)"/>
+    <use href="#spark" transform="translate(1380 165) scale(.5)"/>
+    <use href="#spark" transform="translate(302 325) scale(.56)"/>
+    <use href="#spark" transform="translate(1116 389) scale(.7)"/>
+  </g>
+</svg>

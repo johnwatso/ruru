@@ -1,3 +1,9 @@
+## 2026-12-16 — Ruru website
+
+- Refreshed the public site with the updated owl, purple wordmark accent, light and dark screenshots, a step-by-step failover demo and setup answers. The download links to 0.2.0. The new Mac console, WebUI, named administrators, audit log and ntfy are labelled as development previews.
+- Checked the local page in Chromium and WebKit at 15 widths from 320 to 1640 px. Tested navigation, theme persistence, enlarged previews, demo steps and FAQs. Verified the release and documentation links. Automated axe checks reported no violations in the tested Chromium desktop and phone views.
+- Captured sample data using isolated Mac and WebUI fixtures. The browser fixture passed. Physical iPhone and VoiceOver checks remain open.
+
 ## 2026-12-13 — First Official Pre-1.0 Release Prep (0.2.0 / 2026121314) & ShipHook Audit
 
 - Audited Ruru against ShipHook's macOS archive, signing, notarisation, and Sparkle pipeline:
