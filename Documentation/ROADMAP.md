@@ -2,7 +2,8 @@
 
 - Added bounded, independently authenticated HTTP reuse for successful lease requests, separated listener and socket queues and reduced admission work. Preserved lease limits and expiry. The test proxy now closes its upstream hop explicitly.
 - Negotiated up to 32 KiB per relay request with a 2 KiB fallback, a paired-node-only body allowance and the existing sealed payload and aggregate limits. Updated RuruClient, the wire reference and mixed-client tests.
-- The [candidate checks](Audit/2026-12/candidate-0.3.0/README.md) passed 383 WitnessKit and 23 client tests. SwiftBot passed 1,133 tests in a merged local snapshot. An additional rehearsal exercised incomplete import, recovery, final receipt, handover and Stop. Physical deployment and distribution remain unverified.
+- The [candidate checks](Audit/2026-12/candidate-0.3.0/README.md) passed 383 WitnessKit and 23 client tests. The latest isolated SwiftBot snapshot passed 1,145 hosted tests. An additional rehearsal exercised incomplete import, recovery, final receipt, handover and Stop. Ruru's ten universal binaries passed the local bundle checks. The preview needed a development-signed copy. The validator now warns about ad-hoc launch restrictions and checks every embedded signing team for distribution.
+- All 38 existing fault tests and a new expiry regression passed. All 104 renewals during load succeeded. A late synthetic action accepted during reset prompted a stricter check and a worker time budget. Repeats passed. Keep release and unattended cutover on hold for the 26a late effect at an unfenced receiver, ambiguous timing in 26b, long recovery in 26c, unpublished voice dependency, site acceptance and signed distribution.
 
 ## 2026-12-16 — Ruru 0.3.0 and SwiftBot readiness audit
 

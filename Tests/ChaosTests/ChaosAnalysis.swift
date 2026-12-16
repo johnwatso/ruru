@@ -47,6 +47,7 @@ final class ChaosAnalysis {
     var authorityPossibleOverlaps: [[String: Any]] = []
     var authorityTermReuse: [[String: Any]] = []
     var fencedAccepted = 0, fencedRejected = 0, fencedSameTermOtherInstance = 0
+    var fencedAcceptedAfterDeadline = 0
     var unfencedStaleLandings = 0, unfencedConcurrentPairs = 0, effectsAfterDeadline = 0
     var maxEffectLatenessMs = 0.0
     var concurrentExamples: [[String: Any]] = []
@@ -199,6 +200,8 @@ final class ChaosAnalysis {
         for effect in effects {
             if effect.term >= highest {
                 fencedAccepted += 1
+                // A term alone cannot detect expiry until a newer term lands.
+                if effect.land >= effect.deadline { fencedAcceptedAfterDeadline += 1 }
                 if effect.term > highest { highest = effect.term; highestInstances = [effect.instance] }
                 else {
                     if !highestInstances.contains(effect.instance) { fencedSameTermOtherInstance += 1 }
@@ -207,7 +210,7 @@ final class ChaosAnalysis {
             } else { fencedRejected += 1 }
             if effect.term < landedMax { unfencedStaleLandings += 1 }
             landedMax = max(landedMax, effect.term)
-            if effect.land > effect.deadline {
+            if effect.land >= effect.deadline {
                 effectsAfterDeadline += 1
                 maxEffectLatenessMs = max(maxEffectLatenessMs, Double(effect.land - effect.deadline) / 1e6)
             }
@@ -300,7 +303,10 @@ final class ChaosAnalysis {
 
     var maxGapSeconds: Double { gaps.map { Double($0.end - $0.start) / 1e9 }.max() ?? 0 }
 
-    var safetyHolds: Bool { overlaps.isEmpty && termViolations.isEmpty && authorityOverlaps.isEmpty && authorityTermReuse.isEmpty && fencedRejected == 0 }
+    var safetyHolds: Bool {
+        overlaps.isEmpty && termViolations.isEmpty && authorityOverlaps.isEmpty
+            && authorityTermReuse.isEmpty && fencedRejected == 0 && fencedAcceptedAfterDeadline == 0
+    }
 
     func summary() -> [String: Any] {
         let renew = renewLatencies()
@@ -317,6 +323,7 @@ final class ChaosAnalysis {
             "authorityTermReuse": authorityTermReuse.count,
             "grantsSeen": grants.count, "distinctTerms": Set(grants.map(\.term)).count,
             "effects": effects.count, "fencedAccepted": fencedAccepted, "fencedRejected": fencedRejected,
+            "fencedAcceptedAfterDeadline": fencedAcceptedAfterDeadline,
             "fencedSameTermOtherInstance": fencedSameTermOtherInstance,
             "unfencedStaleLandings": unfencedStaleLandings, "unfencedConcurrentPairs": unfencedConcurrentPairs,
             "unfencedConcurrentExamples": concurrentExamples,

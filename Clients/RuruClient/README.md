@@ -75,7 +75,13 @@ session before retrying. A receipt never extends a lease.
 Store the service token in Keychain, provide a stable node ID, and stop work
 whenever `maintain` reports standby or unavailable. Every protected side effect
 must also be fenced using `RuruLease.term` and must respect
-`RuruLease.deadline`.
+`RuruLease.deadline`. When an operation has a known duration, reserve that
+duration and scheduling overhead before starting it. For example, check
+`ContinuousClock.now + operationBudget < lease.deadline` after leaving a queue.
+Cancel pending work on expiry and check again immediately before committing
+local changes. A receiver that checks only the highest term can accept late
+work until it observes a newer term. A sender cannot recall work that an
+external provider has already accepted.
 
 ```swift
 import RuruClient

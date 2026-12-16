@@ -14,7 +14,7 @@ the implementation and its exit evidence both exist. Follow the
 
 | Phase | Implemented in the working trees | Remaining acceptance work |
 | --- | --- | --- |
-| 0 | Durable lease and credential checks, SwiftBot session client, local output gating, passive legacy workers and transport regression tests | Replace adjacent development package with a published revision. Measure CPU, memory, I/O and renewal latency on both intended hosts. Audit remaining output paths with real clients stopped. |
+| 0 | Durable lease and credential checks, SwiftBot session client pinned to `01ebe55`, local output gating, passive legacy workers and transport regression tests | Confirm a clean remote SwiftBot build once the separate voice dependency is published. Measure CPU, memory, I/O and renewal latency on both intended hosts. Audit remaining output paths with real clients stopped. |
 | 1 | Persisted operator intent, revision checks, ordered selection, maintenance, Stop and Start, typed service decisions and stale-grant tests | Verify mixed-version rollout and restore behaviour on intended hosts. |
 | 2 | Native create and join, key comparison, per-installation approval, replacement checks and Keychain integration | Pair two real installations using fresh Keychains and rehearse expiry during creation. Local authority discovery remains open. |
 | 3 | Recipient-encrypted relay, checkpoint validation, paged history, credential readback and receipts | Test WAN loss, large libraries and partial saves. The relay shares the listener. Durable transfer resume, bulk state and a transaction across stores remain open. |
@@ -23,7 +23,13 @@ the implementation and its exit evidence both exist. Follow the
 | 6 | Guided checks, locations, Internet view, heartbeat, certificate checks, opt-in Bonjour and optional UniFi client presence | Live Bonjour and UniFi, gateway health, broader outage correlation, ICMP and persistent discovery exclusions remain open. |
 | 7 | Rehearsal guide and local fault evidence | Physical host verification, distribution builds, two-site rehearsal and live cutover pending. |
 
-### Local evidence on 16 December 2026
+### Candidate verification on 16 December 2026
+
+The [0.3.0 candidate checks](Audit/2026-12/candidate-0.3.0/README.md)
+record the current builds, the failed import and recovery rehearsal, and the
+limits of the local evidence. The deployment and signing checks remain open.
+
+### Earlier local evidence on 16 December 2026
 
 - Xcode Debug on Apple silicon passed 369 WitnessKit and 23 RuruClient tests.
   The isolated SwiftBot test host passed 131 selected tests. Test credentials
@@ -79,7 +85,7 @@ Each new operation gets a native control and a working Swift client as it lands.
 ## Phase 0 — Establish the upgrade baseline
 
 - [ ] **Ruru.** Preserve the [four fixes and their evidence](ROADMAP.md). Recheck service removal during credential rotation, re-adding the same name, interrupted persistence and partial restores. Invalidate old access durably. Reconcile restored monitors and delivery settings with running engines. Leave the listener stopped on an incomplete restore.
-- [ ] **SwiftBot.** Reconcile the [SwiftBot remediation checklist](SWIFTBOT_REMEDIATION_PLAN.md) with the current checkout and installed builds. Move the SwiftPM pin from `574cb551` to a tested session-capable revision. Keep one client per connection, persist minimum terms per service and refuse duplicate processes using one installation identity.
+- [ ] **SwiftBot.** Reconcile the [SwiftBot remediation checklist](SWIFTBOT_REMEDIATION_PLAN.md) with the current checkout and installed builds. Verify the pinned RuruClient revision from a clean checkout. Keep one client per connection, persist minimum terms per service and refuse duplicate processes using one installation identity.
 - [ ] **SwiftBot.** Retire “Stay as Primary” for managed instances and migrate saved choices with an explanation. Enforce the monotonic deadline and current ownership generation immediately before Discord sends, retries, voice, automation, scheduled work and shared writes. Cancel and drain on demotion. Reject late renewal replies and explicit loss of authority. Preserve independent standalone operation.
 - [ ] **Both.** Record a reproducible baseline for lease latency, missed renewals, CPU, memory, disk and network use on the intended hardware. Establish budgets before adding relay traffic. Use disposable storage, isolated credentials, fake providers and a non-serving SwiftBot test host.
 

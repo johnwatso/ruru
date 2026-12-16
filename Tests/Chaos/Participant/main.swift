@@ -53,12 +53,13 @@ let maintainTask = Task {
     log.write(["ev": "maintain_exit", "inst": instance, "node": nodeID])
 }
 
-// The exclusive worker. It checks the deadline, then performs a side effect of
-// `effectMs`; the landing is recorded with the term it was started under.
+// Reserve the known operation time plus one scheduling interval. Once sent,
+// always record the outcome, including late arrivals after a process pause.
 let worker = Thread {
     var sequence = 0
+    let required = Duration.milliseconds(effectMs) + .milliseconds(periodMs)
     while true {
-        if let lease = box.get(), ContinuousClock.now < lease.deadline {
+        if let lease = box.get(), ContinuousClock.now + required < lease.deadline {
             let begin = ChaosTime.nowNs()
             if effectMs > 0 { usleep(useconds_t(effectMs * 1000)) }
             let land = ChaosTime.nowNs()

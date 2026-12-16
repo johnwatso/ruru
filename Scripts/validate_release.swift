@@ -151,19 +151,30 @@ do {
             failures.append("Resources/cloudflared does not match Resources/cloudflared.sha256")
         } else { print("cloudflared digest matches the committed record.") }
     } else { failures.append("Missing Resources/cloudflared.sha256") }
+    let details = try run("/usr/bin/codesign", ["-dvv", app.path])
+    let team = details.output.split(separator: "\n").first { $0.hasPrefix("TeamIdentifier=") }
+    if !arguments.contains("--distribution"), details.output.contains("Signature=adhoc") {
+        let entitlements = try run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", app.path])
+        if details.output.contains("runtime"),
+           !entitlements.output.contains("com.apple.security.cs.disable-library-validation") {
+            print("Warning: ad-hoc Release has no signing team. Library validation blocks launch. See Documentation/RELEASING.md for an isolated preview.")
+        } else {
+            print("Ad-hoc development build only. Do not distribute this app.")
+        }
+    }
     // SEC-A-07: a distribution build must be Developer ID signed, notarised
     // and free of development entitlements. ShipHook produces it; this checks it.
     if arguments.contains("--distribution") {
         let strict = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", app.path])
         if strict.status != 0 { failures.append("codesign --verify --deep --strict failed: \(strict.output)") }
-        let details = try run("/usr/bin/codesign", ["-dvv", app.path])
-        let team = details.output.split(separator: "\n").first { $0.hasPrefix("TeamIdentifier=") }
         if team == nil || team == "TeamIdentifier=not set" { failures.append("App is not signed with a Team ID") }
         if !details.output.contains("Authority=Developer ID Application") { failures.append("App is not Developer ID signed") }
-        if let team {
-            for nested in ["Contents/Resources/cloudflared", "Contents/Frameworks/Sparkle.framework"] {
-                let info = try run("/usr/bin/codesign", ["-dvv", app.appendingPathComponent(nested).path])
-                if !info.output.split(separator: "\n").contains(team) { failures.append("\(nested) is not signed by the app's team") }
+        if let team, team != "TeamIdentifier=not set" {
+            for binary in checked.sorted() {
+                let info = try run("/usr/bin/codesign", ["-dvv", binary])
+                if info.status != 0 || !info.output.split(separator: "\n").contains(team) {
+                    failures.append("\(URL(fileURLWithPath: binary).lastPathComponent) is not signed by the app's team")
+                }
             }
         }
         let entitlements = try run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", app.path])
@@ -187,7 +198,11 @@ do {
 }
 
 if failures.isEmpty {
-    print("Release artifact checks passed. Physical Intel execution, ShipHook distribution signing, notarisation and update installation require separate validation.")
+    if arguments.contains("--distribution") {
+        print("Distribution artifact checks passed. Verify Intel execution and update installation separately.")
+    } else {
+        print("Bundle structure and update configuration checks passed. Launch, Intel execution, distribution signing, notarisation and update installation still need verification.")
+    }
 } else {
     failures.forEach { fputs("Error: \($0)\n", stderr) }
     exit(1)

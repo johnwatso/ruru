@@ -90,6 +90,28 @@ archive signature. Use `--allow-unconfigured` only for development validation.
    - Archive the new results beside the previous ones.
 5. Verify behaviour on the Intel Sequoia/OpenCore deployment Mac. Complete Primary loss, recovery, authority loss, restart quarantine, and network-partition drills with paired bots before describing that revision as deployment-validated.
 
+## Isolated local preview
+
+An ad-hoc Release build has no signing team. Its distribution entitlements
+enforce library validation, so macOS can reject WitnessKit at launch even
+when the bundle passes structural checks. For a local smoke test only, give
+a **temporary copy** the development entitlements. Leave the original and
+the Release configuration unchanged. Quit the preview before removing the
+temporary directory. Never archive this copy for distribution.
+
+```sh
+preview=$(mktemp -d) &&
+  mkdir "$preview/home" &&
+  ditto /tmp/ruru-release/Build/Products/Release/Ruru.app "$preview/Ruru.app" &&
+  codesign --force --sign - --options runtime \
+    --entitlements Configuration/Development.entitlements "$preview/Ruru.app" &&
+  codesign --verify --deep --strict "$preview/Ruru.app" &&
+  CFFIXED_USER_HOME="$preview/home" HOME="$preview/home" \
+    "$preview/Ruru.app/Contents/MacOS/Ruru" --preview
+```
+
+Repeat the launch check on the final ShipHook artifact without re-signing it.
+
 ## Distribution signing
 
 ShipHook must configure a Developer ID Application identity and team for the

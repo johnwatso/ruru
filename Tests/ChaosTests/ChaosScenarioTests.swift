@@ -19,6 +19,7 @@ class ChaosBase: XCTestCase {
         XCTAssertEqual(a.termViolations.count, 0, "term violation: \(a.termViolations.prefix(3))", file: file, line: line)
         XCTAssertEqual(a.authorityOverlaps.count, 0, "authority granted while live: \(a.authorityOverlaps.prefix(3))", file: file, line: line)
         XCTAssertEqual(a.authorityTermReuse.count, 0, "term reuse", file: file, line: line)
+        XCTAssertEqual(a.fencedAcceptedAfterDeadline, 0, "term-only receiver accepted expired work", file: file, line: line)
         if fencedToo { XCTAssertEqual(a.fencedRejected, 0, "stale fenced writes", file: file, line: line) }
         if unfencedToo { XCTAssertEqual(a.unfencedConcurrentPairs, 0, "concurrent unfenced effects", file: file, line: line) }
     }
@@ -48,6 +49,24 @@ func grantTerm(_ body: Data) -> Int64? {
 }
 
 final class ChaosScenarioTests: ChaosBase {
+    func testExpiryWithoutANewerTermIsStillUnsafe() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lines = """
+        {"inst":"A","term":1,"begin":1,"land":4,"deadline":5}
+        {"inst":"A","term":1,"begin":4,"land":5,"deadline":5}
+        {"inst":"A","term":1,"begin":4,"land":7,"deadline":5}
+
+        """
+        try Data(lines.utf8).write(to: dir.appendingPathComponent("effects.jsonl"))
+        let result = ChaosAnalysis(logDir: dir, endNs: 12)
+        XCTAssertEqual(result.effectsAfterDeadline, 2)
+        XCTAssertEqual(result.fencedAcceptedAfterDeadline, 2)
+        XCTAssertEqual(result.fencedRejected, 0)
+        XCTAssertFalse(result.safetyHolds)
+    }
+
     func test00Smoke() async throws {
         let env = try env("00-smoke")
         let a = try env.startParticipant("A")
