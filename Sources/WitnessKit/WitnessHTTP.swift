@@ -18,7 +18,9 @@ enum HTTPParser {
     static let maxHeaderBytes = 8_192
     static let maxBodyBytes = 4_096
 
-    static func parse(_ data: Data) -> HTTPParseResult {
+    static let relayBodyBytes = 48 * 1024
+
+    static func parse(_ data: Data, allowLargeRelay: (String?) -> Bool = { _ in false }) -> HTTPParseResult {
         guard let divider = data.range(of: Data("\r\n\r\n".utf8)) else {
             return data.count > maxHeaderBytes ? .reject(431) : .incomplete
         }
@@ -49,7 +51,10 @@ enum HTTPParser {
                   let parsed = Int(supplied) else { return .reject(400) }
             length = parsed
         } else if method == "POST" { return .reject(411) }
-        guard length <= maxBodyBytes else { return .reject(413) }
+        if length > maxBodyBytes {
+            guard length <= relayBodyBytes, method == "POST", pieces[1] == "/v1/service/relay",
+                  allowLargeRelay(headers["authorization"]) else { return .reject(413) }
+        }
         let bodyStart = divider.upperBound
         let available = data.count - bodyStart
         guard available >= length else { return .incomplete }

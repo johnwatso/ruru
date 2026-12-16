@@ -98,6 +98,20 @@ final class ServiceControlTests: XCTestCase {
         await server.stop()
     }
 
+    func testLargeBodiesRequirePairedRelayAdmission() {
+        func result(_ path: String, _ length: Int, paired: Bool) -> HTTPParseResult {
+            let head = "POST \(path) HTTP/1.1\r\nContent-Length: \(length)\r\n\r\n"
+            return HTTPParser.parse(Data(head.utf8), allowLargeRelay: { _ in paired })
+        }
+        let limit = HTTPParser.relayBodyBytes
+        guard case .reject(413) = result("/v1/service/relay", limit, paired: false),
+              case .reject(413) = result("/v1/lease/renew", 4097, paired: true),
+              case .reject(413) = result("/v1/service/relay", limit + 1, paired: true),
+              case .incomplete = result("/v1/service/relay", limit, paired: true) else {
+            return XCTFail("Body limits must stay scoped to paired relay traffic")
+        }
+    }
+
     func testEncryptedRelayThroughRealListener() async throws {
         let store = try LeaseStore(databaseURL: location())
         let nodes = ["akl", "ivc", "other", "unapproved"]
@@ -120,7 +134,23 @@ final class ServiceControlTests: XCTestCase {
         let directory = try await clients[0].relayDirectory(lease: lease)
         XCTAssertEqual(directory.keys.count, 3)
         do { _ = try await clients[3].relayDirectory(); XCTFail("missing approval") } catch RuruError.forbidden {}
-        let payload = Data(repeating: 94, count: 6500)
+        XCTAssertEqual(directory.chunkBytes, 32 * 1024)
+        let legacy = try JSONDecoder().decode(RuruRelayDirectory.self, from: JSONSerialization.data(withJSONObject: [
+            "owner": directory.owner, "term": directory.term, "receipts": [String: String](),
+            "keys": directory.keys.mapValues { $0.base64EncodedString() }
+        ]))
+        XCTAssertNil(legacy.chunkBytes)
+        let payload = Data(repeating: 94, count: 65_536)
+        for (sender, receiver) in [(directory, legacy), (legacy, directory)] {
+            _ = try await clients[0].publish(payload, to: "ivc", using: keys[0], directory: sender, lease: lease)
+            let copy = try await clients[1].receive(using: keys[1], directory: receiver)
+            XCTAssertEqual(copy?.payload, payload)
+        }
+        do {
+            _ = try await clients[0].publish(Data(count: 2 * 1024 * 1024 - 27), to: "ivc",
+                                             using: keys[0], directory: directory, lease: lease)
+            XCTFail("Oversize checkpoint accepted")
+        } catch RuruError.invalidRequest {}
         let id = try await clients[0].publish(payload, to: "ivc", using: keys[0], directory: directory, lease: lease)
         let other = try await clients[2].receive(using: keys[2], directory: directory)
         XCTAssertNil(other)
@@ -200,7 +230,7 @@ final class ServiceControlTests: XCTestCase {
         _ = try await ivc.reportCandidate(ready: true)
         try await store.requestTransfer(cluster: "bot", to: "ivc", revision: intent.revision)
         let directory = try await akl.relayDirectory(lease: active)
-        let data = Data(repeating: 42, count: 32_768)
+        let data = Data(repeating: 42, count: 2 * 1024 * 1024 - 28)
         async let checkpoint = akl.publish(data, to: "ivc", using: pair[0], directory: directory, lease: active)
         let renewal = try await akl.renew(active)
         let sent = try await checkpoint

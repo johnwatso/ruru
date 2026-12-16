@@ -13,7 +13,10 @@ public actor WitnessHTTPServer {
     public nonisolated let operationalStatus: OperationalStatusRegistry
     private let authorityVersion: String?
     private let authorityBuild: String?
-    private let queue = DispatchQueue(label: "dev.ruruapp.ruru.http", qos: .utility)
+    // Keep accepted sockets progressing while the listener drains a burst.
+    // A renewal has a fixed deadline even when the Mac is compiling or backing up.
+    private let listenerQueue = DispatchQueue(label: "dev.ruruapp.ruru.accept", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "dev.ruruapp.ruru.http", qos: .userInitiated)
     private var listener: NWListener?
     private var listenerID = UUID()
     private var startContinuation: CheckedContinuation<UInt16, any Error>?
@@ -49,7 +52,7 @@ public actor WitnessHTTPServer {
     static let processingDeadline: Duration = .seconds(5)
     static let storageProbeInterval: Duration = .seconds(15)
 
-    private struct Connection {
+    fileprivate struct Connection {
         let network: NWConnection
         var buffer = Data()
         var timeout: Task<Void, Never>
@@ -61,9 +64,15 @@ public actor WitnessHTTPServer {
         /// The authenticated identity, once admitted to the trusted pool.
         var trusted: String?
         var nonLease = false
+        var idleKey: String?
+        var wantsReuse = false
+        var served = 0
         var work: Task<Void, Never>?
     }
     private var acceptCounter: UInt64 = 0
+    var acceptedConnectionCount: UInt64 { acceptCounter }
+    private static let reuseLimit = 8
+    private static let idleWindow: Duration = .seconds(15)
 
     public init(store: LeaseStore, clusterID: String, token: String, authorityVersion: String? = nil,
                 authorityBuild: String? = nil) throws {
@@ -142,7 +151,7 @@ public actor WitnessHTTPServer {
         }
         networkListener.newConnectionHandler = { [weak self] connection in
             guard let server = self else { connection.cancel(); return }
-            Task { await server.accept(connection, generation: generation) }
+            Task(priority: .userInitiated) { await server.accept(connection, generation: generation) }
         }
         networkListener.stateUpdateHandler = { [weak self] state in
             guard let server = self else { return }
@@ -150,7 +159,7 @@ public actor WitnessHTTPServer {
         }
         return try await withCheckedThrowingContinuation { continuation in
             startContinuation = continuation
-            networkListener.start(queue: queue)
+            networkListener.start(queue: listenerQueue)
             startupTimeout = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 await self?.startTimedOut(generation: generation)
@@ -212,26 +221,14 @@ public actor WitnessHTTPServer {
 
     private func accept(_ network: NWConnection, generation: UUID) {
         guard listener != nil, generation == listenerID else { network.cancel(); return }
-        let states = gate.states()
-        let pending = connections.filter { !$0.value.complete && states[$0.key] != .authenticated }
-        let atCeiling = connections.count >= Self.connectionCeiling
-        if pending.count >= Self.untrustedLimit || atCeiling {
-            func oldest(_ candidates: [UUID: Connection]) -> UUID? {
-                candidates.min(by: { $0.value.accepted < $1.value.accepted })?.key
+        if connections.count >= Self.untrustedLimit {
+            // One bounded pass. Do not allocate filtered dictionaries for every accept.
+            let decision = gate.admission(connections, now: .now)
+            switch decision {
+            case .replace(let victim): close(victim)
+            case .refuse: network.cancel(); return
+            case .accept: break
             }
-            let now = ContinuousClock.now
-            let victim = oldest(pending.filter { states[$0.key] == .unauthenticated })
-                ?? (atCeiling ? oldest(connections.filter { $0.value.complete && $0.value.trusted == nil }) : nil)
-                ?? oldest(pending.filter { $0.value.acceptedAt.duration(to: now) >= Self.untrustedGrace })
-            if let victim {
-                close(victim)
-            } else if atCeiling {
-                // Never evict a connection that may be a renewal still in its grace.
-                network.cancel()
-                return
-            }
-            // Otherwise a burst arrived faster than the network queue could
-            // classify it: admit above the soft limit, bounded by the ceiling.
         }
         guard connections.count < Self.connectionCeiling else { network.cancel(); return }
         let id = UUID()
@@ -253,8 +250,14 @@ public actor WitnessHTTPServer {
     private func deadline(_ id: UUID, after duration: Duration) -> Task<Void, Never> {
         Task { [weak self] in
             do { try await Task.sleep(for: duration) } catch { return }
-            await self?.close(id)
+            await self?.deadlineReached(id)
         }
+    }
+
+    private func deadlineReached(_ id: UUID) {
+        // A previous phase's timer can have been enqueued before cancellation.
+        guard !Task.isCancelled else { return }
+        close(id)
     }
 
     private func receive(_ id: UUID) {
@@ -264,15 +267,20 @@ public actor WitnessHTTPServer {
             gate.observe(data, id: id)
             guard let server = self else { return }
             let failed = error != nil
-            Task { await server.received(data, id: id, complete: complete, failed: failed) }
+            Task(priority: .userInitiated) { await server.received(data, id: id, complete: complete, failed: failed) }
         }
     }
 
     private func received(_ data: Data?, id: UUID, complete: Bool, failed: Bool) async {
         guard !failed, connections[id] != nil else { close(id); return }
+        if connections[id]?.idleKey != nil {
+            connections[id]?.idleKey = nil
+            connections[id]?.timeout.cancel()
+            connections[id]?.timeout = deadline(id, after: Self.untrustedDeadline)
+        }
         if let data { connections[id]?.buffer.append(data) }
         guard let buffer = connections[id]?.buffer else { return }
-        guard buffer.count <= HTTPParser.maxHeaderBytes + HTTPParser.maxBodyBytes + 4 else {
+        guard buffer.count <= HTTPParser.maxHeaderBytes + HTTPParser.relayBodyBytes + 4 else {
             send(.error("request_too_large", status: 413), id: id)
             return
         }
@@ -287,7 +295,10 @@ public actor WitnessHTTPServer {
             }
             connections[id]?.coordination = true
         }
-        switch HTTPParser.parse(buffer) {
+        switch HTTPParser.parse(buffer, allowLargeRelay: { header in
+            guard let identity = router.authenticates(header) else { return false }
+            return identity.nodeID != nil && !identity.usedPrevious
+        }) {
         case .incomplete:
             if complete { close(id) } else { receive(id) }
         case .reject(let status): send(.error("invalid_request", status: status), id: id)
@@ -319,6 +330,11 @@ public actor WitnessHTTPServer {
                 }
                 connection.trusted = key
                 connection.nonLease = !lease
+                // Only a successful grant may reserve an idle transport. Never
+                // reuse a proxy's close request or retain any request credentials.
+                connection.wantsReuse = !complete && connection.served < 31
+                    && request.method == "POST" && request.headers["connection"]?.lowercased() == "keep-alive"
+                    && (request.path == "/v1/lease/acquire" || request.path == "/v1/lease/renew")
             }
             let router = router
             let inbox = heartbeats
@@ -345,14 +361,41 @@ public actor WitnessHTTPServer {
     private func send(_ reply: LeaseReply, id: UUID, retryAfter: UInt? = nil) {
         let reasons = [200: "OK", 202: "Accepted", 410: "Gone", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict",
                        429: "Too Many Requests", 500: "Internal Server Error", 411: "Length Required", 413: "Content Too Large", 431: "Request Header Fields Too Large", 503: "Service Unavailable"]
-        var bytes = Data("HTTP/1.1 \(reply.status) \(reasons[reply.status] ?? "Error")\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(reply.body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n".utf8)
+        var reuse = false
+        if reply.status == 200, connections[id]?.wantsReuse == true, let key = connections[id]?.trusted {
+            let reserved = connections.values.compactMap(\.idleKey)
+            if reserved.count < Self.reuseLimit, !reserved.contains(key) {
+                connections[id]?.idleKey = key
+                reuse = true
+            }
+        }
+        let disposition = reuse ? "keep-alive" : "close"
+        var bytes = Data("HTTP/1.1 \(reply.status) \(reasons[reply.status] ?? "Error")\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(reply.body.count)\r\nCache-Control: no-store\r\nConnection: \(disposition)\r\n".utf8)
         if let retryAfter { bytes.append(Data("Retry-After: \(retryAfter)\r\n".utf8)) }
         bytes.append(Data("\r\n".utf8))
         bytes.append(reply.body)
-        connections[id]?.network.send(content: bytes, completion: .contentProcessed { [weak self] _ in
+        connections[id]?.network.send(content: bytes, completion: .contentProcessed { [weak self, reuse] error in
             guard let server = self else { return }
-            Task { await server.close(id) }
+            let again = reuse && error == nil
+            Task { await server.sent(id, reuse: again) }
         })
+    }
+
+    private func sent(_ id: UUID, reuse: Bool) {
+        guard reuse, var connection = connections[id], connection.idleKey != nil else { close(id); return }
+        connection.timeout.cancel()
+        connection.timeout = deadline(id, after: Self.idleWindow)
+        connection.served += 1
+        connection.buffer = Data()
+        connection.complete = false
+        connection.trusted = nil
+        connection.nonLease = false
+        connection.coordination = false
+        connection.wantsReuse = false
+        connection.work = nil
+        connections[id] = connection
+        gate.register(id)
+        receive(id)
     }
 
     private func close(_ id: UUID) {
@@ -360,6 +403,7 @@ public actor WitnessHTTPServer {
         gate.remove(id)
         connection.timeout.cancel()
         connection.work?.cancel()
+        connection.network.stateUpdateHandler = nil
         connection.network.cancel()
     }
 }
@@ -382,6 +426,41 @@ final class AdmissionGate: @unchecked Sendable {
     func register(_ id: UUID) { lock.withLock { classified[id] = .unknown } }
     func remove(_ id: UUID) { lock.withLock { classified[id] = nil; prefixes[id] = nil } }
     func states() -> [UUID: State] { lock.withLock { classified } }
+
+    enum Decision { case accept, replace(UUID), refuse }
+
+    fileprivate func admission(_ connections: [UUID: WitnessHTTPServer.Connection],
+                               now: ContinuousClock.Instant) -> Decision {
+        lock.withLock {
+            var pending = 0
+            var victim: (rank: Int, order: UInt64, id: UUID)?
+            let full = connections.count >= WitnessHTTPServer.connectionCeiling
+            for (id, entry) in connections {
+                guard classified[id] != .authenticated, entry.trusted == nil, entry.idleKey == nil else { continue }
+                let rank: Int
+                if entry.complete {
+                    guard full else { continue }
+                    rank = 1
+                } else {
+                    pending += 1
+                    if classified[id] == .unauthenticated { rank = 0 }
+                    else if now >= entry.acceptedAt + WitnessHTTPServer.untrustedGrace { rank = 2 }
+                    else { continue }
+                }
+                if let best = victim, (best.rank, best.order) <= (rank, entry.accepted) { continue }
+                victim = (rank, entry.accepted, id)
+            }
+            guard full || pending >= WitnessHTTPServer.untrustedLimit else { return .accept }
+            if let victim {
+                // Remove while still holding the classification lock so a header
+                // cannot become authenticated between selection and eviction.
+                classified[victim.id] = nil
+                prefixes[victim.id] = nil
+                return .replace(victim.id)
+            }
+            return full ? .refuse : .accept
+        }
+    }
 
     func observe(_ data: Data?, id: UUID) {
         lock.lock()

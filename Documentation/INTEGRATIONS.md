@@ -41,6 +41,16 @@ Keep the existing lease routes and their session fields unchanged.
    term requires a fresh directory and a fresh checkpoint. Key distribution
    trusts the approving Ruru authority. Applications decide which secrets to
    replicate and how to validate, order and apply their own state.
+
+   The v1 directory may include `chunkBytes: 32768`. For each `put` or
+   `get`, include that value to transfer up to 32 KiB at a time. Omission
+   means 2 KiB. Choose independently on upload and download. Only the last
+   chunk may be shorter. Keep the sealed total at or below 2 MiB. The 48 KiB
+   JSON envelope is only available to current node credentials on the relay
+   route. Avoid escaping slashes in base64. RuruClient handles negotiation.
+   A successful lease acquire or renewal can reuse an explicitly requested
+   HTTP keep-alive connection. Authenticate every request independently.
+   A proxy using one socket per request should send `Connection: close`.
 5. For a task that only checks in, provision a Heartbeat monitor and call
    `RuruHeartbeat.checkIn(endpoint:token:)` with its dedicated credential.
    Never pass a service or installation token to this endpoint.

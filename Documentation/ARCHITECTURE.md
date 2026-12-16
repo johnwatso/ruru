@@ -196,13 +196,20 @@ arbitrary new clusters from requests. Participants within a service are trusted;
 notification credentials. TLS is supplied by Cloudflare Tunnel when Internet Access is configured. An
 existing external HTTPS route can also be used.
 
-The TCP listener accepts at most 32 concurrent requests, at most 8 KiB of headers
-and 4 KiB of body, with a five-second read/response deadline. Duplicate headers,
-ambiguous lengths, chunked requests, and pipelining are rejected. One request is
-served per connection. At most four classified coordination connections are
-admitted within the existing 32-connection budget; overflow returns 429. Requests
-without a complete line still share the total admission budget. Startup has a
-bounded timeout; failures are visible in the native status window.
+The TCP listener caps open connections at 72 and starts evicting untrusted
+connections at 24. There are 16 trusted processing slots, at most six for
+non-lease work. Coordination and relay each have a four-request limit.
+Headers are bounded at 8 KiB. The default body limit is 4 KiB. Only a current
+node credential on the encrypted relay route can use a 48 KiB JSON envelope.
+The parser rejects duplicate headers, ambiguous lengths, chunked requests and
+pipelining. The initial read deadline is two seconds and processing gets five.
+
+Successful lease acquire and renewal requests with explicit HTTP keep-alive
+can reserve one idle connection per identity, up to eight overall, for at most
+15 seconds and 32 requests per socket. Reuse begins after the response finishes.
+Each new request starts with an empty buffer and must authenticate against the
+current router. Idle connections use no trusted processing slots. Unauthenticated
+requests, errors, release and other routes close after one response.
 
 ## Durability and fencing
 

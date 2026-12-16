@@ -223,8 +223,20 @@ final class FaultProxy: @unchecked Sendable {
     private func handle(_ fd: Int32, id: Int) {
         var record: [String: Any] = ["ev": "req", "proxy": name, "id": id, "tAccept": ChaosTime.nowNs()]
         defer { log.write(record) }
-        guard let request = Sock.readRequest(fd, timeout: 10) else {
+        guard let incoming = Sock.readRequest(fd, timeout: 10) else {
             record["fault"] = "client_no_request"; Darwin.close(fd); return
+        }
+        // This proxy uses a fresh upstream socket per request and reads until
+        // EOF. Connection is hop-by-hop. Do not forward URLSession's keep-alive
+        // negotiation to the authority or wait out a valid grant before delivery.
+        var request = incoming
+        if let end = incoming.range(of: Data("\r\n\r\n".utf8)),
+           let head = String(data: incoming[..<end.lowerBound], encoding: .utf8) {
+            let lines = head.components(separatedBy: "\r\n").map { line in
+                line.lowercased().hasPrefix("connection:") ? "Connection: close" : line
+            }
+            request = Data(lines.joined(separator: "\r\n").utf8)
+            request.append(incoming[end.lowerBound...])
         }
         let line = String(decoding: request.prefix(200), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
         record["line"] = line

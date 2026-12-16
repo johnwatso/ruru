@@ -1,0 +1,114 @@
+Ruru 0.3.0 readiness | 16 Dec 2026 NZDT | selected results, local fixtures
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+Xcode 27.0
+Build version 27A266a
+arm64
+Ruru 6388513651afac1204f9c178607acaf9229ae906
+SwiftBot base f63b873da03b60275cd4cf2e764a807595165f1b plus local edits
+SHA-256 of selected SwiftBot snapshot inputs without the bridge fragment
+dbe74aa47539b9afe40a3d86f31f2f4c0e934f5131a57928cd79e76b06b75026  project.yml
+03bc79fc378261c1e14ce7b7f15ed2278befed86201ba1f1b51b42be9b128ba4  Sources/SwiftBot/AppModel+RuruSync.swift
+8b98873e334d21f7c68c270e5881819012831dcb1db8d81735be8d78d0ebe298  Sources/SwiftBot/AppModel+MeshRecovery.swift
+27a62c27dee7c3570df23e5690aae51c8a9ddf618a28860e5618b12095e62baa  Sources/SwiftBot/ClusterCoordinator.swift
+e43acf12d7c213327e7106e03bb6b17dc1105952c953b30d835d57f8068bd4e7  Sources/SwiftBot/Services/DiscordRESTTransport.swift
+667b0b9edad8d521e021496e730696f64f8636616dd370df88a39585bfb4028e  Sources/SwiftBot/SwiftBotApp.swift
+a318e01a049ecc2146de4098c347d9402a0363798647a18a2304573e8c8762d0  Tests/SwiftBotTests/RuruManagedTests.swift
+
+SwiftBot | existing suite
+	 Executed 1098 tests, with 0 failures (0 unexpected) in 113.404 (113.906) seconds
+Test Case '-[SwiftBotTests.RuruManagedTests testCheckpointRequiresOneRevisionAndExcludesAuthorityCredentials]' passed (0.001 seconds).
+Test Case '-[SwiftBotTests.RuruManagedTests testManagedRuntimeRequiresSelectionAndStopsWithoutAnElection]' passed (0.017 seconds).
+Test Case '-[SwiftBotTests.RuruManagedTests testPassiveReadinessDoesNotRequireSecondDiscordSession]' passed (0.001 seconds).
+Test Case '-[SwiftBotTests.RuruManagedTests testStopDuringAcquireRejectsLateGrantBeforeActivation]' passed (0.025 seconds).
+
+SwiftBot + Ruru | separate bridge
+BRIDGE A=1 B=2 bytes=65536 stopped=both
+Test Case '-[SwiftBotTests.ReleaseBridgeTests testTwoManagedCoordinators]' passed (4.100 seconds).
+
+Ruru + RuruClient | recipient-only 50 ms delay
+sent 1048576 in 0.649174416 seconds
+receipt within SwiftBot window false elapsed 21.159795792 seconds
+verified true receipt true elapsed 37.429041958999996 seconds
+
+RuruChaos | see faults.jsonl for all ten observations
+Test Case '-[ChaosTests.ChaosScenarioTests test02PrimaryCrash10s]' passed (124.086 seconds).
+Test Case '-[ChaosTests.ChaosScenarioTests test04AuthoritySIGKILL]' passed (14.769 seconds).
+Test Case '-[ChaosTests.ChaosScenarioTests test08OwnerPartitioned]' passed (64.395 seconds).
+Test Case '-[ChaosTests.ChaosScenarioTests test16SuspendedOwnerGCPause]' passed (49.169 seconds).
+Test Case '-[ChaosTests.ChaosScenarioTests test17DuplicateIdentity]' passed (51.675 seconds).
+Test Case '-[ChaosTests.ChaosScenarioTests test18CredentialRotationAndRevocation]' passed (28.145 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 332.239 (332.248) seconds
+
+Local management | Chromium virtual authenticator
+STALE OK
+STEP UP OK
+layout passed Overview
+layout passed Services
+layout passed Manage
+layout passed Monitors
+layout passed Internet
+layout passed Locations
+layout passed Incidents
+layout passed Activity
+layout passed Remote Access
+layout passed Settings
+DOWNLOAD OK
+layout passed Storage
+layout passed Passkeys
+layout passed Notifications
+layout passed More
+LOGOUT OK
+Test Case '-[WitnessKitTests.ManagementTests testBrowserFixture]' passed (70.664 seconds).
+Ruru rehearsal before browser renewals 30 p95 1382.183666 ms max 1695.3097910000001 ms
+Ruru rehearsal with browser renewals 172 p95 229.206417 ms max 330.885542 ms
+Ruru rehearsal verified transfers 35
+
+Ruru Xcode products | concurrent Release compilation
+Tests/WitnessKitTests/AdmissionTests.swift:92: error: -[WitnessKitTests.AdmissionTests testIdleAndSlowSocketsCannotBlockLeaseRenewal] : XCTAssertLessThan failed: ("1.104226917 seconds") is not less than ("1.0 seconds")
+Tests/WitnessKitTests/AdmissionTests.swift:178: error: -[WitnessKitTests.AdmissionTests testUnauthenticatedConnectionFloodCannotEvictRenewals] : XCTAssertEqual failed: ("20") is not equal to ("0") - renewals refused or evicted under an unauthenticated connection flood
+	 Executed 381 tests, with 2 failures (0 unexpected) in 179.347 (179.404) seconds
+	 Executed 23 tests, with 0 failures (0 unexpected) in 0.017 (0.021) seconds
+Python lease example
+Ran 4 tests in 0.556s
+
+OK
+
+Ruru Debug and repository checks
+Embedded Sparkle 2.10.1.
+docs/appcast.xml: 1 published items.
+docs/beta/appcast.xml: 0 published items.
+Sparkle configuration preflight passed. Archive signatures, live feeds and installation still require release validation.
+cloudflared: OK
+
+Ruru Debug scheme retest | interrupted during schema file read
+Test Case '-[WitnessKitTests.AdmissionTests testIdleAndSlowSocketsCannotBlockLeaseRenewal]' passed (0.496 seconds).
+Tests/WitnessKitTests/AdmissionTests.swift:178: error: -[WitnessKitTests.AdmissionTests testUnauthenticatedConnectionFloodCannotEvictRenewals] : XCTAssertEqual failed: ("18") is not equal to ("0") - renewals refused or evicted under an unauthenticated connection flood
+** TEST INTERRUPTED **
+Loopback URL error descriptions during the failing test
+   9 NSLocalizedDescription=Could not connect to the server.
+   5 NSLocalizedDescription=The network connection was lost.
+   4 NSLocalizedDescription=The request timed out.
+
+Remaining suites via xcrun xctest | two schema tests overlap with interrupted run
+Test Case '-[WitnessKitTests.StatusDocumentConformanceTests testSchemaFileMatchesParserLimits]' passed (0.001 seconds).
+Test Suite 'StatusDocumentConformanceTests' passed at 2026-12-16 18:14:19.062.
+Test Suite 'TunnelManagerTests' passed at 2026-12-16 18:14:21.074.
+Test Suite 'WitnessConfigurationTests' passed at 2026-12-16 18:14:21.255.
+Test Suite 'WitnessHTTPTests' passed at 2026-12-16 18:14:25.627.
+Test Suite 'WitnessInternetTests' passed at 2026-12-16 18:14:26.072.
+Test Suite 'WitnessTransportDiagnosticsTests' passed at 2026-12-16 18:14:26.262.
+Passed remaining suite cases 56
+Distinct WitnessKit tests in split retest 381
+RuruClientTests
+	 Executed 23 tests, with 0 failures (0 unexpected) in 0.025 (0.034) seconds
+
+Focused AdmissionTests via xcrun xctest | quieter host at start
+Test Case '-[WitnessKitTests.AdmissionTests testAbandonedRequestNeverChangesOwnership]' passed (7.085 seconds).
+Test Case '-[WitnessKitTests.AdmissionTests testAdmissionGateClassifiesFromTheFirstBytes]' passed (0.159 seconds).
+Test Case '-[WitnessKitTests.AdmissionTests testHealthAndPerIdentityLimitsWhileTheLeaseActorIsBusy]' passed (2.413 seconds).
+Test Case '-[WitnessKitTests.AdmissionTests testIdleAndSlowSocketsCannotBlockLeaseRenewal]' passed (0.288 seconds).
+Test Case '-[WitnessKitTests.AdmissionTests testUnauthenticatedConnectionFloodCannotEvictRenewals]' passed (0.959 seconds).
+Test Case '-[WitnessKitTests.AdmissionTests testUntrustedConnectionsAreClosedAfterTheirDeadline]' passed (2.149 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 13.054 (13.056) seconds

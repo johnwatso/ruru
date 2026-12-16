@@ -94,6 +94,7 @@
 		5F44C38191639314373AFE79 /* AppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC039156A34B2774A50AC5D8 /* AppUpdater.swift */; };
 		6475CF92FE41D745F5FE317D /* WitnessGuardingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53A80BFD855DE6B16681EEB9 /* WitnessGuardingViews.swift */; };
 		64F8A516B09601780E0419CF /* RuruDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61995EA39FB30EDA18A0328A /* RuruDiagnostics.swift */; };
+		669392BCACBD0A9642FE4F02 /* ruru-status-v1.schema.json in Resources */ = {isa = PBXBuildFile; fileRef = F5BBE72E12EFE0204D4FA22B /* ruru-status-v1.schema.json */; };
 		679936CB3B264E21FA3D84DA /* ServiceRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F8B04A7D7DFEA38CD009C7 /* ServiceRelay.swift */; };
 		6850F2CFF02B787F343D7F26 /* Monitoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B593CCB86129D4F176F104 /* Monitoring.swift */; };
 		69BD77EA1B6F27200A668986 /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B99CFFEA11C279D778755A7 /* PairingTests.swift */; };
@@ -463,6 +464,7 @@
 		F123AF7A4DD99345B3C56D4D /* WitnessServiceIconViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WitnessServiceIconViews.swift; sourceTree = "<group>"; };
 		F145CE56E5D8FD2683A690DA /* ConsoleAdministration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleAdministration.swift; sourceTree = "<group>"; };
 		F57727E845825216C8238D26 /* ConsoleHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleHost.swift; sourceTree = "<group>"; };
+		F5BBE72E12EFE0204D4FA22B /* ruru-status-v1.schema.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "ruru-status-v1.schema.json"; sourceTree = "<group>"; };
 		F60F2A37127B9C1CB7AF1093 /* FailoverProtectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailoverProtectionTests.swift; sourceTree = "<group>"; };
 		F91C91C9F41CB36F47DF2FD4 /* MonitorStatusDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorStatusDocument.swift; sourceTree = "<group>"; };
 		F956FE487DC26FA80021D29D /* RuruInteractionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuruInteractionActivity.swift; sourceTree = "<group>"; };
@@ -743,6 +745,14 @@
 			path = Tests/Chaos/Common;
 			sourceTree = "<group>";
 		};
+		A221D9F9375F92A096A31902 /* Documentation */ = {
+			isa = PBXGroup;
+			children = (
+				F5BBE72E12EFE0204D4FA22B /* ruru-status-v1.schema.json */,
+			);
+			path = Documentation;
+			sourceTree = "<group>";
+		};
 		C5BC625CC2718C62D39E69D3 /* WitnessKit */ = {
 			isa = PBXGroup;
 			children = (
@@ -786,6 +796,7 @@
 				942C28EF38B0715DB1E5ADB2 /* Authority */,
 				F0C62B313710D6CC8ECDA3DF /* ChaosTests */,
 				9BBBFE9B100F3348EA193233 /* Common */,
+				A221D9F9375F92A096A31902 /* Documentation */,
 				FC40E3D91CFB5923EE152A35 /* Packages */,
 				F23C10C64D67CCC3FB897DBC /* Participant */,
 				4991C877603B8AA0577992A8 /* Resources */,
@@ -982,6 +993,7 @@
 			buildConfigurationList = FFE9E58F4F962FB2911B1F71 /* Build configuration list for PBXNativeTarget "WitnessKitTests" */;
 			buildPhases = (
 				D65686A63D3E9F4DC17671E6 /* Sources */,
+				0E6105A7E84F6136379531E5 /* Resources */,
 				B56F70F4B94BF83694BF4D5E /* Frameworks */,
 				D0AF2BB67D31C4F63E0042E5 /* Embed Frameworks */,
 			);
@@ -1118,6 +1130,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		0E6105A7E84F6136379531E5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				669392BCACBD0A9642FE4F02 /* ruru-status-v1.schema.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D6682B03D75D2C1A127EACDD /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1630,7 +1650,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026121314;
+				CURRENT_PROJECT_VERSION = 2026121618;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1644,7 +1664,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = NO;
@@ -1851,7 +1871,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026121314;
+				CURRENT_PROJECT_VERSION = 2026121618;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -1871,7 +1891,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

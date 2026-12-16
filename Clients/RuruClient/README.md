@@ -63,6 +63,13 @@ host handles readiness and selection when managed. Follow the
 `planDeparture`, `relayDirectory`, `publish`, `receive`, `acknowledge`
 and `cancelTransfer`. Drain all writers before releasing permission.
 
+The v1 directory may advertise `chunkBytes` of 32768. The client negotiates
+each direction independently and defaults to 2048 when the value is missing
+or unknown. A sender and recipient can upgrade separately. Each transfer has
+one outstanding request at a time. The maximum plaintext is 2 MiB minus 28
+bytes. If publication fails, fetch a fresh directory and check the current
+session before retrying. A receipt never extends a lease.
+
 ## Use it safely
 
 Store the service token in Keychain, provide a stable node ID, and stop work

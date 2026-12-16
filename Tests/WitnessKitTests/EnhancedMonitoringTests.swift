@@ -299,8 +299,7 @@ final class StatusDocumentConformanceTests: XCTestCase {
     }
 
     func testSchemaFileMatchesParserLimits() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Documentation/ruru-status-v1.schema.json")
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "ruru-status-v1.schema", withExtension: "json"))
         let schema = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
         XCTAssertEqual((properties["components"] as? [String: Any])?["maxItems"] as? Int, MonitorStatusDocument.maxComponents)

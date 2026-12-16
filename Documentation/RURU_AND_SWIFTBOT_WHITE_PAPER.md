@@ -165,7 +165,7 @@ Ruru's security model has several distinct scopes:
 - **Observation safety:** participant reports and resource locations are bounded, authenticated within the service scope, and separate from lease authority.
 - **Operator policy:** enabling a catalogue, approving an origin, or selecting a Preferred Primary is explicit, persisted intent. It is not granted by a node merely reporting information.
 
-Ruru's HTTP listener has intentionally small limits: one request per connection, bounded headers/body, timeouts, and a limited number of coordination requests within the overall connection budget. The point is to preserve lease-renewal capacity and keep metadata capabilities from becoming a route to starve the authority.
+Ruru's HTTP listener has intentionally small limits: one request at a time, bounded connection reuse after authenticated grants, bounded headers and bodies, timeouts, and a limited number of coordination requests within the overall connection budget. The point is to preserve lease-renewal capacity and keep metadata capabilities from becoming a route to starve the authority.
 
 Ruru's native console supplies service ownership, known-server observations, activity, pairing, settings, and alerts. Closing the window leaves the menu-bar service alive. Optional alerts can use macOS notifications and configured webhook destinations, but alerts are operational aids, not a replacement for clients honoring their local lease deadlines.
 

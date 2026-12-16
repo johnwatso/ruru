@@ -6,6 +6,7 @@ actor ServiceRelay {
     struct Command: Decodable {
         enum Action: String, Decodable { case directory, put, get, acknowledge, cancel }
         let action: Action
+        let chunkBytes: Int?
         let leaseID: String?
         let recipient: String?
         let term: Int64?
@@ -39,6 +40,7 @@ actor ServiceRelay {
     private struct Reply: Encodable {
         let owner: String
         let term: Int64
+        var chunkBytes: Int?
         var keys: [String: Data]?
         var receipts: [String: UUID]?
         var transferID: UUID?
@@ -48,7 +50,7 @@ actor ServiceRelay {
     }
 
     private var slots = [Address: Slot]()
-    private static let chunk = 2048
+    private static let largeChunk = 32 * 1024
     private static let maximum = 2 * 1024 * 1024
 
     func handle(_ command: Command, cluster: String, caller: String, owner: String, term: Int64,
@@ -62,8 +64,11 @@ actor ServiceRelay {
         let address = Address(cluster: cluster, recipient: destination)
         guard command.action == .directory || command.term == term else { return conflict }
         guard !Task.isCancelled else { return .error("request_cancelled", status: 503) }
+        let chunk = command.chunkBytes ?? 2048
+        guard chunk == 2048 || chunk == Self.largeChunk else { return invalid }
         switch command.action {
         case .directory:
+            reply.chunkBytes = Self.largeChunk
             reply.keys = keys
             reply.receipts = Dictionary(uniqueKeysWithValues: slots.compactMap { key, slot in
                 guard key.cluster == cluster, slot.acknowledged else { return nil }
@@ -73,7 +78,7 @@ actor ServiceRelay {
             guard caller == owner, destination != caller, keys[destination] != nil,
                   let id = command.transferID, let total = command.total, (28...Self.maximum).contains(total),
                   let offset = command.offset, (0..<total).contains(offset),
-                  let bytes = command.data, bytes.count == min(total - offset, Self.chunk) else { return invalid }
+                  let bytes = command.data, bytes.count == min(total - offset, chunk) else { return invalid }
             if slots[address]?.id != id {
                 guard offset == 0 else { return conflict }
                 let used = slots.filter { $0.key != address }.values.reduce(0) { $0 + ($1.acknowledged ? 0 : $1.total) }
@@ -105,7 +110,7 @@ actor ServiceRelay {
                 reply.transferID = slot.id
                 reply.total = slot.total
                 reply.offset = offset
-                reply.data = slot.data.subdata(in: offset..<min(offset + Self.chunk, slot.total))
+                reply.data = slot.data.subdata(in: offset..<min(offset + chunk, slot.total))
             }
         case .cancel:
             guard caller == owner || caller == destination, let id = command.transferID, slots[address]?.id == id else { return conflict }

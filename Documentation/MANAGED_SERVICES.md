@@ -78,10 +78,13 @@ already received. Revocation cannot erase another Mac's local data.
 
 The relay currently shares the HTTP listener with separate admission limits
 and an in-memory queue. Each sealed checkpoint is limited to 2 MiB, sent in
-2 KiB chunks. The queue allows up to 128 recipient slots and 8 MiB of pending
+32 KiB chunks when negotiated and 2 KiB chunks with older peers. The queue allows up to 128 recipient slots and 8 MiB of pending
 data. Slots expire after three minutes of inactivity and may disappear on
 restart or reconfiguration. Interrupted transfers can require a fresh snapshot.
-History is paged in groups of 100. Large configuration or wiki data can block
+A managed switch or Quit allows up to 45 seconds for the final send and
+confirmation. An earlier loss of permission still stops work. Confirm the
+standby has caught up before switching. If confirmation fails, check the
+connection and current owner before retrying. History is paged in groups of 100. Large configuration or wiki data can block
 sync. A verified marker follows import. Configuration files, Keychain and
 history do not commit as one transaction. Check for partial imports after a
 failure. Keep affected instances passive and re-sync from the trusted owner.

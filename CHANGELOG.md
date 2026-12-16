@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Ruru 0.3.0 can reuse authenticated lease connections during busy periods.
+  Each request still requires valid credentials.
+- Faster encrypted transfers between updated clients reduce the wait for
+  a standby to confirm a switch. Older clients remain compatible.
+
 - Added opt-in [Remote Access](Documentation/REMOTE_ACCESS.md) for phones
   and computers. Approve owner enrolment on the Mac, sign in with a passkey
   and choose which controls to allow. A separate HTTPS route is required.

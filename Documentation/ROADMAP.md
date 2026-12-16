@@ -1,3 +1,16 @@
+## 2026-12-16 — Ruru 0.3.0 candidate
+
+- Added bounded, independently authenticated HTTP reuse for successful lease requests, separated listener and socket queues and reduced admission work. Preserved lease limits and expiry. The test proxy now closes its upstream hop explicitly.
+- Negotiated up to 32 KiB per relay request with a 2 KiB fallback, a paired-node-only body allowance and the existing sealed payload and aggregate limits. Updated RuruClient, the wire reference and mixed-client tests.
+- The [candidate checks](Audit/2026-12/candidate-0.3.0/README.md) passed 383 WitnessKit and 23 client tests. SwiftBot passed 1,133 tests in a merged local snapshot. An additional rehearsal exercised incomplete import, recovery, final receipt, handover and Stop. Physical deployment and distribution remain unverified.
+
+## 2026-12-16 — Ruru 0.3.0 and SwiftBot readiness audit
+
+- [Hold release and unattended cutover](Audit/2026-12/readiness-0.3.0/README.md). The isolated SwiftBot snapshot passed 1,098 tests. A separate two-coordinator rehearsal transferred 64 KiB, advanced the term and stopped both instances. A delayed 1 MiB receipt arrived at 37.43 seconds, after the simulated SwiftBot wait ended at 21.16 seconds.
+- Ruru passed 379 of 381 WitnessKit tests under load, 380 of 381 on a split retest, all 23 client tests and all six admission checks on a quieter repeat. The renewal load test missed 20 of 20 and then 18 of 20 responses on busy runs. The Xcode scheme was interrupted on a schema read. The remaining suites passed directly from Xcode-built bundles.
+- Six selected fault tests yielded ten records, zero confirmed ownership overlaps, one timing ambiguity and three simulated late effects in the suspension case. A virtual-passkey WebUI rehearsal covered 14 pages. [Evidence](Audit/2026-12/readiness-0.3.0/evidence.txt) and [local fixtures](Audit/2026-12/readiness-0.3.0/fixtures/README.md) are available for retesting.
+- SwiftBot changed during validation and still used a local package. The universal build was stopped for disk space. A fixed release pair, full fault campaign, signed updates, Intel Sequoia, real two-site sync, physical passkeys, live alerts and rollback remain open. No production changes.
+
 ## 2026-12-16 — Ruru website
 
 - Refreshed the public site with the updated owl, purple wordmark accent, light and dark screenshots, a step-by-step failover demo and setup answers. The download links to 0.2.0. The new Mac console, WebUI, named administrators, audit log and ntfy are labelled as development previews.

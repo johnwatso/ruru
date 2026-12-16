@@ -8,7 +8,7 @@ complete paired-bot failure drill remain part of ongoing pre-1.0 validation.
 
 ## ShipHook and Sparkle handoff
 
-Ruru embeds Sparkle **2.9.5**, matching SwiftMiner, with these publishing inputs:
+Ruru embeds Sparkle **2.10.1** as pinned in `project.yml`. ShipHook uses the following publishing inputs.
 
 - Xcode project/scheme: `Ruru.xcodeproj` / `Ruru`, configuration `Release`.
 - Bundle identifier: `dev.ruruapp.ruru` (formerly `com.swiftmesh.witness`); product: `Ruru.app`.
@@ -80,7 +80,13 @@ archive signature. Use `--allow-unconfigured` only for development validation.
    - Run `Scripts/Chaos/run_chaos.sh` (quick tier) for every release.
    - Run `Scripts/Chaos/run_chaos.sh --full` for any change to `LeaseStore`, the high-water record, lease sessions, admission or RuruClient's lease code.
    - Then compare `SUMMARY.md` and the per-scenario summaries with the latest archive (`Documentation/Audit/2026-12/fixed-chaos-0.2.1/`).
-   - Any participant or definite authority overlap, any term violation or reuse, or any failed test blocks the release. The one exception is scenario 16 (FO-13, accepted).
+   - Any participant or definite authority overlap, any term violation or reuse, or any failed test blocks the release. Scenario 16 (FO-13) deliberately demonstrates late delivery to a receiver
+     that cannot reject stale actions. The exception only covers the expected
+     synthetic late effects in that scenario. A confirmed ownership overlap,
+     a reused term, an effect accepted by the fenced receiver after expiry or
+     an unexpected assertion failure still blocks release. For a managed
+     integration, separately check dispatch and cancellation at the application
+     boundary. Never promise exactly-once delivery to an external receiver.
    - Archive the new results beside the previous ones.
 5. Verify behaviour on the Intel Sequoia/OpenCore deployment Mac. Complete Primary loss, recovery, authority loss, restart quarantine, and network-partition drills with paired bots before describing that revision as deployment-validated.
 

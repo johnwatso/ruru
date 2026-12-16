@@ -27,6 +27,9 @@ public struct RuruRelayDirectory: Decodable, Sendable {
     public let term: Int64
     public let keys: [String: Data]
     public let receipts: [String: UUID]
+    /// Absent on the original v1 authority. Only the negotiated size is sent.
+    public let chunkBytes: Int?
+    fileprivate var negotiatedChunk: Int? { chunkBytes == 32 * 1024 ? chunkBytes : nil }
 }
 
 public struct RuruTransfer: Sendable {
@@ -45,6 +48,7 @@ private struct RelayCommand: Encodable {
     var offset: Int?
     var total: Int?
     var data: Data?
+    var chunkBytes: Int?
 }
 
 private struct RelayReply: Decodable {
@@ -73,8 +77,10 @@ extension RuruLeaseClient {
 
     private func relay(_ command: RelayCommand) async throws -> RelayReply {
         try Task.checkCancellation()
-        let encoded = try JSONEncoder().encode(command)
-        guard encoded.count <= 4096 else { throw RuruError.invalidRequest }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let encoded = try encoder.encode(command)
+        guard encoded.count <= (command.chunkBytes == nil ? 4096 : 48 * 1024) else { throw RuruError.invalidRequest }
         let data = try await send("/v1/service/relay", body: encoded)
         let reply = try JSONDecoder().decode(RelayReply.self, from: data)
         guard reply.term == command.term else { throw RuruError.ownershipLost }
@@ -119,9 +125,10 @@ extension RuruLeaseClient {
         var offset = 0
         while offset < sealed.count {
             guard lease.isValid else { throw RuruError.ownershipLost }
-            let end = min(offset + 2048, sealed.count)
+            let end = min(offset + (directory.negotiatedChunk ?? 2048), sealed.count)
             let response = try await chunk(.init(action: "put", leaseID: lease.leaseID, recipient: recipient, term: lease.term,
-                transferID: id, offset: offset, total: sealed.count, data: sealed.subdata(in: offset..<end)))
+                transferID: id, offset: offset, total: sealed.count, data: sealed.subdata(in: offset..<end),
+                chunkBytes: directory.negotiatedChunk))
             guard response.offset == end else { throw RuruError.invalidRequest }
             offset = end
         }
@@ -138,11 +145,12 @@ extension RuruLeaseClient {
         repeat {
             let reply: RelayReply
             do {
-                reply = try await chunk(.init(action: "get", term: directory.term, transferID: identifier, offset: sealed.count))
+                reply = try await chunk(.init(action: "get", term: directory.term, transferID: identifier, offset: sealed.count,
+                                              chunkBytes: directory.negotiatedChunk))
             } catch RuruError.server(status: 409, code: "relay_changed") where identifier == nil { return nil }
             guard let id = reply.transferID, let length = reply.total, (28...2 * 1024 * 1024).contains(length),
                   identifier == nil || (identifier == id && total == length), reply.owner == directory.owner,
-                  reply.offset == sealed.count, let data = reply.data, data.count == min(2048, length - sealed.count)
+                  reply.offset == sealed.count, let data = reply.data, data.count == min(directory.negotiatedChunk ?? 2048, length - sealed.count)
             else { throw RuruError.invalidRequest }
             identifier = id
             total = length

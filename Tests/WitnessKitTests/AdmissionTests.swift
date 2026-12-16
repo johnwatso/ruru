@@ -70,6 +70,21 @@ final class AdmissionTests: XCTestCase {
         return (response as? HTTPURLResponse)?.statusCode ?? -1
     }
 
+    func testReusedLeaseConnectionDoesNotCarryAuthority() async throws {
+        let (server, _, port) = try await start()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel(); Task { await server.stop() } }
+        let grant = try await session.data(for: Self.lease(port, "acquire", token: alpha, node: "alpha"))
+        let term = try JSONDecoder().decode(LeaseGrant.self, from: grant.0).term
+        XCTAssertEqual((grant.1 as? HTTPURLResponse)?.value(forHTTPHeaderField: "Connection"), "keep-alive")
+        let renewed = await Self.status(Self.lease(port, "renew", token: alpha, node: "alpha", term: term), session)
+        XCTAssertEqual(renewed, 200)
+        let rejected = await Self.status(Self.lease(port, "renew", token: "invalid", node: "alpha", term: term), session)
+        XCTAssertEqual(rejected, 401)
+        let accepted = await server.acceptedConnectionCount
+        XCTAssertEqual(accepted, 1)
+    }
+
     func testIdleAndSlowSocketsCannotBlockLeaseRenewal() async throws {
         let (server, _, port) = try await start()
         let session = URLSession(configuration: .ephemeral)
