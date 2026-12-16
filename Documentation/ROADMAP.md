@@ -1,3 +1,10 @@
+## 2026-12-17 — README refresh and main branch consolidation
+
+- Updated `README.md` and `Documentation/Images/app-icon.png` (from `Website/assets/ruru.png`) to reflect the 0.3.0 development build, linking the dark/light Mac and WebUI preview assets while keeping the published `0.2.0` release clearly distinguished.
+- Consolidated `codex/ruru-0.3.0` and pending 0.3.0 work (app-model modularisation, UniFi site health and cellular monitoring, and 0.3.0 failover/recovery validation records) onto `main` after removing stray duplicate `Ruru 2.xcodeproj` and `Ruru 3.xcodeproj` directories.
+- Verification on the consolidated tree: `xcodegen` regenerated `Ruru.xcodeproj`; the `Ruru` Xcode scheme passed 395 `WitnessKitTests` and 23 `RuruClientTests` (0 failures); `RuruClient` SwiftPM tests passed 23/23 using `/private/tmp/ruru-client-build` as `--scratch-path` (to avoid iCloud Drive FileProvider extended-attribute codesign failures in `.build`); Python lease example tests passed 4/4; `git diff --check` passed.
+- Limits: no new release tag, no ShipHook distribution signing or appcast update, and the 0.3.0 release hold recorded in [validation](Audit/2026-12/validation/README.md) remains in place.
+
 ## 2026-12-17 — UniFi site monitoring
 
 - Added [Site Manager setup](MANAGED_SERVICES.md#unifi-site-health-and-cellular-alerts), read-only gateway and WAN observations, ISP matching, a separate cellular warning and primary recovery, and native and WebUI history. Monitor keys stay in Keychain. Lease decisions and the public client contract are unchanged.
