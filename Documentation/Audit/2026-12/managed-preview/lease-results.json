@@ -1,0 +1,174 @@
+[
+  {
+    "scenario": "00-smoke",
+    "seed": 1,
+    "durationS": 4.369700625,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 0,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 1,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "maxms": 38.307625,
+      "n": 1,
+      "p50ms": 38.307625,
+      "p95ms": 38.307625,
+      "p99ms": 38.307625
+    }
+  },
+  {
+    "scenario": "02-primary-crash-10s-retry1s",
+    "seed": 2,
+    "durationS": 63.052930584,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 10.92262825,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 3,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "maxms": 58.671584,
+      "n": 3,
+      "p50ms": 50.379791,
+      "p95ms": 58.671584,
+      "p99ms": 58.671584
+    }
+  },
+  {
+    "scenario": "02-primary-crash-10s-retry5s",
+    "seed": 3,
+    "durationS": 58.540168541,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 14.143234,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 2,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "maxms": 28.552084,
+      "n": 2,
+      "p50ms": 28.552084,
+      "p95ms": 28.552084,
+      "p99ms": 28.552084
+    }
+  },
+  {
+    "scenario": "04-authority-sigkill",
+    "seed": 1,
+    "durationS": 6.995953375,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 0,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 2,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "maxms": 54.162208,
+      "n": 2,
+      "p50ms": 54.162208,
+      "p95ms": 54.162208,
+      "p99ms": 54.162208
+    }
+  },
+  {
+    "scenario": "04-authority-sigkill-30s",
+    "seed": 1,
+    "durationS": 7.0445375,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 0,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 0,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "n": 0
+    }
+  },
+  {
+    "scenario": "17-duplicate-identity",
+    "seed": 17,
+    "durationS": 30.356775542,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 0,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 12,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "maxms": 768.731333,
+      "n": 12,
+      "p50ms": 266.808458,
+      "p95ms": 361.448917,
+      "p99ms": 768.731333
+    }
+  },
+  {
+    "scenario": "17b-zombie-restart-same-identity",
+    "seed": 171,
+    "durationS": 20.863806125,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 0,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 8,
+    "renewFailures": 0,
+    "renewClientLatency": {
+      "maxms": 436.501458,
+      "n": 8,
+      "p50ms": 205.308416,
+      "p95ms": 436.501458,
+      "p99ms": 436.501458
+    }
+  },
+  {
+    "scenario": "18-credential-rotation-revocation",
+    "seed": 1,
+    "durationS": 28.334918375,
+    "safetyHolds": true,
+    "authorityDefiniteOverlaps": 0,
+    "authorityPossibleOverlaps": 0,
+    "authorityTermReuse": 0,
+    "termViolations": 0,
+    "effectsAfterDeadline": 0,
+    "maxNoOwnerGapS": 1.708428292,
+    "unfencedStaleLandings": 0,
+    "renewTotal": 14,
+    "renewFailures": 7,
+    "renewClientLatency": {
+      "maxms": 385.649417,
+      "n": 7,
+      "p50ms": 269.943792,
+      "p95ms": 385.649417,
+      "p99ms": 385.649417
+    }
+  }
+]

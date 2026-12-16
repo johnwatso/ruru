@@ -1,0 +1,99 @@
+START ChaosScenarioTests/test02PrimaryCrash10s 00:34:15
+END ChaosScenarioTests/test02PrimaryCrash10s 00:36:18 passed 114.506s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test03StandbyCrash 00:36:18
+END ChaosScenarioTests/test03StandbyCrash 00:36:51 passed 29.873s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test04AuthoritySIGKILL 00:36:51
+END ChaosScenarioTests/test04AuthoritySIGKILL 00:37:25 failed 14.112s assertionErrors=2 EXIT 65
+START ChaosScenarioTests/test05AuthorityReopenInProcess 00:37:26
+END ChaosScenarioTests/test05AuthorityReopenInProcess 00:37:53 failed 7.638s assertionErrors=1 EXIT 65
+START ChaosScenarioTests/test06RepeatedAuthorityRestarts 00:37:53
+END ChaosScenarioTests/test06RepeatedAuthorityRestarts 00:38:58 passed 59.845s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test07RuruUnreachableBoth 00:38:58
+END ChaosScenarioTests/test07RuruUnreachableBoth 00:40:00 passed 58.248s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test08OwnerPartitioned 00:40:00
+END ChaosScenarioTests/test08OwnerPartitioned 00:41:07 passed 63.553s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test09AsymmetricResponsesLost 00:41:07
+END ChaosScenarioTests/test09AsymmetricResponsesLost 00:44:54 passed 223.963s assertionErrors=0 EXIT 0
+QUEUE DONE 00:44:55
+START ChaosScenarioTests/test04AuthoritySIGKILL 00:44:57
+END ChaosScenarioTests/test04AuthoritySIGKILL 00:45:56 passed 54.611s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test05AuthorityReopenInProcess 00:45:56
+END ChaosScenarioTests/test05AuthorityReopenInProcess 00:46:16 passed 17.211s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test11IntermittentLoss 00:46:16
+END ChaosScenarioTests/test11IntermittentLoss 00:47:51 passed 90.485s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test12Latency 00:47:51
+END ChaosScenarioTests/test12Latency 00:51:48 passed 233.551s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test13LostSuccessfulResponses 00:51:48
+END ChaosScenarioTests/test13LostSuccessfulResponses 00:54:00 failed 111.448s assertionErrors=1 EXIT 65
+START ChaosScenarioTests/test14DuplicateAndReorder 00:54:00
+END ChaosScenarioTests/test14DuplicateAndReorder 00:55:37 failed 76.042s assertionErrors=1 EXIT 65
+START ChaosScenarioTests/test15SimultaneousParticipantRestarts 00:55:37
+END ChaosScenarioTests/test15SimultaneousParticipantRestarts 00:55:56 passed 13.012s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test16SuspendedOwnerGCPause 00:55:57
+END ChaosScenarioTests/test16SuspendedOwnerGCPause 00:56:51 passed 50.430s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test17DuplicateIdentity 00:56:51
+END ChaosScenarioTests/test17DuplicateIdentity 00:57:45 passed 51.191s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test18CredentialRotationAndRevocation 00:57:45
+END ChaosScenarioTests/test18CredentialRotationAndRevocation 00:58:16 passed 25.382s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test19LeaseDurationChange 00:58:16
+END ChaosScenarioTests/test19LeaseDurationChange 01:00:06 passed 106.518s assertionErrors=0 EXIT 0
+START ChaosStorageTests/test20DatabaseCorruption 01:00:06
+END ChaosStorageTests/test20DatabaseCorruption 01:01:08  assertionErrors=4 EXIT 65
+QUEUE DONE 01:01:08
+START ChaosStorageTests/test21DiskFull 01:01:10
+END ChaosStorageTests/test21DiskFull 01:01:48 passed 34.211s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test23ConcurrentAcquires 01:01:48
+END ChaosLoadTests/test23ConcurrentAcquires 01:01:52  assertionErrors=4 EXIT 65
+START ChaosLoadTests/test24aHealthFlood 01:01:52
+END ChaosLoadTests/test24aHealthFlood 01:01:55  assertionErrors=4 EXIT 65
+START ChaosLoadTests/test24bUnauthenticatedLeaseFlood 01:01:55
+END ChaosLoadTests/test24bUnauthenticatedLeaseFlood 01:01:58  assertionErrors=4 EXIT 65
+START ChaosLoadTests/test24cWebPathFlood 01:01:58
+END ChaosLoadTests/test24cWebPathFlood 01:02:01  assertionErrors=4 EXIT 65
+START ChaosLoadTests/test24dCoordinationFlood 01:02:01
+END ChaosLoadTests/test24dCoordinationFlood 01:02:04  assertionErrors=4 EXIT 65
+START ChaosLoadTests/test24eSlowloris 01:02:04
+END ChaosLoadTests/test24eSlowloris 01:02:08  assertionErrors=4 EXIT 65
+START ChaosLoadTests/test24fSlowloris30sLease 01:02:08
+--- restart queue
+START ChaosRegressionTests 01:02:29
+END ChaosRegressionTests 01:02:37 passed 0.149s assertionErrors=0 EXIT 0
+START ChaosStorageTests/test20DatabaseCorruption 01:02:37
+END ChaosStorageTests/test20DatabaseCorruption 01:03:38 failed 41.655s assertionErrors=4 EXIT 65
+START ChaosLoadTests/test23ConcurrentAcquires 01:03:38
+END ChaosLoadTests/test23ConcurrentAcquires 01:04:00 passed 3.097s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24aHealthFlood 01:04:00
+END ChaosLoadTests/test24aHealthFlood 01:04:50 passed 46.759s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24bUnauthenticatedLeaseFlood 01:04:50
+END ChaosLoadTests/test24bUnauthenticatedLeaseFlood 01:05:40 passed 45.945s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24cWebPathFlood 01:05:40
+END ChaosLoadTests/test24cWebPathFlood 01:06:29 passed 45.979s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24dCoordinationFlood 01:06:29
+END ChaosLoadTests/test24dCoordinationFlood 01:07:19 passed 46.059s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24eSlowloris 01:07:19
+END ChaosLoadTests/test24eSlowloris 01:09:41 passed 139.149s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24fSlowloris30sLease 01:09:41
+END ChaosLoadTests/test24fSlowloris30sLease 01:11:01 passed 76.064s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test24gMixedFlood 01:11:01
+END ChaosLoadTests/test24gMixedFlood 01:11:51 passed 46.839s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test13LostSuccessfulResponses 01:11:51
+END ChaosScenarioTests/test13LostSuccessfulResponses 01:13:46 passed 111.355s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test14DuplicateAndReorder 01:13:46
+END ChaosScenarioTests/test14DuplicateAndReorder 01:15:04 passed 74.571s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test25GracefulFailoverCycles 01:15:05
+END ChaosLoadTests/test25GracefulFailoverCycles 01:16:02 passed 53.842s assertionErrors=0 EXIT 0
+START ChaosLoadTests/test25bCrashFailoverCycles 01:16:02
+END ChaosLoadTests/test25bCrashFailoverCycles 01:18:55 passed 170.240s assertionErrors=0 EXIT 0
+START ChaosStorageTests/test22BackupRestore 01:18:55
+END ChaosStorageTests/test22BackupRestore 01:24:08 passed 308.817s assertionErrors=0 EXIT 0
+START ChaosRandomizedTests/test26bRandomized10sNetworkAndCrashOnly 01:24:08
+END ChaosRandomizedTests/test26bRandomized10sNetworkAndCrashOnly 01:27:15 passed 183.559s assertionErrors=0 EXIT 0
+START ChaosRandomizedTests/test26aRandomized10sWithSuspendAndAuthorityFaults 01:27:15
+END ChaosRandomizedTests/test26aRandomized10sWithSuspendAndAuthorityFaults 01:32:22 passed 303.538s assertionErrors=0 EXIT 0
+START ChaosRandomizedTests/test26cRandomized30s 01:32:22
+END ChaosRandomizedTests/test26cRandomized30s 01:36:29 passed 243.538s assertionErrors=0 EXIT 0
+START ChaosScenarioTests/test02PrimaryCrash30s 01:36:29
+END ChaosScenarioTests/test02PrimaryCrash30s 01:38:28 passed 114.644s assertionErrors=0 EXIT 0
+START AuthorityCampaign 01:38:28
+END AuthorityCampaign 01:38:32  assertionErrors=0 EXIT 0
+QUEUE DONE 01:38:32

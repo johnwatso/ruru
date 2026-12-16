@@ -216,3 +216,110 @@ final class RuruStatusExposureTests: XCTestCase {
         XCTAssertNil(RuruPairingInvite("ruru.example.com 7KQ4-M2X0"), "0 is not in Ruru's alphabet")
     }
 }
+
+/// SEC-N-09 and client-side lease sessions (FO-01, FO-03).
+final class RuruClientTransportAndSessionTests: XCTestCase {
+    private func client(endpoint: String = "https://ruru.example.com") -> RuruLeaseClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        StubProtocol.requests = []
+        return RuruLeaseClient(configuration: .init(endpoint: URL(string: endpoint)!, clusterID: "bot", nodeID: "home",
+                                                    token: "secret-token-value"),
+                               session: URLSession(configuration: configuration))
+    }
+
+    private func body(_ index: Int) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: StubProtocol.requests[index].httpBody ?? Data()) as? [String: Any])
+    }
+
+    func testCleartextEndpointsOffThisMacAreRefusedBeforeSending() async {
+        for endpoint in ["http://ruru.example.com", "http://10.11.1.5:38990", "ftp://ruru.example.com"] {
+            do { _ = try await client(endpoint: endpoint).acquire(); XCTFail(endpoint) }
+            catch { XCTAssertEqual(error as? RuruError, .transport("insecure_endpoint"), endpoint) }
+            XCTAssertTrue(StubProtocol.requests.isEmpty, "\(endpoint): the token must not be sent")
+        }
+        for endpoint in ["https://ruru.example.com", "http://127.0.0.1:38990", "http://localhost:38990", "http://[::1]:38990"] {
+            XCTAssertTrue(RuruConfiguration(endpoint: URL(string: endpoint)!, clusterID: "bot", nodeID: "a", token: "t").hasSecureTransport, endpoint)
+        }
+    }
+
+    func testPairingRefusesCleartextEndpoints() async {
+        do {
+            _ = try await RuruPairing.pair(endpoint: URL(string: "http://ruru.example.com")!, code: "ABCD-EFGH", nodeID: "home",
+                                           timeout: .seconds(1))
+            XCTFail("paired over cleartext")
+        } catch {}
+    }
+
+    func testRedirectsAreRefused() async {
+        StubProtocol.replies = [(302, "{}")]
+        do { _ = try await client().acquire(); XCTFail("followed a redirect") }
+        catch { XCTAssertEqual(error as? RuruError, .transport("redirect_refused")) }
+        XCTAssertEqual(StubProtocol.requests.count, 1)
+    }
+
+    func testDefaultSessionKeepsNoCookiesCacheOrCredentials() {
+        let configuration = RuruLeaseClient.defaultSession.configuration
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertNil(configuration.urlCredentialStorage)
+    }
+
+    func testTokenNeverAppearsInDescriptions() {
+        let configuration = RuruConfiguration(endpoint: URL(string: "https://ruru.example.com")!, clusterID: "bot",
+                                              nodeID: "home", token: "secret-token-value")
+        for text in ["\(configuration)", String(reflecting: configuration), String(describing: Mirror(reflecting: configuration).children.map { $0 })] {
+            XCTAssertFalse(text.contains("secret-token-value"), text)
+        }
+    }
+
+    func testSessionFieldsAreSentAndReused() async throws {
+        let client = client()
+        StubProtocol.replies = [(503, #"{"error":"authority_unavailable"}"#),
+                                (200, #"{"ownerNodeID":"home","term":3,"expiresInSeconds":30,"leaseSessions":true}"#),
+                                (200, #"{"ownerNodeID":"home","term":3,"expiresInSeconds":30,"leaseSessions":true}"#),
+                                (200, #"{"released":true}"#),
+                                (200, #"{"ownerNodeID":"home","term":4,"expiresInSeconds":30,"leaseSessions":true}"#)]
+        do { _ = try await client.acquire(); XCTFail("expected 503") } catch {}
+        let lease = try await client.acquire()
+        XCTAssertTrue(lease.isSessionBound)
+        let lost = try body(0), retried = try body(1)
+        let instance = try XCTUnwrap(lost["instanceID"] as? String), secret = try XCTUnwrap(lost["leaseID"] as? String)
+        XCTAssertGreaterThanOrEqual(secret.count, 32)
+        XCTAssertEqual(retried["leaseID"] as? String, secret, "a retry after a lost response reuses the session")
+        XCTAssertEqual(retried["instanceID"] as? String, instance)
+        _ = try await client.renew(lease)
+        XCTAssertEqual(try body(2)["leaseID"] as? String, secret)
+        try await client.release(lease)
+        XCTAssertEqual(try body(3)["leaseID"] as? String, secret)
+        _ = try await client.acquire()
+        let next = try body(4)
+        XCTAssertNotEqual(next["leaseID"] as? String, secret, "a released session's secret is never reused")
+        XCTAssertEqual(next["instanceID"] as? String, instance)
+    }
+
+    func testADefiniteRefusalRetiresThePendingSecret() async throws {
+        let client = client()
+        StubProtocol.replies = [(409, #"{"error":"ownership_held"}"#),
+                                (409, #"{"error":"lease_session_ended"}"#),
+                                (200, #"{"ownerNodeID":"home","term":3,"expiresInSeconds":30,"leaseSessions":true}"#)]
+        for expected in [RuruError.ownershipHeld, .ownershipLost] {
+            do { _ = try await client.acquire(); XCTFail("expected \(expected)") }
+            catch { XCTAssertEqual(error as? RuruError, expected) }
+        }
+        _ = try await client.acquire()
+        let secrets = try (0..<3).map { try body($0)["leaseID"] as? String }
+        XCTAssertEqual(Set(secrets.compactMap { $0 }).count, 3, "each definite refusal starts a new session")
+    }
+
+    func testAnAuthorityWithoutSessionsYieldsAnUnboundLease() async throws {
+        StubProtocol.replies = [(200, #"{"ownerNodeID":"home","term":3,"expiresInSeconds":30}"#)]
+        let lease = try await client().acquire()
+        XCTAssertFalse(lease.isSessionBound)
+    }
+
+    func testEachProcessHasADistinctInstance() {
+        XCTAssertGreaterThanOrEqual(RuruInstance.current.count, 16)
+        XCTAssertEqual(RuruInstance.current, RuruInstance.current)
+    }
+}

@@ -1,0 +1,205 @@
+[
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 9,
+    "opened" : true,
+    "recoverySeconds" : 9.9999925419999993,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=8"
+    ],
+    "termRegressed" : false,
+    "variant" : "intact"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-sigkill-db-truncated-half-23C1446A\/db\/leases.duckdb.wal\\\": Could not read enough bytes from file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-sigkill-db-truncated-half-23C1446A\/db\/leases.duckdb\\\": attempted to read 262144 bytes from location 798720\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-truncated-half"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-sigkill-db-zero-length-3DE3765E\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-zero-length"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-sigkill-db-header-flip-D4FEA155\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-header-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "connectionQueryError(reason: Optional(\"IO Error: Corrupt database file: computed checksum 10293403727666304042 does not match stored checksum 2245845631157163050 in block at location 274432\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-middle-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-sigkill-db-tail-flip-FC159E95\/db\/leases.duckdb.wal\\\": Corrupt database file: computed checksum 3015937269083427333 does not match stored checksum 1215820901224813829 in block at location 798720\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-tail-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "Ownership database: Previously initialized DuckDB storage is missing or damaged. It will not be reset.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-deleted-marker-kept"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "Ownership database: An unmarked DuckDB database exists. It will not be replaced or adopted.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "marker-deleted"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 4,
+    "opened" : true,
+    "recoverySeconds" : 0,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=3"
+    ],
+    "termRegressed" : true,
+    "variant" : "wal-deleted"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 6,
+    "opened" : true,
+    "recoverySeconds" : 0,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=5"
+    ],
+    "termRegressed" : true,
+    "variant" : "wal-truncated-half"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 8,
+    "opened" : true,
+    "recoverySeconds" : 0,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=7"
+    ],
+    "termRegressed" : true,
+    "variant" : "wal-truncated-last-64B"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 6,
+    "opened" : true,
+    "recoverySeconds" : 0,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=5"
+    ],
+    "termRegressed" : true,
+    "variant" : "wal-middle-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-sigkill-wal-tail-flip-243EC7F1\/db\/leases.duckdb.wal\\\": Corrupt WAL file: entry at byte position 7515 computed checksum 11923705307119039294 does not match stored checksum 16682508785240467321\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "wal-tail-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 9,
+    "opened" : true,
+    "recoverySeconds" : 9.9999893749999984,
+    "stop" : "clean",
+    "storedTerms" : [
+      "bot=8"
+    ],
+    "termRegressed" : false,
+    "variant" : "intact"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "connectionQueryError(reason: Optional(\"IO Error: Could not read enough bytes from file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-clean-db-truncated-half-EF12F1AC\/db\/leases.duckdb\\\": attempted to read 262144 bytes from location 1847296\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-truncated-half"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-clean-db-zero-length-64A79DE1\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-zero-length"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/audit\/chaos\/work\/20-corruption-clean-db-header-flip-233B427D\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-header-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 9,
+    "opened" : true,
+    "recoverySeconds" : 9.9999892090000007,
+    "stop" : "clean",
+    "storedTerms" : [
+      "bot=8"
+    ],
+    "termRegressed" : false,
+    "variant" : "db-middle-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "connectionQueryError(reason: Optional(\"IO Error: Corrupt database file: computed checksum 1910897232418460165 does not match stored checksum 2558443384649815301 in block at location 1847296\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-tail-flip"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "Ownership database: Previously initialized DuckDB storage is missing or damaged. It will not be reset.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-deleted-marker-kept"
+  },
+  {
+    "acknowledgedTerm" : 8,
+    "dbPreserved" : true,
+    "error" : "Ownership database: An unmarked DuckDB database exists. It will not be replaced or adopted.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "marker-deleted"
+  }
+]

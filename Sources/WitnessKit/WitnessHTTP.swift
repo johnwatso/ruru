@@ -8,40 +8,6 @@ struct HTTPRequest: Sendable {
     let body: Data
 }
 
-/// A deliberately narrow browser surface hosted beside the authority protocol.
-/// It cannot alter lease routing: `/v1/*` remains owned by `WitnessRouter`, and
-/// the application supplies a handler only for the Web UI path namespace.
-public struct WitnessWebRequest: Sendable {
-    public let method: String
-    public let path: String
-    public let headers: [String: String]
-    public let body: Data
-    /// True only when the TCP peer is this Mac. The bundled cloudflared helper
-    /// connects locally, so handlers can refuse a direct LAN peer.
-    public let isLoopbackPeer: Bool
-
-    init(_ request: HTTPRequest, isLoopbackPeer: Bool) {
-        method = request.method; path = request.path; headers = request.headers; body = request.body
-        self.isLoopbackPeer = isLoopbackPeer
-    }
-}
-
-/// A complete browser response. The HTTP server validates header values before
-/// writing them, so a Web UI handler cannot introduce response splitting.
-public struct WitnessWebResponse: Sendable {
-    public let status: Int
-    public let contentType: String
-    public let body: Data
-    public let headers: [String: String]
-
-    public init(status: Int = 200, contentType: String = "application/json; charset=utf-8",
-                body: Data = Data(), headers: [String: String] = [:]) {
-        self.status = status; self.contentType = contentType; self.body = body; self.headers = headers
-    }
-}
-
-public typealias WitnessWebHandler = @Sendable (WitnessWebRequest) async -> WitnessWebResponse?
-
 enum HTTPParseResult {
     case incomplete
     case request(HTTPRequest)
@@ -104,9 +70,11 @@ public struct WitnessNodeToken: Codable, Sendable, Equatable {
     /// rotation response was lost can retry and collect the current token.
     public let previousToken: String?
     public let previousExpires: Date?
+    public let transferKey: Data?
     public init(nodeID: String, token: String, name: String? = nil,
-                previousToken: String? = nil, previousExpires: Date? = nil) {
+                previousToken: String? = nil, previousExpires: Date? = nil, transferKey: Data? = nil) {
         self.nodeID = nodeID; self.token = token; self.name = name
+        self.transferKey = transferKey
         self.previousToken = previousToken; self.previousExpires = previousExpires
     }
 }
@@ -118,20 +86,34 @@ public struct WitnessServiceCredential: Sendable {
     /// The shared token this one replaced, while a rotation grace period lasts. It can still
     /// authenticate, and `/v1/credential/rotate` returns the current token to its holder.
     public let previousToken: String?
+    /// When the previous shared token stops authenticating. Checked on every
+    /// request, so a missed reconfiguration cannot extend the grace period.
+    public let previousTokenExpires: Date?
     public let nodeTokens: [WitnessNodeToken]
     public let primaryPreference: WitnessPrimaryPreference
     public let coordinationPolicy: CoordinationPolicy
     public let leaseSeconds: Double
-    public init(clusterID: String, token: String, previousToken: String? = nil, nodeTokens: [WitnessNodeToken] = [],
+    /// When true, lease requests without the session protocol (0.2.0 clients)
+    /// are refused before any lease state is read.
+    public let requireLeaseSessions: Bool
+    /// When false, the shared service token (current and previous) is refused
+    /// on every route. Paired servers use their own node tokens.
+    public let allowsSharedToken: Bool
+    public init(clusterID: String, token: String, previousToken: String? = nil, previousTokenExpires: Date? = nil,
+                nodeTokens: [WitnessNodeToken] = [],
                 primaryPreference: WitnessPrimaryPreference = .init(),
-                coordinationPolicy: CoordinationPolicy = .init(), leaseSeconds: Double = LeaseStore.leaseDuration) {
+                coordinationPolicy: CoordinationPolicy = .init(), leaseSeconds: Double = LeaseStore.leaseDuration,
+                requireLeaseSessions: Bool = false, allowsSharedToken: Bool = true) {
         self.clusterID = clusterID
         self.token = token
         self.previousToken = previousToken
+        self.previousTokenExpires = previousTokenExpires
         self.nodeTokens = nodeTokens
         self.primaryPreference = primaryPreference
         self.coordinationPolicy = coordinationPolicy
         self.leaseSeconds = leaseSeconds
+        self.requireLeaseSessions = requireLeaseSessions
+        self.allowsSharedToken = allowsSharedToken
     }
 }
 
@@ -141,10 +123,17 @@ struct WitnessIdentity: Sendable, Equatable {
     let nodeID: String?
     /// True when the caller presented a token that has since been replaced.
     var usedPrevious = false
+    /// Node IDs in this service that have their own node token. The shared
+    /// token can never speak for them.
+    var pairedNodeIDs: Set<String> = []
 
-    /// A node token may only act as its own node.
+    /// A node token may only act as its own node. The shared service token may
+    /// act only for nodes that have not been paired with their own token.
     func permits(nodeID claimed: String?) -> Bool {
-        guard let nodeID else { return true }
+        guard let nodeID else {
+            guard let claimed else { return true }
+            return !pairedNodeIDs.contains(claimed)
+        }
         return claimed == nil || claimed == nodeID
     }
 }
@@ -153,10 +142,11 @@ struct WitnessAuthorization: Sendable {
     private struct NodeCode: Sendable { let identity: WitnessIdentity; let code: Data; let expires: Date? }
     private let codes: [String: Data]
     private let nodeCodes: [NodeCode]
-    private let previousCodes: [String: Data]
+    private let previousCodes: [String: (code: Data, expires: Date?)]
     private let previousNodeCodes: [NodeCode]
+    private let pairedNodes: [String: Set<String>]
     private static let authContext = Data("Ruru-auth-v1".utf8)
-    init() { codes = [:]; nodeCodes = []; previousCodes = [:]; previousNodeCodes = [] }
+    init() { codes = [:]; nodeCodes = []; previousCodes = [:]; previousNodeCodes = []; pairedNodes = [:] }
 
     init(services: [WitnessServiceCredential]) throws {
         let everyToken = services.flatMap {
@@ -168,8 +158,9 @@ struct WitnessAuthorization: Sendable {
               Set(everyToken).count == everyToken.count else { throw WitnessError.invalidConfiguration }
         var codes: [String: Data] = [:]
         var nodeCodes: [NodeCode] = []
-        var previousCodes: [String: Data] = [:]
+        var previousCodes: [String: (code: Data, expires: Date?)] = [:]
         var previousNodeCodes: [NodeCode] = []
+        var paired: [String: Set<String>] = [:]
         func valid(_ token: String) -> Bool {
             token.utf8.count >= 32 && token.utf8.count <= 512 && !token.contains(where: \.isWhitespace)
         }
@@ -183,12 +174,15 @@ struct WitnessAuthorization: Sendable {
                   !service.token.contains(where: \.isWhitespace),
                   service.primaryPreference.isValid, service.coordinationPolicy.isValid,
                   LeaseStore.leaseDurationRange.contains(service.leaseSeconds) else { throw WitnessError.invalidConfiguration }
-            codes[service.clusterID] = code(service.token)
+            if service.allowsSharedToken { codes[service.clusterID] = code(service.token) }
             if let previous = service.previousToken {
                 guard valid(previous) else { throw WitnessError.invalidConfiguration }
-                previousCodes[service.clusterID] = code(previous)
+                if service.allowsSharedToken { previousCodes[service.clusterID] = (code(previous), service.previousTokenExpires) }
             }
-            guard service.nodeTokens.count <= WitnessServiceCredential.maxNodeTokens,
+            paired[service.clusterID] = Set(service.nodeTokens.map(\.nodeID))
+            let keys = service.nodeTokens.compactMap(\.transferKey)
+            guard keys.allSatisfy({ $0.count == 32 }), Set(keys).count == keys.count,
+                  service.nodeTokens.count <= WitnessServiceCredential.maxNodeTokens,
                   Set(service.nodeTokens.map(\.nodeID)).count == service.nodeTokens.count else { throw WitnessError.invalidConfiguration }
             for node in service.nodeTokens {
                 guard WitnessPrimaryPreference.validNodeID(node.nodeID),
@@ -207,6 +201,7 @@ struct WitnessAuthorization: Sendable {
         self.nodeCodes = nodeCodes
         self.previousCodes = previousCodes
         self.previousNodeCodes = previousNodeCodes
+        pairedNodes = paired
     }
     func cluster(for header: String?) -> String? { identity(for: header)?.clusterID }
 
@@ -217,7 +212,7 @@ struct WitnessAuthorization: Sendable {
         var matched: WitnessIdentity?
         for (cluster, code) in codes {
             if HMAC<SHA256>.isValidAuthenticationCode(code, authenticating: Self.authContext, using: suppliedKey) {
-                matched = WitnessIdentity(clusterID: cluster, nodeID: nil)
+                matched = WitnessIdentity(clusterID: cluster, nodeID: nil, pairedNodeIDs: pairedNodes[cluster] ?? [])
             }
         }
         for node in nodeCodes {
@@ -225,12 +220,14 @@ struct WitnessAuthorization: Sendable {
                 matched = node.identity
             }
         }
-        for (cluster, code) in previousCodes {
-            if HMAC<SHA256>.isValidAuthenticationCode(code, authenticating: Self.authContext, using: suppliedKey) {
-                matched = WitnessIdentity(clusterID: cluster, nodeID: nil, usedPrevious: true)
+        let now = Date()
+        for (cluster, previous) in previousCodes {
+            if HMAC<SHA256>.isValidAuthenticationCode(previous.code, authenticating: Self.authContext, using: suppliedKey),
+               previous.expires.map({ $0 > now }) ?? true {
+                matched = WitnessIdentity(clusterID: cluster, nodeID: nil, usedPrevious: true,
+                                          pairedNodeIDs: pairedNodes[cluster] ?? [])
             }
         }
-        let now = Date()
         for node in previousNodeCodes {
             if HMAC<SHA256>.isValidAuthenticationCode(node.code, authenticating: Self.authContext, using: suppliedKey) {
                 if node.expires.map({ $0 > now }) ?? true {
@@ -258,6 +255,7 @@ public typealias WitnessCredentialRotator = @Sendable (_ clusterID: String, _ no
 
 struct WitnessRouter: Sendable {
     let store: LeaseStore
+    private let relay = ServiceRelay()
     private let authorization: WitnessAuthorization
     let services: [WitnessServiceCredential]
     let catalogue: CoordinationCatalogue
@@ -310,12 +308,7 @@ struct WitnessRouter: Sendable {
         if request.path.hasPrefix("/v1/operational-status/") { return await operationalStatus.route(request) }
         if request.path.hasPrefix("/v1/coordination/") { return await catalogue.route(request) }
         if request.method == "GET", request.path == "/health" || request.path.hasPrefix("/health?") {
-            do {
-                let snapshot = try await store.snapshot()
-                let ready = snapshot.recoverySeconds <= 0
-                return LeaseReply(status: ready ? 200 : 503,
-                                  body: Data((ready ? #"{"ready":true}"# : #"{"ready":false}"#).utf8))
-            } catch { return .error("authority_unavailable", status: 503) }
+            return health()
         }
         if request.method == "POST", request.path == "/v1/pair" || request.path == "/v1/pair/status" {
             return await routePairing(request)
@@ -339,6 +332,48 @@ struct WitnessRouter: Sendable {
                                                                              rotationPending: identity.usedPrevious))
                 return LeaseReply(status: 200, body: body)
             } catch { return .error("authority_unavailable", status: 503) }
+        }
+        if request.method == "POST", request.path == "/v1/service/departure" {
+            struct Departure: Decodable { let leaseID: String }
+            guard let identity = authorization.identity(for: request.headers["authorization"]),
+                  let node = identity.nodeID, !identity.usedPrevious,
+                  let departure = try? JSONDecoder().decode(Departure.self, from: request.body),
+                  let target = await store.planDeparture(cluster: identity.clusterID, owner: node, leaseID: departure.leaseID)
+            else { return .error("no_successor", status: 409) }
+            return LeaseReply(status: 200, body: (try? JSONEncoder().encode(target)) ?? Data())
+        }
+        if request.method == "POST", request.path == "/v1/service/relay" {
+            guard let identity = authorization.identity(for: request.headers["authorization"]) else {
+                return .error("unauthorized", status: 401)
+            }
+            guard let node = identity.nodeID, !identity.usedPrevious,
+                  let service = services.first(where: { $0.clusterID == identity.clusterID }),
+                  let command = try? JSONDecoder().decode(ServiceRelay.Command.self, from: request.body) else {
+                return .error("relay_unavailable", status: 403)
+            }
+            let keys = Dictionary(uniqueKeysWithValues: service.nodeTokens.compactMap { entry in
+                entry.transferKey.map { (entry.nodeID, $0) }
+            })
+            guard keys[node] != nil,
+                  let owner = await store.relayOwner(cluster: identity.clusterID, node: node, leaseID: command.leaseID),
+                  keys[owner.node] != nil else { return .error("relay_unavailable", status: 403) }
+            return await relay.handle(command, cluster: identity.clusterID, caller: node, owner: owner.node,
+                                      term: owner.term, keys: keys)
+        }
+        if request.method == "POST", request.path == "/v1/service/candidate" {
+            struct Candidate: Decodable { let instanceID: String; let ready: Bool }
+            guard let identity = authorization.identity(for: request.headers["authorization"]) else {
+                return .error("unauthorized", status: 401)
+            }
+            guard let node = identity.nodeID else { return .error("pairing_required", status: 403) }
+            guard let report = try? JSONDecoder().decode(Candidate.self, from: request.body),
+                  LeaseRequest.validSessionField(report.instanceID, minimum: 16) else {
+                return .error("invalid_request", status: 400)
+            }
+            let decision = await store.reportCandidate(cluster: identity.clusterID, node: node,
+                                                       instance: report.instanceID, ready: report.ready)
+            guard let data = try? JSONEncoder().encode(decision) else { return .error("authority_unavailable", status: 503) }
+            return LeaseReply(status: 200, body: data)
         }
         if request.method == "POST", request.path == "/v1/service/policy" {
             guard let allowedCluster = authorization.cluster(for: request.headers["authorization"]) else {
@@ -368,9 +403,22 @@ struct WitnessRouter: Sendable {
         guard policies[payload.clusterID] != nil else { return .error("unknown_cluster", status: 403) }
         guard payload.clusterID == allowedCluster else { return .error("forbidden_cluster", status: 403) }
         guard identity.permits(nodeID: payload.nodeID) else { return .error("forbidden_node", status: 403) }
+        let service = services.first { $0.clusterID == payload.clusterID }
         return await store.apply(action, request: payload,
-                                 leaseDuration: leaseSeconds[payload.clusterID] ?? LeaseStore.leaseDuration)
+                                 leaseDuration: leaseSeconds[payload.clusterID] ?? LeaseStore.leaseDuration,
+                                 requireSessions: service?.requireLeaseSessions ?? false, paired: identity.nodeID != nil)
     }
+
+    /// Answered without the store actor or DuckDB: a flood of health checks
+    /// costs a lock, a dictionary read and two `stat` calls each.
+    func health() -> LeaseReply {
+        let ready = store.health.isReady(clusterIDs: services.map(\.clusterID))
+        return LeaseReply(status: ready ? 200 : 503, body: Data((ready ? #"{"ready":true}"# : #"{"ready":false}"#).utf8))
+    }
+
+    /// Identity for a request, or nil. Used by the server to admit
+    /// authenticated traffic to reserved capacity before routing.
+    func authenticates(_ header: String?) -> WitnessIdentity? { authorization.identity(for: header) }
 }
 
 private struct OwnerLocationResponse: Encodable {
@@ -445,6 +493,8 @@ extension WitnessRouter {
 
 struct PairClaim: Decodable {
     let code: String
+    let proposedService: String?
+    let transferKey: Data?
     let nodeID: String
     let nodeName: String?
 }
@@ -468,8 +518,8 @@ extension WitnessRouter {
                   WitnessPrimaryPreference.validNodeID(claim.nodeID) else {
                 return .error("invalid_request", status: 400)
             }
-            switch await pairing.claim(code: claim.code, nodeID: claim.nodeID, nodeName: WitnessNodeName.normalized(claim.nodeName)) {
-            case .accepted(let id): return json(202, ["pairingID": id, "status": "pending", "retryAfter": 2])
+            switch await pairing.claim(code: claim.code, nodeID: claim.nodeID, nodeName: WitnessNodeName.normalized(claim.nodeName), proposedService: claim.proposedService, transferKey: claim.transferKey) {
+            case .accepted(let id): return json(202, ["pairingID": id, "status": "pending", "retryAfter": 2, "createsService": claim.proposedService != nil, "transferKeyAccepted": claim.transferKey != nil])
             case .invalid: return .error("invalid_code", status: 404)
             case .throttled: return .error("too_many_attempts", status: 429)
             case .full: return .error("pairing_busy", status: 503)

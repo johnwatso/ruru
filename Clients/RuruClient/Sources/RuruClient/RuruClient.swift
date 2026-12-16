@@ -10,14 +10,46 @@ public struct RuruConfiguration: Sendable {
     public var nodeName: String?
     /// The service's bearer token. Keep it in Keychain or another secret store.
     public var token: String
+    /// Identifies this running process to Ruru's session protocol. Leave nil to
+    /// use `RuruInstance.current`, which differs for every process, so two
+    /// processes (or a cloned Mac) sharing a node ID can never share ownership.
+    public var instanceID: String?
 
-    public init(endpoint: URL, clusterID: String, nodeID: String, nodeName: String? = nil, token: String) {
+    public init(endpoint: URL, clusterID: String, nodeID: String, nodeName: String? = nil, token: String,
+                instanceID: String? = nil) {
         self.endpoint = endpoint
         self.clusterID = clusterID
         self.nodeID = nodeID
         self.nodeName = nodeName
         self.token = token
+        self.instanceID = instanceID
     }
+}
+
+extension RuruConfiguration: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String {
+        "RuruConfiguration(endpoint: \(endpoint.absoluteString), clusterID: \(clusterID), nodeID: \(nodeID), token: <redacted>)"
+    }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror {
+        Mirror(self, children: ["endpoint": endpoint, "clusterID": clusterID, "nodeID": nodeID,
+                                "nodeName": nodeName as Any, "token": "<redacted>"], displayStyle: .struct)
+    }
+
+    /// True when requests may be sent: HTTPS, or HTTP only to this Mac.
+    public var hasSecureTransport: Bool {
+        guard let scheme = endpoint.scheme?.lowercased(), let host = endpoint.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        if scheme == "https" { return true }
+        return scheme == "http" && ["127.0.0.1", "::1", "[::1]", "localhost"].contains(host)
+    }
+}
+
+/// The identity of this process for Ruru's session protocol.
+public enum RuruInstance {
+    /// Random for every process launch; never persisted or derived from hardware.
+    public static let current: String = RuruLeaseClient.randomIdentifier()
 }
 
 /// A granted lease. `term` is a fencing token: send it with every side effect
@@ -29,8 +61,21 @@ public struct RuruLease: Sendable, Equatable {
     /// differences and stopping work. Every side effect must check this deadline.
     public let deadline: ContinuousClock.Instant
     public let duration: Duration
+    /// The session secret this lease is bound to. Renew and release present it,
+    /// so only this session's holder can extend or end it. Never log it.
+    public let leaseID: String?
+    /// True when Ruru bound this grant to the session (Ruru 0.2.1 and later).
+    /// False against older Ruru, where node ID and term alone identify the lease.
+    public let isSessionBound: Bool
 
     public var isValid: Bool { ContinuousClock.now < deadline }
+}
+
+extension RuruLease: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "RuruLease(term: \(term), ownerNodeID: \(ownerNodeID), sessionBound: \(isSessionBound))"
+    }
+    public var debugDescription: String { description }
 }
 
 public enum RuruError: Error, Equatable, Sendable {
@@ -70,6 +115,14 @@ public struct RuruOperationalComponent: Encodable, Sendable {
 }
 
 /// The service description returned by `GET /v1/service`.
+public struct RuruServiceDecision: Decodable, Equatable, Sendable {
+    public let running: Bool
+    public let revision: Int64
+    public let selectedNodeID: String?
+    public let transferTo: String?
+    public let automaticFailback: Bool
+}
+
 public struct RuruServiceDescription: Decodable, Sendable, Equatable {
     public struct Capability: Decodable, Sendable, Equatable {
         public let version: Int
@@ -164,15 +217,63 @@ public actor RuruLeaseClient {
     public let configuration: RuruConfiguration
     private let session: URLSession
     private var highestTerm: Int64 = 0
+    /// The session secret for the acquire in progress. Kept across retries of an
+    /// acquire that has not returned a grant (so a lost response recovers the
+    /// same session), and replaced as soon as a grant arrives: a secret that has
+    /// been granted, renewed or released is never offered to a new acquire.
+    private var pendingLeaseID: String?
+    /// The session this client last received a grant for and has not released.
+    /// `acquire()` by the current owner returns that same session.
+    private var activeLeaseID: String?
+    private var activeDeadline: ContinuousClock.Instant?
+    private let instanceID: String
 
-    public init(configuration: RuruConfiguration, session: URLSession = .shared) {
+    /// A private, ephemeral session: no cache, cookies or credential storage.
+    public static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration)
+    }()
+
+    public init(configuration: RuruConfiguration, session: URLSession = RuruLeaseClient.defaultSession) {
         self.configuration = configuration
         self.session = session
+        instanceID = configuration.instanceID ?? RuruInstance.current
+    }
+
+    static func randomIdentifier() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return (0..<4).map { _ in String(format: "%08x", UInt32.random(in: .min ... .max, using: &generator)) }.joined()
     }
 
     /// Requests ownership. Succeeds for the current owner too (same term).
     public func acquire() async throws -> RuruLease {
-        try await lease(.acquire, term: highestTerm)
+        // Reuse the held session while it is valid (a re-acquire confirms it),
+        // or an acquire whose answer never arrived. Otherwise start a new one:
+        // Ruru never grants an ended session again.
+        if let deadline = activeDeadline, ContinuousClock.now >= deadline { activeLeaseID = nil; activeDeadline = nil }
+        let leaseID = pendingLeaseID ?? activeLeaseID ?? Self.randomIdentifier()
+        pendingLeaseID = leaseID
+        let lease: RuruLease
+        do { lease = try await self.lease(.acquire, term: highestTerm, leaseID: leaseID) }
+        catch let error as RuruError {
+            // Only an answer that may not have been delivered keeps the secret
+            // for a retry; any definite refusal retires it.
+            switch error {
+            case .transport, .recovering: break
+            case .server(let status, _) where status >= 500: break
+            default: if pendingLeaseID == leaseID { pendingLeaseID = nil }
+                if activeLeaseID == leaseID { activeLeaseID = nil; activeDeadline = nil }
+            }
+            throw error
+        }
+        pendingLeaseID = nil
+        activeLeaseID = lease.leaseID
+        activeDeadline = lease.leaseID == nil ? nil : lease.deadline
+        return lease
     }
 
     /// Requests ownership only when Ruru's fencing term is at least
@@ -199,7 +300,7 @@ public actor RuruLeaseClient {
         // A transport timeout is not an ownership deadline. Interrupt a stalled
         // request at the earlier local deadline instead of waiting ten seconds.
         return try await withThrowingTaskGroup(of: RuruLease.self) { group in
-            group.addTask { try await self.lease(.renew, term: lease.term) }
+            group.addTask { try await self.lease(.renew, term: lease.term, leaseID: lease.leaseID) }
             group.addTask {
                 try await Task.sleep(until: lease.deadline, clock: .continuous)
                 throw RuruError.ownershipLost
@@ -207,13 +308,18 @@ public actor RuruLeaseClient {
             defer { group.cancelAll() }
             let renewed = try await group.next()!
             guard lease.isValid else { throw RuruError.ownershipLost }
+            if renewed.leaseID != nil, renewed.leaseID == activeLeaseID { activeDeadline = renewed.deadline }
             return renewed
         }
     }
 
     /// Gives up ownership so another server can take over without waiting.
     public func release(_ lease: RuruLease) async throws {
-        _ = try await send("/v1/lease/release", body: request(term: lease.term))
+        // Retire the secret before sending: even if this release is delayed and
+        // arrives late, no later acquire from this client can carry it.
+        if lease.leaseID != nil, lease.leaseID == activeLeaseID { activeLeaseID = nil }
+        if lease.leaseID != nil, lease.leaseID == pendingLeaseID { pendingLeaseID = nil }
+        _ = try await send("/v1/lease/release", body: request(term: lease.term, leaseID: lease.leaseID))
     }
 
     /// Looks up the current owner's reported origin. Discover `ownerLocation` first.
@@ -254,6 +360,16 @@ public actor RuruLeaseClient {
                                  ownerNodeID: wire.ownerNodeID, term: wire.term, origin: origin,
                                  ageSeconds: wire.ageSeconds, validForSeconds: wire.validForSeconds,
                                  deadline: deadline, unavailableReason: reason, nodeBoundReport: wire.nodeBoundReport)
+    }
+
+    /// Report readiness for selection. Nil means legacy policy. Selection alone
+    /// never authorizes work. Only a current grant from this client can do that.
+    public func reportCandidate(ready: Bool) async throws -> RuruServiceDecision? {
+        struct Candidate: Encodable { let instanceID: String; let ready: Bool }
+        let body = try JSONEncoder().encode(Candidate(instanceID: instanceID, ready: ready))
+        let data = try await send("/v1/service/candidate", body: body)
+        do { return try JSONDecoder().decode(RuruServiceDecision?.self, from: data) }
+        catch { throw RuruError.server(status: 200, code: "invalid_response") }
     }
 
     /// The service's capabilities, lease length and current state.
@@ -427,22 +543,28 @@ public actor RuruLeaseClient {
         let nodeID: String
         let term: Int64
         let nodeName: String?
+        let instanceID: String?
+        let leaseID: String?
     }
 
     private struct LeaseGrant: Decodable {
         let ownerNodeID: String
         let term: Int64
         let expiresInSeconds: Double
+        let leaseSessions: Bool?
     }
 
-    private func request(term: Int64) throws -> Data {
+    /// A lease obtained from a pre-session Ruru renews and releases without a
+    /// secret, so the requests match what that authority understands.
+    private func request(term: Int64, leaseID: String?) throws -> Data {
         try JSONEncoder().encode(LeaseRequest(clusterID: configuration.clusterID, nodeID: configuration.nodeID,
-                                              term: term, nodeName: configuration.nodeName))
+                                              term: term, nodeName: configuration.nodeName,
+                                              instanceID: leaseID == nil ? nil : instanceID, leaseID: leaseID))
     }
 
-    private func lease(_ action: Action, term: Int64) async throws -> RuruLease {
+    private func lease(_ action: Action, term: Int64, leaseID: String?) async throws -> RuruLease {
         let sent = ContinuousClock.now
-        let data = try await send("/v1/lease/" + action.rawValue, body: request(term: term))
+        let data = try await send("/v1/lease/" + action.rawValue, body: request(term: term, leaseID: leaseID))
         guard let grant = try? JSONDecoder().decode(LeaseGrant.self, from: data),
               grant.expiresInSeconds.isFinite, grant.expiresInSeconds > 0, grant.expiresInSeconds <= 300,
               grant.term > 0, grant.term < (1 << 62) else {
@@ -456,10 +578,14 @@ public actor RuruLeaseClient {
         let deadline = sent + duration - margin
         guard ContinuousClock.now < deadline, !Task.isCancelled else { throw RuruError.ownershipLost }
         highestTerm = grant.term
-        return RuruLease(term: grant.term, ownerNodeID: grant.ownerNodeID, deadline: deadline, duration: duration)
+        let bound = leaseID != nil && grant.leaseSessions == true
+        return RuruLease(term: grant.term, ownerNodeID: grant.ownerNodeID, deadline: deadline, duration: duration,
+                         leaseID: bound ? leaseID : nil, isSessionBound: bound)
     }
 
-    private func send(_ path: String, body: Data?) async throws -> Data {
+    func send(_ path: String, body: Data?) async throws -> Data {
+        // Never send the bearer token in cleartext off this Mac.
+        guard configuration.hasSecureTransport else { throw RuruError.transport("insecure_endpoint") }
         var request = URLRequest(url: configuration.endpoint.appendingPathComponent(String(path.dropFirst())))
         request.httpMethod = body == nil ? "GET" : "POST"
         request.httpBody = body
@@ -467,8 +593,12 @@ public actor RuruLeaseClient {
         request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do { (data, response) = try await session.data(for: request, delegate: RefuseRedirects.shared) }
         catch { throw RuruError.transport(error.localizedDescription) }
+        // A refused redirect surfaces as the 30x response itself.
+        if let status = (response as? HTTPURLResponse)?.statusCode, (300..<400).contains(status) {
+            throw RuruError.transport("redirect_refused")
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(status) { return data }
         let code = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? ""
@@ -485,5 +615,15 @@ public actor RuruLeaseClient {
 
     private static func jittered(_ interval: Duration) -> Duration {
         interval * Double.random(in: 0.8...1.2)
+    }
+}
+
+/// Refuses every HTTP redirect, so a 30x can never re-send the bearer token or
+/// return a grant from another host. Applies to any session, including the caller's.
+final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = RefuseRedirects()
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

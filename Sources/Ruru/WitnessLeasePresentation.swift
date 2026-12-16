@@ -14,7 +14,7 @@ enum WitnessLeasePresentation: Hashable {
 
     var idleCaption: String {
         switch self {
-        case .renewing: "In Sync"
+        case .renewing: "Renewing"
         case .late, .critical: "Renewal late"
         case .recovering: "Recovering"
         case .unowned: "No owner"

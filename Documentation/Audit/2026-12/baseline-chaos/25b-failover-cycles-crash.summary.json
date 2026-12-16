@@ -1,0 +1,89 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 16,
+  "durationS" : 169.95238854199999,
+  "effects" : 459,
+  "effectsAfterDeadline" : 0,
+  "failovers" : [
+    9.7036755830000008,
+    8.2655026659999997,
+    9.8329080829999995,
+    10.065955417,
+    8.2223825829999999,
+    9.6636710000000008,
+    8.3000605420000007,
+    10.126644042000001,
+    10.064596,
+    9.7680553749999994,
+    9.4267203340000005,
+    9.5271232920000006,
+    10.289550583,
+    8.447509084,
+    9.0169532090000004
+  ],
+  "failoverS" : {
+    "max" : 10.289550583,
+    "min" : 8.2223825829999999,
+    "p50" : 9.6636710000000008,
+    "p95" : 10.126644042000001
+  },
+  "fencedAccepted" : 459,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 21,
+  "incarnationAdoptions" : 0,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 10.253691416000001,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 140.40767829200001,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 16,
+  "renewClientLatency" : {
+    "maxms" : 63.991124999999997,
+    "n" : 5,
+    "p50ms" : 56.053790999999997,
+    "p95ms" : 63.991124999999997,
+    "p99ms" : 63.991124999999997
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 63.069333,
+    "n" : 5,
+    "p50ms" : 55.664332999999999,
+    "p95ms" : 63.069333,
+    "p99ms" : 63.069333
+  },
+  "renewTotal" : 5,
+  "safetyHolds" : true,
+  "scenario" : "25b-failover-cycles-crash",
+  "seed" : 251,
+  "statusCounts" : {
+    "acquire:200" : 16,
+    "acquire:409" : 163,
+    "renew:200" : 5
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 15,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 29.337643249999999
+}

@@ -12,9 +12,10 @@ Deployment testing is underway; the operator reported it working well on
 15 October 2026. Record exact builds, machines and completed scenarios in the
 acceptance record below before treating that report as coverage of every drill.
 
-Ruru’s Web UI is shelved until the app is active and in use. Operate Ruru through
-its native console; the public address continues to serve client APIs and health
-checks. No browser enrollment or passkey setup is needed. See [Web UI status](WEB_UI.md).
+Operate the current build through the native console. The public address
+serves client APIs and health checks. The [WebUI plan](WEB_UI.md) describes
+future passkey enrolment, remote management and recovery. These browser and
+host-command workflows are not yet available.
 
 ## When SwiftBot reports Ruru unreachable
 
@@ -81,8 +82,20 @@ it; deleting a rule archives it without establishing recovery.
 
 - Run one independent Ruru Mac, not a second unreplicated Ruru instance.
 - Every participating client uses the exact same public HTTPS authority
-  endpoint, cluster ID and service token. Do not use `localhost` on one client
-  and the public hostname on another: their Ruru fingerprints would differ.
+  endpoint and cluster ID. Do not use `localhost` on one client and the public
+  hostname on another: their Ruru fingerprints would differ.
+- Pair every server so it has its own node token, and give each server its
+  own node ID. Never copy a server's configuration, Keychain or disk image to
+  another Mac without changing its node ID and re-pairing it.
+- The shared service token can act as any server that is **not** paired
+  (since 0.2.1 it is refused, `403 forbidden_node`, for paired node IDs).
+  Once every server is paired, turn off **Accept the shared service token** in
+  Edit Service. If the shared token may have leaked, rotate it with **No grace
+  (key leaked)**: a grace period would let the leaked copy collect the new key.
+- Once every server runs a session-capable client (RuruClient 0.2.1 or
+  SwiftBot with the matching release), turn on **Require lease sessions** in
+  Edit Service. Edit Service lists servers still seen using the older
+  protocol. See [Lease references](LEASE_REFERENCES.md#lease-sessions).
 - Keep Ruru's local listener on loopback. Cloudflare Tunnel supplies public
   HTTPS; do not add router port forwarding.
 - Put the Ruru Mac **and its internet path** (router/ONT/switch as applicable)

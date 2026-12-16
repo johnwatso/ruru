@@ -76,7 +76,13 @@ archive signature. Use `--allow-unconfigured` only for development validation.
    ```
 
 3. Run `validate_release.swift` against the final app. Verify all bundled code, including `RuruAlerting.framework` and Sparkle helpers, has **x86_64 and arm64** slices and supports macOS **15.0**. Check the generated `ruru.icns` fallback and launch an isolated `--preview`.
-4. Verify behaviour on the Intel Sequoia/OpenCore deployment Mac. Complete Primary loss, recovery, authority loss, restart quarantine, and network-partition drills with paired bots before describing that revision as deployment-validated.
+4. Run the fault-injection suite on an idle Mac. It runs only against temporary storage on 127.0.0.1, never against live services.
+   - Run `Scripts/Chaos/run_chaos.sh` (quick tier) for every release.
+   - Run `Scripts/Chaos/run_chaos.sh --full` for any change to `LeaseStore`, the high-water record, lease sessions, admission or RuruClient's lease code.
+   - Then compare `SUMMARY.md` and the per-scenario summaries with the latest archive (`Documentation/Audit/2026-12/fixed-chaos-0.2.1/`).
+   - Any participant or definite authority overlap, any term violation or reuse, or any failed test blocks the release. The one exception is scenario 16 (FO-13, accepted).
+   - Archive the new results beside the previous ones.
+5. Verify behaviour on the Intel Sequoia/OpenCore deployment Mac. Complete Primary loss, recovery, authority loss, restart quarantine, and network-partition drills with paired bots before describing that revision as deployment-validated.
 
 ## Distribution signing
 

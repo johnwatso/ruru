@@ -4,6 +4,133 @@
 - Checked the local page in Chromium and WebKit at 15 widths from 320 to 1640 px. Tested navigation, theme persistence, enlarged previews, demo steps and FAQs. Verified the release and documentation links. Automated axe checks reported no violations in the tested Chromium desktop and phone views.
 - Captured sample data using isolated Mac and WebUI fixtures. The browser fixture passed. Physical iPhone and VoiceOver checks remain open.
 
+## 2026-12-16 — App icon cleanup
+
+- Removed reflective outlines from the owl and isolated the wing blur to fix a vertical seam beneath the left ear. Kept the vector artwork, placement and purple backgrounds unchanged.
+- Regenerated with XcodeGen and built Debug on Apple silicon. Checked Icon Composer renders from 16 to 1024 px, including dark, tinted and clear appearances, and inspected all four images in the rebuilt app’s fallback `ruru.icns`. Dock and Finder appearance on a Mac running Sequoia remains unverified.
+
+## 2026-12-16 — Native redesign, WebUI administrators, Audit Log and ntfy
+
+- Added a native macOS sidebar, a service toolbar, action-first Overview, three-step setup and a shared assessment of active permission and standby readiness. Services now separates pairing from manual credentials, keeps priority and maintenance in a draft, and opens sharing and history for the selected service. Monitors groups All, Locations and Internet. Updated Settings, incidents, menu commands and interruption warnings. Raised all six Icon Composer owl layers by 48 points.
+- Added an owner and up to seven named admins per WebUI origin. The original owner handle and keys survive the upgrade. The host limits access for everyone. Only the owner may approve an admin or move the WebUI address. See [Remote Access](REMOTE_ACCESS.md) for scopes, invitation verification, revocation and recovery.
+- Added a searchable 500-entry local Audit Log in Activity on both surfaces. It covers browser actions, selected Mac changes and observed transfers. The log is stored in preferences and has no tamper protection. Current service and monitor names are resolved when viewing a matching target reference.
+- Replaced Notify! delivery with ntfy. The Mac can configure a trusted HTTPS server. WebUI configuration uses ntfy.sh. Topic and optional token stay in Keychain. Legacy delivery history can still be read. Review old explicit destinations before enabling new ones.
+- Regenerated with XcodeGen and built Apple silicon Debug. Checked native preview navigation, dark service detail, the policy sheet, audit search, monitor filters, Notifications and disabled WebUI settings. Fixed a window sizing issue exposed by switching to Activity. A first full run had a local listener startup failure. The focused rerun passed and the test now waits for the asynchronous bind before requesting status. A subsequent full run passed 381 WitnessKit and 23 RuruClient tests with disposable storage. Tests include synthetic passkeys, scoped management, revoked sessions, expired invitations, ntfy payloads and receipts.
+- No production deployment, live Keychain, HTTPS proxy, physical passkey, live ntfy publication, cross-Mac failover or independent security review. Full VoiceOver, macOS 15 hardware, Intel and a new universal Release check remain outstanding. Existing release checks still apply. No changes to the public client or lease protocol.
+
+## 2026-12-16 — Passkey-only Remote Access development build
+
+- Replaced the retired browser interface with a separate loopback listener and a [phone and desktop console](Audit/2026-12/webui-local/README.md). Updated the Icon Composer owl and reused SwiftBot’s fingerprint for passkeys. Matched the website’s purple full stop in both appearances. No client API, authority protocol or RuruClient changes in this step.
+- Added host-approved enrolment and recovery, additional passkeys, session controls, confirmation for sensitive changes, staged hostname migration and a [trusted host helper](REMOTE_ACCESS.md). Management is opt-in and starts read-only. The owner can authorise one service, services and monitoring, then full management.
+- Added browser controls for pairing, service policy and handover, monitoring, incidents, notifications, client routing, host settings, diagnostics, snapshots and bounded backup and restore. The browser shows observed grants and stale evidence. Local discovery requires a selection. OS consent, independent relaunch and unsupported monitor destinations still need host access.
+- Regenerated with XcodeGen. Apple silicon Debug passed 379 WitnessKit and 23 RuruClient tests. Chrome with a virtual passkey exercised enrolment, sign-in, disconnection, Stop, backup download and logout. All 151 concurrent test renewals and 31 encrypted transfers succeeded. See [local results](Audit/2026-12/webui-local/README.md#local-results).
+- All ten Mach-O files in the ad-hoc universal Release passed the package validator. All 38 fault tests passed across the initial run and targeted reruns. The initial combined run failed. [83 scenario summaries and rerun details](Audit/2026-12/webui-local/README.md#fault-tests) show zero confirmed ownership overlaps, 11 timing uncertainties and eight simulated late effects in two suspension drills. The no-late-output release gate remains open.
+- [Release checks remain open](WEB_UI_ACCEPTANCE.md) for the real HTTPS route, Safari, physical keys, Keychain, VoiceOver, Intel Sequoia load, WAN service management, OS approvals and recovery. No live rollout or tunnel changes.
+
+## 2026-12-16 — Retired the original WebUI
+
+- Removed the old pages, browser authentication, session and operator code, build exclusions and optional browser dispatch on the client listener. The supported RuruClient package and service protocols are unchanged. Existing Keychain records were left alone.
+- The [new WebUI plan and design studies](WEB_UI.md#what-the-owner-sees) start from a separate management connection, explicit passkey enrolment and service controls designed for a phone or desktop. The old SEC-A-19 cases remain requirements for the replacement. No browser code or management route is enabled.
+- Regenerated with XcodeGen. A clean Apple silicon Debug build and all 392 tests passed (369 WitnessKit and 23 RuruClient). The loopback listener returned 404 for retired pages and browser actions, including POSTs with a valid service token, while health and lease acquisition succeeded. No live deployment, new passkey implementation, browser testing or repeat universal Release check in this step.
+
+## 2026-12-16 — Passkey-only WebUI plan
+
+- [Phased implementation plan](WEB_UI.md) and [remote management checklist](WEB_UI_ACCEPTANCE.md) cover complete Ruru administration from a phone or desktop. This planning decision supersedes the October deferral.
+- Proposed a management listener independent of the client route, one owner with multiple verified passkeys, host-assisted enrolment and recovery, and shared operations for the native console and browser. The first usable milestone covers service control and pairing.
+- The planning step enabled no browser access. Authentication, remote commands, tunnel setup, performance tests and the VNC-free rehearsal remain future work.
+
+## 2026-12-16 — Managed services development build
+
+- [Phased delivery and acceptance checks](RURU_SWIFTBOT_PLAN.md) cover one Ruru authority, managed SwiftBot and independent standalone use, pairing, WAN sync, failover and failback, native controls, notifications and home monitoring. The audited Intel Mini cannot run the current arm64-only SwiftBot target. Verify a compatible standby host before the two-site drill.
+- [Passkey-only WebUI management](WEB_UI.md) follows the managed services work. Optional UniFi work and Ruru Agent do not block it. Both WebUI and Agent are outside the managed services implementation plan.
+- Implemented durable service control, selection, creation and join invitations, encrypted relay and graceful departure APIs in WitnessKit and RuruClient. Updated the console, incident acknowledgement, notifications, monitoring, Bonjour selection and optional UniFi client presence. See [operator guide and native previews](MANAGED_SERVICES.md).
+- Apple silicon Debug passed 369 WitnessKit and 23 RuruClient tests. Eight local chaos runs passed. SwiftBot passed 131 selected tests in an isolated test host. [Acceptance status](RURU_SWIFTBOT_PLAN.md#delivery-status) separates local evidence from outstanding release gates.
+- A local ad-hoc Release build passed `Scripts/validate_release.swift`. All ten bundled binaries had x86_64 and arm64 slices and passed the deployment target and linked-library checks. Sparkle configuration and the connector digest passed preflight.
+- Pending a published SwiftPM revision, distribution signing and notarisation, launch on Intel Sequoia, real Keychain and WAN synchronisation, outage and notification trials, live discovery and interactive accessibility checks. No production changes.
+
+## 2026-12-16 — Ruru Agent (deferred)
+
+Ruru Agent is outside the current redesign. Guarding, failover, pairing and
+monitoring must work without it. No release is scheduled.
+
+- Revisit a lightweight macOS menu bar app that pairs with Ruru over outbound
+  HTTPS and runs approved checks on a remote network without a site-to-site VPN.
+- Share the monitoring code through the `RuruClient` Swift package so developers
+  can embed the same capabilities in their apps. Operators choose which
+  discovered devices to monitor and can revoke each agent independently.
+- Keep agent permissions separate from service ownership. If an agent stops
+  reporting, mark its checks unknown and raise one incident for the agent.
+
+## 2026-12-16 — Four recovery and failover fixes (unreleased)
+
+- Reproduced all four failures from the [console review](Audit/2026-12/console-review/README.md) in the Ruru scheme. The permanent checks live in [LeaseRecoveryTests](../Tests/WitnessKitTests/LeaseRecoveryTests.swift) and [FailoverProtectionTests](../Tests/WitnessKitTests/FailoverProtectionTests.swift).
+- A release changes the in-memory deadline and session only after commit. If it rolls back, a different service's grant cannot cancel the restart wait. Portable backups include ownerless terms for services recorded only in the high-water file. The restore test checks refusal at 299 seconds and a higher term at 300 seconds.
+- A promoted server cannot count itself as standby. Loss of the owner leaves protection unverified. Activity, legacy alerts and alert rules require a known owner and fresh standby and readiness reports from the same distinct node to confirm protection.
+- Apple silicon Debug build and all 375 tests passed (352 WitnessKit and 23 RuruClient), including the 52 focused checks. RuruChaos storage test 20 passed across 34 variants after clean shutdown and forced termination. Ten granted a higher term and 24 refused to start, preserving the original files.
+- RuruChaos test 22 passed with two local participants. After two successive restores, the first owner appeared at 302 seconds with term 2,000,008, above the restored floor of 2,000,007. The drill recorded no overlap or term violations.
+- No deployment, signed universal build, Intel validation, full chaos run or live SwiftBot handover. Next, revisit Guarding, failover and pairing with the operator before beginning the passkey-only WebUI.
+
+## 2026-12-16 — Guarding, failover and native console review
+
+- [Audit and recommendations](Audit/2026-12/console-review/README.md) cover the uncommitted changes, an isolated GUI review and a read-only check of the deployed 0.2.0 Intel Mini. The proposed passkey-only browser status view remains unimplemented. No app behaviour or deployment changed.
+- Fresh Apple silicon Debug build, 345 WitnessKit and 23 client tests, and Sparkle preflight passed. Four extra isolated checks outside the scheme failed. A failed release could lose restart quarantine, a portable snapshot omitted a high-water-only service, and two transitions announced failover protection without a ready standby. The linked review includes the checks and proposed fixes.
+- Next priorities are recovery correctness, evidence of standby readiness, per-service alerts, streamlined pairing and accessible ownership history. The working tree still needs signed universal and Intel validation, a two-server drill, resource profiling and a fresh chaos run. Later SSH timeouts limited live verification.
+
+## 2026-12-14 — 0.2.1 security and failover hardening (uncommitted, unreleased)
+
+Implements the P0 and P1 findings of `SECURITY_AND_FAILOVER_AUDIT.md`, following the corrected design in `REMEDIATION_DESIGN_0.2.1.md`. Evidence and per-finding status are in `REMEDIATION_REPORT_0.2.1.md`. `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` are unchanged; no release was published.
+
+- **Storage and restart:**
+  - a durable high-water record (`Authority/leases.highwater`, F_FULLFSYNC) is written before any new term is acknowledged;
+  - startup verifies it before DuckDB opens and fails closed when it is missing, damaged, rolled back, from another authority, or when the database was deleted;
+  - per-service quarantine, from each service's longest outstanding grant;
+  - the 0.2.0 migration raises terms by 1,000,000 and quarantines for 300 s;
+  - restore starts above the record.
+- **Lease sessions:**
+  - `instanceID` and `leaseID` in the lease protocol; legacy requests keep 0.2.0 behaviour and never match sessions;
+  - duplicate processes are refused (`DuplicateInstance` event);
+  - delayed releases and renewals cannot affect newer sessions;
+  - the recorded session resumes during quarantine;
+  - one grant per session (`lease_session_ended`);
+  - per-service **Require lease sessions**, with the UI listing servers that still use the older protocol.
+- **Credentials:**
+  - the shared token cannot act or report as a paired node (`403 forbidden_node`);
+  - per-service **Accept the shared service token**;
+  - **No grace (key leaked)** rotation;
+  - the previous shared token's expiry is checked at authentication;
+  - re-pairing an existing node ID needs an explicit **Replace…**.
+- **Admission:**
+  - an untrusted pool (24 connections, 2 s), classified on the network queue so a verified renewal is never evicted;
+  - a trusted pool (16 connections, 5 s) with per-identity and non-lease caps;
+  - lease requests refused for capacity get 503 with Retry-After;
+  - routing is cancelled when the connection closes;
+  - `/health` answers without the lease actor, backed by a storage probe every 15 s.
+- **RuruClient:** HTTPS or loopback HTTP only, redirects refused, ephemeral default session, redacted token, lease sessions.
+- **Release:**
+  - Sparkle 2.10.1 with `SUVerifyUpdateBeforeExtraction`;
+  - validators check the minimum Sparkle version and the cloudflared SHA-256, and with `--distribution` the signing, Team ID, entitlements, spctl and stapler;
+  - the cloudflared connector record lets Ruru reap an exact orphaned helper.
+- **Tests:**
+  - new WitnessKit suites: `HighWaterRecordTests`, `LeaseSessionTests`, `SharedTokenIsolationTests`, `AdmissionTests` and `ChaosRegressionTests` (moved from chaos);
+  - new RuruClient tests: `RuruClientTransportAndSessionTests`;
+  - a restore test for the high-water record;
+  - the chaos harness (`Tests/Chaos*`, `Scripts/Chaos/run_chaos.sh`) is kept as a repeatable pre-release suite, with assertions updated from characterising 0.2.0 to requiring the fixed behaviour;
+  - the 0.2.0 baseline results are archived in `Documentation/Audit/2026-12/baseline-chaos/`.
+- **SwiftBot:** a coordinated plan, not implemented: `SWIFTBOT_REMEDIATION_PLAN.md`.
+- **Validation:**
+  - unit suite: 345 WitnessKit and 23 RuruClient tests, 0 failures;
+  - the full chaos tier plus `AuthorityCampaign`: 83 scenarios, 0 test failures;
+  - 0 participant overlaps, definite authority overlaps, term violations or term reuse;
+  - 17, 17b and 26a, which were unsafe in 0.2.0, are now safe;
+  - only scenario 16 is unsafe, as before (FO-13, accepted);
+  - results archived in `Documentation/Audit/2026-12/fixed-chaos-0.2.1/`.
+
+  The chaos rerun found and fixed three defects in the first implementation:
+  - a refused start that checkpointed the WAL;
+  - FIFO eviction that lost renewals under fast floods;
+  - an analyser that could not order in-flight releases.
+- **Limits:** no Intel or Sequoia run, no real power cut, no signed or notarised build, no tunnel traffic, no SwiftBot process. The open Low and Info findings are listed in the report §3 and §6.
+
 ## 2026-12-13 — First Official Pre-1.0 Release Prep (0.2.0 / 2026121314) & ShipHook Audit
 
 - Audited Ruru against ShipHook's macOS archive, signing, notarisation, and Sparkle pipeline:

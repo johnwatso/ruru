@@ -1,0 +1,176 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityResources" : {
+    "cpuMaxPct" : 72.599999999999994,
+    "cpuMeanPct" : 53.169230769230765,
+    "rssMaxMB" : 54.421875,
+    "rssMinMB" : 40.3125,
+    "samples" : 13
+  },
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 0,
+  "durationS" : 2.85970725,
+  "effects" : 0,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 0,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 0,
+  "incarnationAdoptions" : 0,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 0,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 0,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 0,
+  "renewClientLatency" : {
+    "n" : 0
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "n" : 0
+  },
+  "renewTotal" : 0,
+  "rounds" : [
+    {
+      "latency" : {
+        "maxms" : 190.921166,
+        "n" : 32,
+        "p50ms" : 138.32791700000001,
+        "p95ms" : 184.54287500000001,
+        "p99ms" : 190.921166
+      },
+      "owners" : 1,
+      "requests" : 400,
+      "round" : 0,
+      "statuses" : {
+        "-1" : 104,
+        "-2" : 264,
+        "200" : 1,
+        "409" : 31
+      },
+      "term" : 1
+    },
+    {
+      "latency" : {
+        "maxms" : 176.26349999999999,
+        "n" : 32,
+        "p50ms" : 118.998666,
+        "p95ms" : 168.62616700000001,
+        "p99ms" : 176.26349999999999
+      },
+      "owners" : 1,
+      "requests" : 400,
+      "round" : 1,
+      "statuses" : {
+        "-1" : 67,
+        "-2" : 301,
+        "200" : 1,
+        "409" : 31
+      },
+      "term" : 2
+    },
+    {
+      "latency" : {
+        "maxms" : 171.064584,
+        "n" : 32,
+        "p50ms" : 120.504375,
+        "p95ms" : 164.41354200000001,
+        "p99ms" : 171.064584
+      },
+      "owners" : 1,
+      "requests" : 400,
+      "round" : 2,
+      "statuses" : {
+        "-1" : 1,
+        "-2" : 367,
+        "200" : 1,
+        "409" : 31
+      },
+      "term" : 3
+    },
+    {
+      "latency" : {
+        "maxms" : 195.37229199999999,
+        "n" : 32,
+        "p50ms" : 145.98599999999999,
+        "p95ms" : 188.771625,
+        "p99ms" : 195.37229199999999
+      },
+      "owners" : 1,
+      "requests" : 400,
+      "round" : 3,
+      "statuses" : {
+        "-2" : 368,
+        "200" : 1,
+        "409" : 31
+      },
+      "term" : 4
+    },
+    {
+      "latency" : {
+        "maxms" : 196.515792,
+        "n" : 32,
+        "p50ms" : 147.039209,
+        "p95ms" : 189.93299999999999,
+        "p99ms" : 196.515792
+      },
+      "owners" : 1,
+      "requests" : 400,
+      "round" : 4,
+      "statuses" : {
+        "-2" : 368,
+        "200" : 1,
+        "409" : 31
+      },
+      "term" : 5
+    },
+    {
+      "latency" : {
+        "maxms" : 197.01837499999999,
+        "n" : 32,
+        "p50ms" : 147.236583,
+        "p95ms" : 190.27183299999999,
+        "p99ms" : 197.01837499999999
+      },
+      "owners" : 1,
+      "requests" : 400,
+      "round" : 5,
+      "statuses" : {
+        "-2" : 368,
+        "200" : 1,
+        "409" : 31
+      },
+      "term" : 6
+    }
+  ],
+  "safetyHolds" : true,
+  "scenario" : "23-concurrent-acquires",
+  "seed" : 23,
+  "statusCounts" : {
+
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 0,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 0
+}

@@ -9,12 +9,36 @@ public struct LeaseRequest: Codable, Sendable {
     public let nodeID: String
     public let term: Int64
     public let nodeName: String?
+    /// Session protocol (0.2.1+): a random identifier of the requesting process.
+    /// It distinguishes concurrently running processes that share a node ID.
+    public let instanceID: String?
+    /// Session protocol (0.2.1+): the client's secret for one lease session.
+    /// Only its SHA-256 is stored. Renew and release must present it.
+    public let leaseID: String?
 
-    public init(clusterID: String, nodeID: String, term: Int64, nodeName: String? = nil) {
+    public init(clusterID: String, nodeID: String, term: Int64, nodeName: String? = nil,
+                instanceID: String? = nil, leaseID: String? = nil) {
         self.clusterID = clusterID
         self.nodeID = nodeID
         self.term = term
         self.nodeName = nodeName
+        self.instanceID = instanceID
+        self.leaseID = leaseID
+    }
+
+    /// True when the request uses the session protocol.
+    public var usesSession: Bool { instanceID != nil || leaseID != nil }
+
+    /// Session identifiers are opaque printable tokens; the lease secret needs at
+    /// least 128 bits, so 32 characters of a 64-symbol alphabet or hex.
+    static func validSessionField(_ value: String, minimum: Int) -> Bool {
+        value.utf8.count >= minimum && value.utf8.count <= 128 &&
+            value.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
+    }
+
+    var hasValidSession: Bool {
+        guard let instanceID, let leaseID else { return false }
+        return Self.validSessionField(instanceID, minimum: 16) && Self.validSessionField(leaseID, minimum: 32)
     }
 }
 
@@ -22,6 +46,14 @@ public struct LeaseGrant: Codable, Equatable, Sendable {
     public let ownerNodeID: String
     public let term: Int64
     public let expiresInSeconds: Double
+    /// True when this grant is bound to the request's lease session. Absent for
+    /// legacy requests and from authorities older than 0.2.1.
+    public let leaseSessions: Bool?
+
+    public init(ownerNodeID: String, term: Int64, expiresInSeconds: Double, leaseSessions: Bool? = nil) {
+        self.ownerNodeID = ownerNodeID; self.term = term
+        self.expiresInSeconds = expiresInSeconds; self.leaseSessions = leaseSessions
+    }
 }
 
 public struct LeaseReply: Sendable {

@@ -1,0 +1,110 @@
+{
+  "anyOwnerValidPctDuringFlood" : 100,
+  "authorityResources" : {
+    "cpuMaxPct" : 144.09999999999999,
+    "cpuMeanPct" : 126.97049180327872,
+    "rssMaxMB" : 153.15625,
+    "rssMinMB" : 50.015625,
+    "samples" : 61
+  },
+  "baseline" : {
+    "failureKinds" : {
+
+    },
+    "renewClient" : {
+      "maxms" : 104.822625,
+      "n" : 4,
+      "p50ms" : 47.435834,
+      "p95ms" : 104.822625,
+      "p99ms" : 104.822625
+    },
+    "renewFailures" : 0,
+    "renewServer" : {
+      "maxms" : 104.07383400000001,
+      "n" : 4,
+      "p50ms" : 46.893707999999997,
+      "p95ms" : 104.07383400000001,
+      "p99ms" : 104.07383400000001
+    },
+    "renewTotal" : 4
+  },
+  "duringFlood" : {
+    "failureKinds" : {
+
+    },
+    "renewClient" : {
+      "maxms" : 199.13283300000001,
+      "n" : 13,
+      "p50ms" : 117.111042,
+      "p95ms" : 150.538375,
+      "p99ms" : 199.13283300000001
+    },
+    "renewFailures" : 0,
+    "renewServer" : {
+      "maxms" : 198.83512500000001,
+      "n" : 13,
+      "p50ms" : 116.832292,
+      "p95ms" : 150.27283299999999,
+      "p99ms" : 198.83512500000001
+    },
+    "renewTotal" : 13
+  },
+  "flood" : [
+    {
+      "completedOrOpened" : 11432,
+      "connectFailures" : 0,
+      "emptyOrReset" : 3,
+      "label" : "health",
+      "statuses" : {
+        "200" : 11432
+      },
+      "threads" : 24
+    },
+    {
+      "completedOrOpened" : 11596,
+      "connectFailures" : 0,
+      "emptyOrReset" : 3,
+      "label" : "unauth",
+      "statuses" : {
+        "401" : 11596
+      },
+      "threads" : 24
+    },
+    {
+      "completedOrOpened" : 3882,
+      "connectFailures" : 0,
+      "emptyOrReset" : 292,
+      "label" : "web",
+      "statuses" : {
+        "404" : 3292,
+        "429" : 590
+      },
+      "threads" : 8
+    },
+    {
+      "completedOrOpened" : 4169,
+      "connectFailures" : 0,
+      "emptyOrReset" : 286,
+      "label" : "coordination",
+      "statuses" : {
+        "404" : 3421,
+        "429" : 748
+      },
+      "threads" : 8
+    }
+  ],
+  "floodSeconds" : 30,
+  "leaseSeconds" : 10,
+  "maxNoOwnerGapS" : 0,
+  "originalOwnerValidPctDuringFlood" : 100,
+  "ownershipLosses" : 0,
+  "recoveryAfterFloodS" : 0.00082758400000000002,
+  "testProcessResources" : {
+    "cpuMaxPct" : 19.899999999999999,
+    "cpuMeanPct" : 7.0885245901639351,
+    "rssMaxMB" : 45.15625,
+    "rssMinMB" : 40.578125,
+    "samples" : 61
+  },
+  "transitions" : 0
+}

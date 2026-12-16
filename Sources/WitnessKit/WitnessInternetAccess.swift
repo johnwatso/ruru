@@ -131,9 +131,11 @@ public struct WitnessInternetSetup: Sendable {
 
 /// Runs independently of either bot; no Cloudflare API requests are needed on ordinary startup.
 public actor WitnessInternetAccess {
-    private let manager = TunnelManager()
+    private let manager: TunnelManager
     private let probe = WitnessTransportProbe()
-    public init() {}
+    /// `connectorRecord` is where the running connector is recorded, so a later
+    /// launch can stop it if Ruru exits without stopping it (`ConnectorRecord`).
+    public init(connectorRecord: URL? = nil) { manager = TunnelManager(recordURL: connectorRecord) }
 
     public func start(settings: WitnessTunnelSettings, token: String,
                       status: @escaping @MainActor @Sendable (WitnessInternetStatus) -> Void) async {

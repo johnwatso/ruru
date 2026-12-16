@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pairs this server with a Ruru service using a one-time code shown in Ruru's
@@ -20,11 +21,31 @@ public enum RuruPairing {
     /// Exchanges `code` for connection details, waiting up to `timeout` for the
     /// operator to approve. Returns a configuration ready for `RuruLeaseClient`.
     public static func pair(endpoint: URL, code: String, nodeID: String, nodeName: String? = nil,
-                            timeout: Duration = .seconds(600), session: URLSession = .shared) async throws -> RuruConfiguration {
+                            timeout: Duration = .seconds(600), session: URLSession = RuruLeaseClient.defaultSession) async throws -> RuruConfiguration {
+        try await request(endpoint: endpoint, code: code, nodeID: nodeID, nodeName: nodeName,
+                          timeout: timeout, session: session, verification: { _ in })
+    }
+
+    /// A creation invitation and a join invitation are intentionally distinct.
+    /// Compare this short fingerprint in Ruru. Never display the polling credential.
+    public static func request(endpoint: URL, code: String, nodeID: String, nodeName: String? = nil,
+                               proposedService: String? = nil, transferKey: Data? = nil, timeout: Duration = .seconds(600),
+                               session: URLSession = RuruLeaseClient.defaultSession,
+                               verification: @Sendable (String) async -> Void) async throws -> RuruConfiguration {
+        // The approved reply carries a bearer token: never over cleartext off this Mac.
+        guard RuruConfiguration(endpoint: endpoint, clusterID: "-", nodeID: nodeID, token: "-").hasSecureTransport else {
+            throw Failure.transport("insecure_endpoint")
+        }
         var body = ["code": code, "nodeID": nodeID]
         if let nodeName { body["nodeName"] = nodeName }
+        body["proposedService"] = proposedService
+        body["transferKey"] = transferKey?.base64EncodedString()
         let claim = try await post(endpoint, "v1/pair", body, session)
         guard let pairingID = claim["pairingID"] as? String else { throw Failure.server(status: 202, code: "invalid_response") }
+        if proposedService != nil, claim["createsService"] as? Bool != true { throw Failure.invalidCode }
+        if transferKey != nil, claim["transferKeyAccepted"] as? Bool != true { throw Failure.server(status: 202, code: "unsupported_transfer_key") }
+        let fingerprint = SHA256.hash(data: Data(pairingID.utf8) + (transferKey ?? Data())).prefix(4).map { String(format: "%02X", $0) }.joined()
+        await verification(fingerprint)
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             let reply = try await post(endpoint, "v1/pair/status", ["pairingID": pairingID], session)
@@ -56,7 +77,7 @@ public enum RuruPairing {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do { (data, response) = try await session.data(for: request, delegate: RefuseRedirects.shared) }
         catch { throw Failure.transport(error.localizedDescription) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]

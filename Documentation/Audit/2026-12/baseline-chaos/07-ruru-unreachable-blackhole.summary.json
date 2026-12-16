@@ -1,0 +1,68 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 2,
+  "durationS" : 29.773448250000001,
+  "effects" : 228,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 228,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 4,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 15.083384499999999,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 15.083384499999999,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 1,
+  "participantIntervals" : 2,
+  "recoveryAfterHealS" : 2.3434473329999999,
+  "renewClientLatency" : {
+    "maxms" : 58.256124999999997,
+    "n" : 2,
+    "p50ms" : 58.256124999999997,
+    "p95ms" : 58.256124999999997,
+    "p99ms" : 58.256124999999997
+  },
+  "renewFailures" : 1,
+  "renewServerLatency" : {
+    "maxms" : 57.604999999999997,
+    "n" : 2,
+    "p50ms" : 57.604999999999997,
+    "p95ms" : 57.604999999999997,
+    "p99ms" : 57.604999999999997
+  },
+  "renewTotal" : 3,
+  "safetyHolds" : true,
+  "scenario" : "07-ruru-unreachable-blackhole",
+  "seed" : 1,
+  "statusCounts" : {
+    "acquire:200" : 2,
+    "acquire:409" : 4,
+    "acquire:request_blackhole" : 4,
+    "renew:200" : 2,
+    "renew:request_blackhole" : 1
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 14.487390790999999
+}

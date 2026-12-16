@@ -4,7 +4,7 @@ import Foundation
 // Read-only local artifact validation. ShipHook owns signing and publication.
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard let path = arguments.first(where: { !$0.hasPrefix("--") }) else {
-    fputs("Usage: swift Scripts/validate_release.swift /path/Ruru.app [--allow-unconfigured]\n", stderr)
+    fputs("Usage: swift Scripts/validate_release.swift /path/Ruru.app [--allow-unconfigured] [--distribution]\n", stderr)
     exit(2)
 }
 let app = URL(fileURLWithPath: path).standardizedFileURL
@@ -139,6 +139,43 @@ do {
         if signInfo.status != 0 || !signInfo.output.contains("runtime") {
             failures.append("Contents/Resources/cloudflared: missing hardened runtime code signature")
         }
+    }
+    // SEC-A-08: the vendored binary must match its committed, reviewed digest.
+    // Signing changes the bundled copy, so the repository copy is the one checked.
+    let vendored = root.appendingPathComponent("Resources/cloudflared")
+    if let recorded = try? String(contentsOf: root.appendingPathComponent("Resources/cloudflared.sha256"), encoding: .utf8)
+        .split(whereSeparator: \.isWhitespace).first.map(String.init) {
+        let digest = try run("/usr/bin/shasum", ["-a", "256", vendored.path])
+        let actual = digest.output.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        if digest.status != 0 || actual != recorded {
+            failures.append("Resources/cloudflared does not match Resources/cloudflared.sha256")
+        } else { print("cloudflared digest matches the committed record.") }
+    } else { failures.append("Missing Resources/cloudflared.sha256") }
+    // SEC-A-07: a distribution build must be Developer ID signed, notarised
+    // and free of development entitlements. ShipHook produces it; this checks it.
+    if arguments.contains("--distribution") {
+        let strict = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", app.path])
+        if strict.status != 0 { failures.append("codesign --verify --deep --strict failed: \(strict.output)") }
+        let details = try run("/usr/bin/codesign", ["-dvv", app.path])
+        let team = details.output.split(separator: "\n").first { $0.hasPrefix("TeamIdentifier=") }
+        if team == nil || team == "TeamIdentifier=not set" { failures.append("App is not signed with a Team ID") }
+        if !details.output.contains("Authority=Developer ID Application") { failures.append("App is not Developer ID signed") }
+        if let team {
+            for nested in ["Contents/Resources/cloudflared", "Contents/Frameworks/Sparkle.framework"] {
+                let info = try run("/usr/bin/codesign", ["-dvv", app.appendingPathComponent(nested).path])
+                if !info.output.split(separator: "\n").contains(team) { failures.append("\(nested) is not signed by the app's team") }
+            }
+        }
+        let entitlements = try run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", app.path])
+        for forbidden in ["com.apple.security.get-task-allow", "com.apple.security.cs.disable-library-validation",
+                          "com.apple.security.cs.allow-unsigned-executable-memory", "com.apple.security.cs.allow-dyld-environment-variables"]
+        where entitlements.output.contains(forbidden) {
+            failures.append("Distribution entitlement not allowed: \(forbidden)")
+        }
+        let gatekeeper = try run("/usr/sbin/spctl", ["-a", "-vv", app.path])
+        if gatekeeper.status != 0 { failures.append("Gatekeeper rejects the app: \(gatekeeper.output)") }
+        let staple = try run("/usr/bin/xcrun", ["stapler", "validate", app.path])
+        if staple.status != 0 { failures.append("No valid notarisation ticket is stapled") }
     }
     var sparkleArguments = [root.appendingPathComponent("Scripts/validate_sparkle.swift").path, app.path]
     if arguments.contains("--allow-unconfigured") { sparkleArguments.append("--allow-unconfigured") }

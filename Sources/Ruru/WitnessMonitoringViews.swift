@@ -40,7 +40,7 @@ extension WitnessAppModel {
     }
 
     func monitorHealth(_ target: MonitorTarget) -> WitnessHealth {
-        guard target.enabled else { return .inactive }
+        guard target.enabled, monitorStates[target.id]?.last?.inconclusive != true else { return .inactive }
         switch monitorStates[target.id]?.status ?? .unknown {
         // A reported problem is a warning only; the app still answers, so it is not down.
         case .up: return monitorReportedState(target).map { $0 == .outdated || $0 == .degraded ? .warning : .healthy } ?? .healthy
@@ -50,6 +50,7 @@ extension WitnessAppModel {
     }
     func monitorStatusText(_ target: MonitorTarget) -> String {
         guard target.enabled else { return "Paused" }
+        if monitorStates[target.id]?.last?.inconclusive == true { return "Unknown" }
         switch monitorStates[target.id]?.status ?? .unknown {
         case .up:
             if let reported = monitorReportedState(target), reported == .outdated || reported == .degraded { return reported.title }
@@ -87,8 +88,43 @@ private struct WitnessMonitorTargetIcon: View {
 }
 
 struct WitnessMonitoringPage: View {
+    var page: WitnessPage = .monitoring
+    @SceneStorage("ruru.monitor.view") private var lastMonitor = WitnessPage.monitoring.rawValue
+
+    private var targets: [MonitorTarget] {
+        model.configuration.monitorTargets.filter { page != .connectivity || $0.purpose == .internet }
+            .sorted { left, right in
+                @MainActor func rank(_ item: MonitorTarget) -> Int {
+                    guard item.enabled else { return 3 }
+                    switch model.monitorStates[item.id]?.status {
+                    case .down: return 0
+                    case .up: return 2
+                    default: return 1
+                    }
+                }
+                return (rank(left), left.name) < (rank(right), right.name)
+            }
+    }
+
+    private var groups: [String] {
+        page == .locations ? Set(targets.map { $0.location.isEmpty ? "Unassigned" : $0.location }).sorted() : ["Checks"]
+    }
+
+    private var internetSummary: String {
+        let recent = targets.filter { item in
+            guard item.enabled, let result = model.monitorStates[item.id]?.last else { return false }
+            return !result.inconclusive && Date().timeIntervalSince(result.time) < Double(item.intervalSeconds * 2 + item.timeoutSeconds)
+        }
+        guard Set(recent.compactMap { URL(string: $0.url)?.host?.lowercased() }).count >= 2 else {
+            return "Add two Internet checks on separate hosts to compare reachability from this Mac."
+        }
+        let responding = recent.filter { model.monitorStates[$0.id]?.last?.ok == true }.count
+        return responding == 0 ? "No recent check succeeded. Check this Mac’s connection first." :
+            "\(responding) of \(recent.count) recent checks succeeded from this Mac."
+    }
     @EnvironmentObject private var model: WitnessAppModel
     @State private var adding = false
+    @State private var discovering = false
     @State private var selectedID: String?
 
     private var selected: MonitorTarget? { model.configuration.monitorTargets.first { $0.id == selectedID } }
@@ -96,31 +132,50 @@ struct WitnessMonitoringPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                ConsolePageHeader(title: "Monitoring", subtitle: "Check that servers, DNS and addresses on your network are reachable.") {
-                    Button("Add Target", systemImage: "plus") { adding = true }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                        .disabled(model.configuration.monitorTargets.count >= MonitorTarget.maxTargets)
-                }
-                ConsoleSection(title: "Targets", accessory: { Text(model.monitoringSummary) }, content: {
-                    if model.configuration.monitorTargets.isEmpty {
-                        ConsoleEmptyState(symbol: "waveform.path.ecg", title: "Nothing monitored yet",
-                                          detail: "Add a server, router, DNS server or web address. Ruru checks it on a schedule and tells you when it stops answering.")
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(model.configuration.monitorTargets) { target in
-                                Button { selectedID = target.id } label: { WitnessMonitorRow(target: target) }
-                                    .buttonStyle(.plain).accessibilityHint("Shows check history and settings")
-                                if target.id != model.configuration.monitorTargets.last?.id { Divider().padding(.leading, 64) }
-                            }
-                        }.consoleRowGroup()
+                ConsolePageHeader(title: "Monitors", subtitle: page == .connectivity ? internetSummary :
+                    "Checks run from this Mac. Location labels do not provide access to remote private networks.") {
+                    HStack(spacing: 10) {
+                        if page != .connectivity {
+                            Button("Find Devices…", systemImage: "network") { discovering = true }
+                        }
+                        Button("Add Monitor", systemImage: "plus") { adding = true }
+                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     }
-                })
+                    .disabled(model.configuration.monitorTargets.count >= MonitorTarget.maxTargets)
+                }
+                Picker("Show checks", selection: Binding(get: { page }, set: { value in
+                    lastMonitor = value.rawValue
+                    model.selectedPage = value
+                })) {
+                    ForEach(WitnessPage.monitorViews) { item in
+                        Text(item == .monitoring ? "All" : item.rawValue).tag(item)
+                    }
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360)
+                if targets.isEmpty {
+                    ConsoleEmptyState(symbol: "waveform.path.ecg", title: "No checks yet",
+                                      detail: "Choose a public address or a local service to monitor.")
+                }
+                ForEach(groups, id: \.self) { group in
+                    let checks = targets.filter { page != .locations || ($0.location.isEmpty ? "Unassigned" : $0.location) == group }
+                    if !checks.isEmpty {
+                        ConsoleSection(title: group, accessory: { Text("\(checks.count) checks") }, content: {
+                            VStack(spacing: 0) {
+                                ForEach(checks) { target in
+                                    Button { selectedID = target.id } label: { WitnessMonitorRow(target: target) }
+                                        .buttonStyle(.plain).accessibilityHint("Shows check history and settings")
+                                    if target.id != checks.last?.id { Divider().padding(.leading, 64) }
+                                }
+                            }.consoleRowGroup()
+                        })
+                    }
+                }
                 Label("Monitoring only observes. It never changes ownership, and a down target does not affect failover.",
                       systemImage: "eye").font(.callout).foregroundStyle(.secondary)
             }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
                 .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
         }
-        .sheet(isPresented: $adding) { WitnessMonitorTargetSheet(target: nil).environmentObject(model) }
+        .sheet(isPresented: $discovering) { DeviceDiscoveryView().environmentObject(model) }
+        .sheet(isPresented: $adding) { WitnessMonitorTargetSheet(target: nil, purpose: page == .connectivity ? .internet : .website).environmentObject(model) }
         .onAppear {
             if let id = model.pendingMonitorTargetID {
                 model.pendingMonitorTargetID = nil
@@ -139,6 +194,7 @@ private struct WitnessMonitorRow: View {
 
     var body: some View {
         let state = model.monitorStates[target.id]
+        VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 14) {
             WitnessMonitorTargetIcon(target: target)
             VStack(alignment: .leading, spacing: 5) {
@@ -151,17 +207,21 @@ private struct WitnessMonitorRow: View {
             WitnessStatusBadge(text: model.monitorStatusText(target), health: model.monitorHealth(target))
                 .frame(width: 104, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        if target.enabled, let last = state?.last, !last.ok || last.inconclusive {
+            Text(last.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         }.padding(16).contentShape(Rectangle())
     }
 
     private func subtitle(_ state: MonitorState?) -> String {
         let address = model.monitorAddress(target)
-        var parts = [target.kind.rawValue, address]
+        var parts = [target.location, target.purpose == .advanced ? target.kind.rawValue : target.purpose.rawValue, address].filter { !$0.isEmpty }
         if model.enhancedMonitoringEnabled, target.enhancedStatus, let app = state?.statusDocument?.app {
             parts = [[app.name, app.version].compactMap { $0 }.joined(separator: " "), address]
         }
-        if let last = state?.last {
-            parts.append(last.ok ? (last.latencyMilliseconds.map { "\($0) ms" } ?? last.detail) : last.detail)
+        if let last = state?.last, last.ok, !last.inconclusive {
+            parts.append(last.latencyMilliseconds.map { "\($0) ms" } ?? last.detail)
         }
         return parts.joined(separator: " · ")
     }
@@ -192,6 +252,8 @@ private struct WitnessMonitorDetailSheet: View {
     @State private var editing = false
     @State private var confirmingRemoval = false
     @State private var checking = false
+    @State private var confirmToken = false
+    @State private var tokenCopied = false
     @State private var error: String?
     @State private var availability: [(label: String, summary: UptimeSummary)] = []
     @State private var incidents: [AlertIncident] = []
@@ -216,6 +278,19 @@ private struct WitnessMonitorDetailSheet: View {
                 fact("Uptime", state?.uptime.map { "\(Int(($0 * 100).rounded()))% of last \(state?.history.count ?? 0) checks" } ?? "—")
                 fact("Checks", "Every \(Self.duration(target.intervalSeconds)), \(target.timeoutSeconds) s timeout")
                 fact("Reported down after", "\(target.failureThreshold) failed \(target.failureThreshold == 1 ? "check" : "checks") in a row")
+            }
+            if target.purpose == .heartbeat {
+                Text("Send POST to \(model.configuration.publicEndpoint)/v1/monitor/check-in with Authorization: Bearer followed by the key. Send one check-in per interval.")
+                    .font(.callout).textSelection(.enabled)
+                Button(tokenCopied ? "Key copied · Replace…" : "Issue Check-in Key…") { confirmToken = true }
+                    .confirmationDialog("Replace the current key and copy a new one?", isPresented: $confirmToken) {
+                        Button("Replace & Copy Key") {
+                            Task {
+                                do { try await model.issueHeartbeatToken(target.id); tokenCopied = true }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    }
             }
             if model.enhancedMonitoringEnabled, target.enhancedStatus {
                 WitnessMonitorAppStatusSection(target: target, state: state)
@@ -250,13 +325,21 @@ private struct WitnessMonitorDetailSheet: View {
           }
           .frame(maxHeight: 520)
             HStack {
+                Button(target.enabled ? "Pause" : "Resume") {
+                    var changed = target
+                    changed.enabled.toggle()
+                    Task {
+                        do { try await model.saveMonitorTarget(changed); dismiss() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }
                 Button("Remove…", role: .destructive) { confirmingRemoval = true }
                 Spacer()
                 Button(checking ? "Checking…" : "Check Now") {
                     checking = true
                     Task { await model.checkMonitorNow(target.id); checking = false }
                 }.disabled(checking || !target.enabled)
-                Button("Edit…") { editing = true }
+                if target.presence == nil { Button("Edit…") { editing = true } }
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
         }
@@ -363,6 +446,10 @@ struct WitnessMonitorTargetSheet: View {
     /// nil until the icon is edited; then `.some(nil)` means "use the default".
     @State private var editedIcon: Data??
     @State private var iconError: String?
+    @State private var location: String
+    @State private var purpose: MonitorTarget.Purpose
+    @State private var testResult: String?
+    @State private var testing = false
     @State private var name: String
     @State private var kind: MonitorTarget.Kind
     @State private var host: String
@@ -382,11 +469,13 @@ struct WitnessMonitorTargetSheet: View {
     private static let intervals = [30, 60, 120, 300, 600, 1800, 3600]
     private static let timeouts = [5, 10, 15, 20]
 
-    init(target: MonitorTarget?) {
+    init(target: MonitorTarget?, purpose: MonitorTarget.Purpose = .website) {
+        _purpose = State(initialValue: target?.purpose ?? purpose)
+        _location = State(initialValue: target?.location ?? "")
         existing = target
         targetID = target?.id ?? UUID().uuidString.lowercased()
         _name = State(initialValue: target?.name ?? "")
-        _kind = State(initialValue: target?.kind ?? .tcp)
+        _kind = State(initialValue: target?.kind ?? .http)
         _host = State(initialValue: target?.host ?? "")
         _port = State(initialValue: target?.port ?? 22)
         _url = State(initialValue: target?.url ?? "https://")
@@ -411,24 +500,35 @@ struct WitnessMonitorTargetSheet: View {
                       dnsQueryName: dnsQueryName.trimmingCharacters(in: .whitespacesAndNewlines),
                       intervalSeconds: interval, timeoutSeconds: timeout, failureThreshold: threshold, enabled: enabled,
                       needsAttention: needsAttention, requiresNumericHost: existing?.requiresNumericHost ?? false,
-                      enhancedStatus: kind == .http && enhancedStatus)
+                      enhancedStatus: kind == .http && purpose != .certificate && enhancedStatus,
+                      location: location.trimmingCharacters(in: .whitespacesAndNewlines), purpose: purpose)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            WitnessSheetHeader(title: existing == nil ? "Add Target" : "Edit Target",
+            WitnessSheetHeader(title: existing == nil ? "Add Monitor" : "Edit Monitor",
                                subtitle: "Ruru checks this on a schedule and tells you when it stops answering.",
                                symbol: "waveform.path.ecg")
+            ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                WitnessServiceIconPicker(image: displayedIcon, templateSymbol: draft.symbol,
-                                         onPick: pickIcon, onClear: { editedIcon = .some(nil) }, onError: { iconError = $0 })
-                if let iconError { ConsoleIssue(title: "Icon could not be used", detail: iconError) }
                 LabeledContent("Name") { TextField("Name", text: $name, prompt: Text("e.g. Home NAS or Company website")).labelsHidden() }
+                TextField("Location (optional)", text: $location, prompt: Text("AKL, IVC or External"))
+                Picker("Monitor", selection: $purpose) {
+                    ForEach(MonitorTarget.Purpose.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.onChange(of: purpose) { _, new in
+                    if new != .advanced { kind = new == .device ? .tcp : .http }
+                    if new != .application { enhancedStatus = false }
+                }
+                if purpose == .advanced {
                 Picker("Check type", selection: $kind) {
                     Text("TCP port").tag(MonitorTarget.Kind.tcp)
                     Text("HTTP(S) address").tag(MonitorTarget.Kind.http)
                     Text("DNS server").tag(MonitorTarget.Kind.dns)
                 }
+                }
+                if purpose == .heartbeat {
+                    Text("After saving, open this monitor to issue a check-in key. Two missed intervals make a check overdue.")
+                } else {
                 switch kind {
                 case .tcp:
                     LabeledContent("Host") { TextField("Host", text: $host, prompt: Text("IP address or name, e.g. 192.168.1.20")).labelsHidden() }
@@ -436,10 +536,10 @@ struct WitnessMonitorTargetSheet: View {
                     Text("Counts as up when a connection to this port opens.").font(.callout).foregroundStyle(.secondary)
                 case .http:
                     LabeledContent("Address") { TextField("Address", text: $url, prompt: Text("https://example.com/health")).labelsHidden() }
-                    Text("Counts as up when the server answers with a status below 400. Redirects are not followed.")
+                    Text(purpose == .certificate ? "Checks HTTPS trust and warns below 14 days remaining." : "Checks for HTTP status 200–399. Redirects are not followed.")
                         .font(.callout).foregroundStyle(.secondary)
 #if DEBUG
-                    if model.enhancedMonitoringDeveloperEnabled {
+                    if model.enhancedMonitoringDeveloperEnabled && purpose != .certificate {
                         Toggle("Read app status", isOn: $enhancedStatus)
                         HStack(spacing: 10) {
                             Text(existing == nil
@@ -467,6 +567,12 @@ struct WitnessMonitorTargetSheet: View {
                     Text("Sends one UDP A-record lookup directly to this server. It is up only when it returns a valid answer.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                }
+                DisclosureGroup("Options · every \(interval)s · \(threshold) failed checks") {
+                VStack(alignment: .leading, spacing: 14) {
+                WitnessServiceIconPicker(image: displayedIcon, templateSymbol: draft.symbol,
+                                         onPick: pickIcon, onClear: { editedIcon = .some(nil) }, onError: { iconError = $0 })
+                if let iconError { ConsoleIssue(title: "Icon could not be used", detail: iconError) }
                 Picker("Check every", selection: $interval) {
                     ForEach(Self.intervals.contains(interval) ? Self.intervals : (Self.intervals + [interval]).sorted(), id: \.self) {
                         Text($0 < 60 ? "\($0) seconds" : $0 == 60 ? "1 minute" : "\($0 / 60) minutes").tag($0)
@@ -478,19 +584,35 @@ struct WitnessMonitorTargetSheet: View {
                 Picker("Report down after", selection: $threshold) {
                     ForEach(1...5, id: \.self) { Text($0 == 1 ? "1 failed check" : "\($0) failed checks").tag($0) }
                 }
+                }.padding(.top, 12)
+                }
                 Toggle("Check this target", isOn: $enabled)
                 Toggle("Show on Overview when unreachable", isOn: $needsAttention)
                 Text("Adds this target to the issues needing attention. Checks and alerts are unaffected.")
                     .font(.callout).foregroundStyle(.secondary)
                 if let error { ConsoleIssue(title: "Target could not be saved", detail: error) }
-            }.textFieldStyle(.roundedBorder)
+            }.textFieldStyle(.roundedBorder).padding(4)
+            }.frame(maxHeight: 420)
+            if let testResult { Text(testResult).font(.callout).lineLimit(2) }
             HStack {
+                Button(testing ? "Testing…" : "Test Address") {
+                    let probe = draft
+                    testing = true
+                    Task {
+                        let result = await MonitorProbe.run(probe)
+                        if probe == draft { testResult = (result.ok ? "Passed · " : "Check · ") + result.detail }
+                        testing = false
+                    }
+                }.disabled(!draft.isValid || testing || saving || purpose == .heartbeat)
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
                 Spacer()
                 Button(saving ? "Saving…" : "Save") {
                     saving = true
                     Task {
                         do {
+                            if let existing, model.configuration.monitorTargets.first(where: { $0.id == existing.id }) != existing {
+                                throw RuruBackup.Failure("This monitor changed. Review its current settings before saving.")
+                            }
                             try await model.saveMonitorTarget(draft)
                             if let editedIcon {
                                 model.setServiceIcon(editedIcon, for: targetID)
@@ -509,6 +631,7 @@ struct WitnessMonitorTargetSheet: View {
             }
         }.padding(24).frame(width: 560).interactiveDismissDisabled(saving)
             .serviceIconDrop(onPick: pickIcon, onError: { iconError = $0 })
+            .onChange(of: draft) { testResult = nil }
             .onChange(of: kind) { _, newKind in
                 if newKind == .dns, port == 0 || port == 22 { port = 53 }
             }

@@ -7,6 +7,7 @@ import UserNotifications
 /// cannot flood a channel. The webhook URL is a secret and is never logged.
 @MainActor
 final class RuruAlertDelivery {
+    var managementLink: () -> RuruAlertLink? = { nil }
     private var lastSent: [String: Date] = [:]
     private var requestedAuthorization = false
     private let session: URLSession = {
@@ -17,7 +18,7 @@ final class RuruAlertDelivery {
     }()
 
     /// Returns destination-specific failures without preventing other deliveries.
-    func deliver(_ alerts: [RuruAlert], preferences: RuruAlertPreferences, webhook: URL?, notifyID: String = "", notifyToken: String? = nil) async -> String? {
+    func deliver(_ alerts: [RuruAlert], preferences: RuruAlertPreferences, webhook: URL?, ntfy: RuruNtfy? = nil) async -> String? {
         var failures: [String] = []
         let now = Date()
         for alert in alerts where alert.isEnabled(in: preferences) {
@@ -29,9 +30,9 @@ final class RuruAlertDelivery {
                 do { try await post(alert, to: webhook, at: now) }
                 catch { failures.append("Discord: \(error.localizedDescription)") }
             }
-            if (preferences.notify || alert.kind == .test), let notifyToken, !notifyID.isEmpty {
-                do { try await post(alert, toNotifyID: notifyID, token: notifyToken) }
-                catch { failures.append("Notify!: \(error.localizedDescription)") }
+            if preferences.ntfy || alert.kind == .test, let ntfy {
+                do { try await post(alert, ntfy: ntfy) }
+                catch { failures.append("ntfy: \(error.localizedDescription)") }
             }
         }
         return failures.isEmpty ? nil : failures.joined(separator: "\n")
@@ -40,8 +41,7 @@ final class RuruAlertDelivery {
     /// Where an alert can go right now.
     struct Credentials: Sendable {
         var webhook: URL?
-        var notifyID: String
-        var notifyToken: String?
+        var ntfy: RuruNtfy?
     }
 
     /// Delivers one alert to one destination for an alert rule and reports the outcome.
@@ -62,17 +62,19 @@ final class RuruAlertDelivery {
             }
             do { try await post(alert, to: webhook, at: Date()); return DeliveryOutcome(destination: .discord, ok: true) }
             catch { return failure(.discord, error) }
-        case .notify:
-            guard let token = credentials.notifyToken, !credentials.notifyID.isEmpty else {
-                return DeliveryOutcome(destination: .notify, ok: false, message: "Notify! isn't set up.")
+        case .retiredNotify:
+            return DeliveryOutcome(destination: .retiredNotify, ok: false, message: "Retired destination. Choose a new destination.")
+        case .ntfy:
+            guard let ntfy = credentials.ntfy else {
+                return DeliveryOutcome(destination: .ntfy, ok: false, message: "ntfy isn't set up.")
             }
-            do { try await post(alert, toNotifyID: credentials.notifyID, token: token); return DeliveryOutcome(destination: .notify, ok: true) }
-            catch { return failure(.notify, error) }
+            do { try await post(alert, ntfy: ntfy); return DeliveryOutcome(destination: .ntfy, ok: true) }
+            catch { return failure(.ntfy, error) }
         }
     }
 
     private func failure(_ destination: AlertDestination, _ error: Error) -> DeliveryOutcome {
-        let message = error.localizedDescription
+        let message = error is URLError ? "The delivery server could not be reached." : error.localizedDescription
         // Network problems and rate limits are worth one more try; a rejected webhook is not.
         let transient = error is URLError || message.contains("rate-limiting")
         return DeliveryOutcome(destination: destination, ok: false, message: message, retryable: transient)
@@ -104,7 +106,7 @@ final class RuruAlertDelivery {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Ruru", forHTTPHeaderField: "User-Agent")
-        request.httpBody = try RuruDiscordWebhook.payload(for: alert, at: date)
+        request.httpBody = try RuruDiscordWebhook.payload(for: alert, at: date, management: managementLink())
         let (_, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
@@ -114,14 +116,30 @@ final class RuruAlertDelivery {
         }
     }
 
-    private func post(_ alert: RuruAlert, toNotifyID id: String, token: String) async throws {
-        let request = try RuruNotify.request(for: alert, id: id, token: token)
-        let (_, response) = try await session.data(for: request)
+    private func post(_ alert: RuruAlert, ntfy: RuruNtfy) async throws {
+        let request = try ntfy.request(for: alert, management: managementLink())
+        let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirect())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw RuruBackup.Failure(status == 429
-                ? "Notify! is rate-limiting alerts. They will resume shortly."
-                : "Notify! rejected the alert (HTTP \(status)). Check the destination and token.")
+                ? "ntfy is rate-limiting alerts. They will resume shortly."
+                : "ntfy rejected the alert (HTTP \(status)). Check the destination and token.")
         }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 32_768 else { throw RuruBackup.Failure("Unexpected response from ntfy.") }
+            data.append(byte)
+        }
+        guard ntfy.confirms(data) else {
+            throw RuruBackup.Failure("ntfy did not confirm publication to this topic.")
+        }
+    }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

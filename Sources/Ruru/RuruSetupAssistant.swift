@@ -1,27 +1,23 @@
 import SwiftUI
 import WitnessKit
 
-/// First-run setup: get Ruru itself working — a public address, staying
-/// running, and alerts — then pair SwiftBot, the app most people run it for.
-/// Each step reads real state, so closing the assistant and coming back
-/// resumes where setup stands.
+/// Resume from the first missing requirement, using the current service evidence.
 struct RuruSetupAssistant: View {
     enum Step: Int, CaseIterable {
-        case welcome, address, running, swiftBot, ready
+        case address, service, ready
         var title: String {
             switch self {
-            case .welcome: "Welcome"
-            case .address: "Public Address"
-            case .running: "Keep Ruru Running"
-            case .swiftBot: "Pair SwiftBot"
-            case .ready: "Ready"
+            case .address: "Connect your Macs"
+            case .service: "Add a service"
+            case .ready: "Check protection"
             }
         }
     }
 
     @EnvironmentObject private var model: WitnessAppModel
-    @State private var step: Step = .welcome
+    @State private var step: Step = .address
     @State private var started = false
+    @State private var problem: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,10 +26,12 @@ struct RuruSetupAssistant: View {
             ScrollView {
                 Group {
                     switch step {
-                    case .welcome: RuruSetupWelcome()
-                    case .address: RuruSetupAddress(onSkip: { advance() })
-                    case .running: RuruSetupFinish()
-                    case .swiftBot: RuruSetupSwiftBot()
+                    case .address:
+                        VStack(alignment: .leading, spacing: 18) {
+                            RuruSetupAddress(onSkip: { advance() })
+                            DisclosureGroup("Startup and notifications") { RuruSetupFinish() }
+                        }
+                    case .service: RuruSetupService()
                     case .ready: RuruSetupReady()
                     }
                 }
@@ -41,6 +39,7 @@ struct RuruSetupAssistant: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
+            if let problem { Text(problem).foregroundStyle(.red) }
             footer
         }
         .frame(width: 640, height: 600)
@@ -56,10 +55,8 @@ struct RuruSetupAssistant: View {
     /// The first step that still needs doing.
     private var resumeStep: Step {
         let configuration = model.configuration
-        guard configuration.tunnel.isConfigured || configuration.setup.localOnly else {
-            return model.hasSavedCloudflareToken ? .address : .welcome
-        }
-        return .running
+        guard !configuration.publicEndpoint.isEmpty || configuration.setup.localOnly else { return .address }
+        return configuration.guardedServices.isEmpty ? .service : .ready
     }
 
     private var header: some View {
@@ -91,12 +88,12 @@ struct RuruSetupAssistant: View {
                     .help("Close the assistant. Overview shows what’s left.")
             }
             Spacer()
-            if step != .welcome {
+            if step != .address {
                 Button("Back") { move(-1) }
             }
             if step == .ready {
                 Button("Done") { finish(then: nil) }
-                Button(model.configuration.services.isEmpty ? "Add Your First App" : "Open Guarding") { finish(then: .guarding) }
+                Button(model.configuration.services.isEmpty ? "Add Your First App" : "Open Services") { finish(then: .guarding) }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             } else {
                 Button(continueTitle) { advance() }
@@ -108,24 +105,17 @@ struct RuruSetupAssistant: View {
     }
 
     private var canContinue: Bool {
-        switch step {
-        case .welcome, .running, .swiftBot, .ready: true
-        case .address: model.configuration.tunnel.isConfigured || model.configuration.setup.localOnly
-        }
+        step != .address || !model.configuration.publicEndpoint.isEmpty || model.configuration.setup.localOnly
     }
 
     private var continueTitle: String {
-        switch step {
-        case .welcome: "Get Started"
-        // Pairing SwiftBot is optional; Ruru guards other apps too.
-        case .swiftBot where RuruSetupSwiftBot.service(in: model) == nil: "Skip"
-        default: "Continue"
-        }
+        step == .service && model.configuration.guardedServices.isEmpty ? "Skip for Now" : "Continue"
     }
 
     private func finish(then page: WitnessPage?) {
         Task {
-            try? await model.updateSetup { $0.completed = true }
+            do { try await model.updateSetup { $0.completed = true } }
+            catch { problem = error.localizedDescription; return }
             model.showingSetup = false
             if let page { model.selectedPage = page }
         }
@@ -140,40 +130,35 @@ struct RuruSetupAssistant: View {
 
 // MARK: Steps
 
-private struct RuruSetupWelcome: View {
-    @EnvironmentObject private var model: WitnessAppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Ruru makes sure only one of your servers acts at a time.")
-                .font(.title3.weight(.semibold))
-            Text("Apps like SwiftBot run on more than one Mac for failover. Ruru is the referee they all check with: one server owns the work, and if it stops, another takes over safely.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 14) {
-                RuruSetupBullet(symbol: "globe", title: "A public address",
-                                detail: "Your servers reach Ruru over HTTPS through a Cloudflare tunnel. You need a domain on Cloudflare and an API token; no port forwarding.")
-                RuruSetupBullet(symbol: "bell", title: "Alerts",
-                                detail: "Optional notifications or Discord messages when something needs your attention.")
-                RuruSetupBullet(symbol: "powerplug", title: "This Mac stays on",
-                                detail: "Run Ruru on a Mac that isn’t one of your servers, and keep it awake and online.")
-            }
-            Text("Setup gets Ruru working, then pairs SwiftBot if you use it. It takes a few minutes, and you can stop and continue later.")
-                .font(.callout).foregroundStyle(.secondary)
-        }
-    }
-}
-
 private struct RuruSetupAddress: View {
     @EnvironmentObject private var model: WitnessAppModel
     let onSkip: () -> Void
+    @State private var manual = false
+    @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Give Ruru a public address").font(.title3.weight(.semibold))
-            Text("Your servers reach Ruru over HTTPS through its own Cloudflare tunnel, from anywhere. Nothing needs to be opened on your router.")
+            if let problem { Text(problem).foregroundStyle(.red) }
+            Text("Keep this Mac available").font(.title3.weight(.semibold))
+            Text("Ruru decides which Mac can run your service. Keep this Mac awake and reachable. Your apps need a service address, separate from browser access.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            RuruCloudflareConnect()
+            if model.state != .running {
+                Button("Start Ruru") { Task { await model.start() } }.disabled(model.busy)
+            }
+            if !model.configuration.publicEndpoint.isEmpty {
+                Text(model.configuration.publicEndpoint).textSelection(.enabled)
+                Button("Test Connection") { Task { await model.inspectInternetAccess() } }
+                    .disabled(model.transportDiagnosticsBusy)
+                if let checks = model.transportDiagnostics {
+                    Text("HTTPS check · " + checks.publicHealth.health.rawValue)
+                }
+            }
             if !model.configuration.tunnel.isConfigured {
+                Button("Use an Existing HTTPS Address…") { manual = true }
+                    .sheet(isPresented: $manual) { WitnessConnectionSettingsSheet(configuration: model.configuration) }
+            }
+            DisclosureGroup("Set Up Cloudflare") { RuruCloudflareConnect() }
+            if model.configuration.publicEndpoint.isEmpty {
                 Divider()
                 HStack {
                     Text(model.configuration.setup.localOnly
@@ -183,7 +168,7 @@ private struct RuruSetupAddress: View {
                     Spacer()
                     if !model.configuration.setup.localOnly {
                         Button("Skip — Local Testing Only") {
-                            Task { try? await model.updateSetup { $0.localOnly = true }; onSkip() }
+                            Task { do { try await model.updateSetup { $0.localOnly = true }; onSkip() } catch { problem = error.localizedDescription } }
                         }.buttonStyle(.link)
                     }
                 }
@@ -194,7 +179,6 @@ private struct RuruSetupAddress: View {
 
 private struct RuruSetupFinish: View {
     @EnvironmentObject private var model: WitnessAppModel
-    @State private var settingUpDiscord = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -213,19 +197,12 @@ private struct RuruSetupFinish: View {
                     Text("Notify me about problems")
                     Text("A service going down, a failover, or Ruru itself having trouble.")
                 }
-                LabeledContent {
-                    Button(model.discordConfigured ? "Replace…" : "Set Up…") { settingUpDiscord = true }
-                } label: {
-                    Text("Discord alerts")
-                    Text(model.discordConfigured ? "Posting to your webhook." : "Optional: post alerts to a Discord channel.")
-                }
             }
             .formStyle(.grouped).scrollDisabled(true).fixedSize(horizontal: false, vertical: true)
             Text("Also set this Mac to not sleep automatically while plugged in (System Settings → Energy). Everything here can be changed later in Settings.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { model.refreshLoginStatus() }
-        .sheet(isPresented: $settingUpDiscord) { WitnessDiscordSetupSheet().environmentObject(model) }
     }
 
     private func preference(_ keyPath: WritableKeyPath<WitnessConfiguration, Bool>) -> Binding<Bool> {
@@ -245,53 +222,21 @@ private struct RuruSetupFinish: View {
     }
 }
 
-/// Adds a SwiftBot service with its template defaults, then shows the same
-/// pairing panel as the service's Connection Details: a code, the line to
-/// paste into SwiftBot, and the request to approve.
-private struct RuruSetupSwiftBot: View {
+private struct RuruSetupService: View {
     @EnvironmentObject private var model: WitnessAppModel
     @State private var adding = false
-    @State private var error: String?
-
-    static func service(in model: WitnessAppModel) -> GuardedService? {
-        model.configuration.services.first { $0.kind == .swiftBot }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Pair SwiftBot").font(.title3.weight(.semibold))
-            if let service = Self.service(in: model) {
-                Text("Create a code, then paste the line it shows into SwiftBot on your Primary Mac: SwiftMesh → Ruru → Set Up Ruru…, or Connect Ruru… on its web page. Approve the request here when it appears. Backups you pair later get the connection from the Primary.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let paired = model.pairedNodes[service.clusterID], !paired.isEmpty {
-                    Label("Paired: " + paired.map { $0.name ?? $0.nodeID }.joined(separator: ", "), systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                }
+            Text("Start on the Mac with your SwiftBot configuration").font(.title3.bold())
+            Text("A single SwiftBot can run on its own. To add a backup Mac, pair your first Mac here and wait for it to receive permission.")
+            if let service = model.configuration.guardedServices.first(where: { $0.kind == .swiftBot }) {
+                Text(service.name).font(.headline)
                 WitnessPairingPanel(service: service)
             } else {
-                Text("Running SwiftBot on more than one Mac? Add it here and pair your Primary in one go. Ruru uses SwiftBot’s recommended five-minute lease; you can change it later under Guarding.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button(adding ? "Adding…" : "Add SwiftBot", systemImage: "plus") { add() }
-                    .buttonStyle(.borderedProminent).disabled(adding)
-                if let error { ConsoleIssue(title: "SwiftBot couldn’t be added", detail: error) }
-                Text("Using Ruru for another app? Skip this and add it under Guarding.")
-                    .font(.callout).foregroundStyle(.secondary)
+                NewServiceInvitation()
             }
-        }
-    }
-
-    private func add() {
-        adding = true
-        Task {
-            do {
-                try await model.addGuardedService(name: "SwiftBot", clusterID: model.suggestedClusterID(for: "SwiftBot"),
-                                                  kind: .swiftBot, leaseSeconds: GuardedService.defaultLeaseSeconds(for: .swiftBot))
-                error = nil
-            } catch {
-                self.error = "Ruru is busy or its settings couldn’t be saved. Try again in a moment."
-            }
-            adding = false
-        }
+            Button("Add Another App…") { adding = true }
+        }.sheet(isPresented: $adding) { WitnessAddServiceSheet() }
     }
 }
 
@@ -300,24 +245,22 @@ private struct RuruSetupReady: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Ruru is ready").font(.title3.weight(.semibold))
-            VStack(alignment: .leading, spacing: 10) {
-                check(model.state == .running, "Ruru’s service is running")
-                if model.configuration.tunnel.isConfigured {
-                    check(model.internetStatus.state == .enabled, "Reachable at \(model.configuration.publicEndpoint)")
-                } else {
-                    check(false, "No public address (local testing only)")
-                }
-                check(model.launchAtLogin, "Opens at login")
-                check(model.configuration.alerts.notifications || model.discordConfigured, "Alerts are on")
-                if let swiftBot = RuruSetupSwiftBot.service(in: model) {
-                    check(!(model.pairedNodes[swiftBot.clusterID] ?? []).isEmpty, "SwiftBot paired")
+            if model.configuration.guardedServices.isEmpty {
+                Text("No service added yet").font(.title3.bold())
+                Text("Add a service when you’re ready to pair your first device.")
+            }
+            ForEach(model.configuration.guardedServices) { service in
+                let screen = model.serviceScreen(service, summaryRevision: "")
+                Text(service.name + " · " + screen.status).font(.title3.bold())
+                Text(screen.summary)
+                if screen.owner != nil && screen.available && !screen.protected && service.kind == .swiftBot {
+                    Text("On the backup Mac, choose Join Service. Joining can replace its shared settings with those from your first Mac.")
+                    WitnessPairingPanel(service: service)
                 }
             }
-            Text(RuruSetupSwiftBot.service(in: model) == nil
-                 ? "Next, add the app your servers run, then pair each server with a code. You’ll find everything under Guarding."
-                 : "Pair more servers, or add other apps, under Guarding.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            check(model.state == .running, "Ruru is running")
+            check(model.launchAtLogin, "Opens at login")
+            check(model.configuration.alerts.notifications || model.configuration.alerts.ntfy || model.discordConfigured, "Alerts are on")
         }
         .onAppear { model.refreshLoginStatus() }
     }
@@ -327,21 +270,6 @@ private struct RuruSetupReady: View {
             Text(text).foregroundStyle(done ? .primary : .secondary)
         } icon: {
             Image(systemName: done ? "checkmark.circle.fill" : "minus.circle").foregroundStyle(done ? .green : .secondary)
-        }
-    }
-}
-
-private struct RuruSetupBullet: View {
-    let symbol: String
-    let title: String
-    let detail: String
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ConsoleIconTile(symbol: symbol, size: 36)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 }

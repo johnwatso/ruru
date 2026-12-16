@@ -1,0 +1,83 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+    {
+      "atS" : 30.761644791999998,
+      "first" : "A\/term2",
+      "marginMs" : -108.88933299999999,
+      "second" : "B\/term3"
+    },
+    {
+      "atS" : 30.761644791999998,
+      "first" : "A\/term2",
+      "marginMs" : -108.69891699999999,
+      "second" : "B\/term3"
+    },
+    {
+      "atS" : 30.761644791999998,
+      "first" : "A\/term2",
+      "marginMs" : -108.822208,
+      "second" : "B\/term3"
+    }
+  ],
+  "authorityPossibleOverlaps" : 33,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 3,
+  "durationS" : 74.598243124999996,
+  "effects" : 904,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 904,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 60,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 19.113884417000001,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 19.113884417000001,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 1,
+  "participantIntervals" : 2,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "maxms" : 111.286,
+    "n" : 19,
+    "p50ms" : 55.848750000000003,
+    "p95ms" : 106.18745800000001,
+    "p99ms" : 111.286
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 110.857167,
+    "n" : 25,
+    "p50ms" : 55.216208999999999,
+    "p95ms" : 105.29216599999999,
+    "p99ms" : 110.857167
+  },
+  "renewTotal" : 25,
+  "safetyHolds" : true,
+  "scenario" : "09-owner-responses-lost-reset-retry250",
+  "seed" : 1,
+  "statusCounts" : {
+    "acquire:200" : 35,
+    "acquire:409" : 212,
+    "renew:200" : 25
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 55.150058707999996
+}

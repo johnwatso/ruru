@@ -198,15 +198,19 @@ final class ClientConformanceTests: XCTestCase {
         // production clients retain the same public endpoint. Rebuild only the
         // transport binding while preserving the lease granted before restart.
         let restartedPrimary = client(endpoint, node: "home")
-        // Restart quarantine refuses both a new grant and an otherwise-valid
-        // renewal. A client must not treat a restart as permission to extend.
-        do { _ = try await restartedPrimary.renew(held); XCTFail() }
-        catch { XCTAssertEqual(error as? RuruError, .recovering) }
+        // Restart quarantine refuses every new grant. The holder of the one
+        // session that may be outstanding (proven by its secret) resumes it
+        // (FO-06); no other node can take ownership meanwhile.
+        XCTAssertTrue(held.isSessionBound)
         do { _ = try await client(endpoint, node: "backup").acquire(); XCTFail() }
         catch { XCTAssertEqual(error as? RuruError, .recovering) }
-        clock.advance(11)
+        let resumed = try await restartedPrimary.renew(held)
+        XCTAssertEqual(resumed.term, held.term)
+        do { _ = try await client(endpoint, node: "backup").acquire(); XCTFail() }
+        catch { XCTAssertEqual(error as? RuruError, .ownershipHeld) }
+        try await restartedPrimary.release(resumed)
         let lease = try await client(endpoint, node: "backup").acquire()
-        XCTAssertEqual(lease.term, 2)
+        XCTAssertEqual(lease.term, held.term + 1)
     }
 }
 

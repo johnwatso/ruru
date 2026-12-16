@@ -45,10 +45,13 @@ final class LeaseDurationTests: XCTestCase {
         let recovering = try await restarted.snapshot().recoverySeconds
         XCTAssertEqual(recovering, 180)
         clock.advance(31)
-        let stillRecovering = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "b", term: 0))
+        // Quarantine is per service: bot's longest grant was 30 s, media's 180 s.
+        let bot = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "b", term: 0))
+        XCTAssertEqual(bot.status, 200)
+        let stillRecovering = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "media", nodeID: "b", term: 0))
         XCTAssertEqual(stillRecovering.status, 503)
         clock.advance(150)
-        let granted = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "b", term: 0))
+        let granted = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "media", nodeID: "b", term: 0))
         XCTAssertEqual(granted.status, 200)
     }
 
@@ -88,9 +91,14 @@ final class LeaseDurationTests: XCTestCase {
         // Restart must retain the outstanding long permission too.
         store = nil
         let restarted = try LeaseStore(databaseURL: url, clock: clock.now)
+        // The record bounds outstanding permission by the longest grant (300 s),
+        // never by the configured length (10 s).
         let recovery = try await restarted.snapshot().recoverySeconds
-        XCTAssertEqual(recovery, 295)
-        clock.advance(295)
+        XCTAssertEqual(recovery, 300)
+        clock.advance(299)
+        let early = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "b", term: 0), leaseDuration: 10)
+        XCTAssertEqual(early.status, 503)
+        clock.advance(1)
         let successor = try grant(await restarted.apply(.acquire,
             request: LeaseRequest(clusterID: "bot", nodeID: "b", term: 0), leaseDuration: 10))
         XCTAssertGreaterThan(successor.term, first.term)

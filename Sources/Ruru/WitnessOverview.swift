@@ -2,27 +2,79 @@ import AppKit
 import SwiftUI
 import WitnessKit
 
-/// Ruru's local adaptation of SwiftBot's console Overview: Ruru's own state,
-/// four capability summaries, guarded services and recent activity.
 struct WitnessOverview: View {
     @EnvironmentObject private var model: WitnessAppModel
     @Environment(\.openSettings) private var openSettings
     let onNavigate: (WitnessPage) -> Void
-    let onStop: () -> Void
     @State private var showingStorageSetup = false
-    @State private var showingAttention = false
-    @State private var availableCardWidth: CGFloat = 0
-    @State private var availableTableWidth: CGFloat = 0
     private let host = RuruHostInfo.current
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                header.padding(.bottom, 4)
-                summary
-                summaryCards
-                guardedServices
+                ConsolePageHeader(title: "Overview", subtitle: "") {
+                    if model.configuration.setup.completed {
+                        Button("Run Setup Assistant…") { model.showingSetup = true }
+                    }
+                }
+                let blockers = model.attentionItems.filter { $0.tier == .authority }
+                let issues = model.overviewAttention.items
+                if !blockers.isEmpty || !issues.isEmpty {
+                    ConsoleSection("Needs attention") {
+                        ForEach(blockers) { item in
+                            ConsoleSettingRow(title: item.title, subtitle: item.detail) {
+                                Button(item.actionTitle) { perform(item.action) }.disabled(model.busy)
+                            }
+                        }
+                        ForEach(issues) { item in
+                            ConsoleSettingRow(title: item.title, subtitle: item.detail) {
+                                Button(item.page == .coordination ? "Sharing" : item.page.rawValue) {
+                                    if let request = model.pairingRequests.first(where: { item.id == "pairing:" + $0.id }) {
+                                        model.pendingGuardedServiceID = model.service(for: request.clusterID)?.id
+                                    }
+                                    if let request = model.coordinationEnrollments.first(where: { item.id == "sharing:" + $0.id.uuidString }) {
+                                        model.pendingCoordinationServiceID = model.service(for: request.clusterID)?.id
+                                    }
+                                    onNavigate(item.page)
+                                }
+                            }
+                        }
+                    }
+                }
+                ConsoleSection("Services") {
+                    if model.configuration.guardedServices.isEmpty {
+                        ConsoleSettingRow(title: "Add your first service", subtitle: "Choose which app Ruru should guard.") {
+                            Button("Services") { onNavigate(.guarding) }.buttonStyle(.borderedProminent)
+                        }
+                    }
+                    ForEach(model.configuration.guardedServices) { service in
+                        let view = model.serviceScreen(service, summaryRevision: "")
+                        Button {
+                            model.pendingGuardedServiceID = service.id
+                            onNavigate(.guarding)
+                        } label: {
+                            HStack(spacing: 14) {
+                                WitnessGuardedServiceIcon(service: service)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(service.name).font(.headline)
+                                    Text(view.summary).font(.callout).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                WitnessStatusBadge(text: view.status, health: view.health)
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            }.padding(.vertical, 8).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                if !model.configuration.monitorTargets.isEmpty {
+                    ConsoleSettingRow(title: "Monitors", subtitle: model.monitoringSummary) {
+                        Button("View Checks") { onNavigate(.monitoring) }
+                    }.consoleRowGroup()
+                }
                 recentActivity
+                ConsoleSettingRow(title: host.computerName, subtitle: "Ruru · " + model.statusText) {
+                    Button("Settings…") { showSettings() }
+                }
             }
             .padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
             .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
@@ -44,340 +96,34 @@ struct WitnessOverview: View {
         openSettings()
     }
 
-    private var header: some View {
-        ConsolePageHeader(title: "Overview", subtitle: "") {
-            HStack(spacing: 12) {
-                Menu {
-                    if model.state == .running {
-                        Button("Stop Service…", systemImage: "stop.fill", role: .destructive, action: onStop)
-                        Divider()
-                    }
-                    Button("Run Setup Assistant…", systemImage: "wand.and.stars") { model.showingSetup = true }
-                    Button("Show Data Folder in Finder", systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([WitnessStorage.directory])
-                    }
-                    Button("Settings", systemImage: "gearshape") { showSettings() }
-                } label: { Label("More", systemImage: "wrench.and.screwdriver").labelStyle(.iconOnly) }
-                .menuStyle(.button).menuIndicator(.hidden).fixedSize()
-                .help("More").accessibilityLabel("More")
-                Button(model.state == .running ? "Stop…" : "Start", systemImage: model.state == .running ? "stop.fill" : "play.fill") {
-                    if model.state == .running { onStop() }
-                    else { Task { await model.start() } }
-                }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                .disabled(model.busy || model.internetBusy || model.legacyStorageNeedsReplacement)
-                .help(model.legacyStorageNeedsReplacement ? "Set up DuckDB before starting." : "Control the ownership service.")
-                Button("Guarding", systemImage: "checkmark.shield") { onNavigate(.guarding) }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            }
-        }
-    }
-
-    // MARK: Ruru status
-
-    /// Ruru's own operating condition, derived from authority state only. A held
-    /// lease or a healthy participant does not enter into it.
-    private var authority: (title: String, detail: String, health: WitnessHealth, symbol: String) {
-        switch model.state {
-        case .stopped:
-            return ("Authority stopped", "Ruru is not currently accepting lease requests.", .inactive, "pause.circle.fill")
-        case .starting:
-            return ("Authority starting", "Ruru is starting its services.", .inactive, "hourglass.circle.fill")
-        case .failed:
-            return ("Authority requires attention", model.error ?? "An issue has been detected that may affect authority operation.",
-                    .error, "exclamationmark.triangle.fill")
-        case .running:
-            if model.isRecovering {
-                return ("Authority starting", "Ruru is waiting for earlier leases to expire before granting ownership.",
-                        .warning, "hourglass.circle.fill")
-            }
-            let blockers = model.attentionItems.filter { $0.tier == .authority && $0.health != .inactive }
-            if let first = blockers.first {
-                return ("Authority requires attention", first.detail, first.health == .error ? .error : .warning,
-                        "exclamationmark.triangle.fill")
-            }
-            return ("Authority operating normally", "Ruru is running and accepting lease requests.", .healthy, "checkmark.circle.fill")
-        }
-    }
-
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 20) {
-                appIcon
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 10) {
-                            Text("Ruru").font(.title.weight(.semibold))
-                            WitnessStatusBadge(text: model.statusText, health: model.serviceHealth)
-                        }
-                        identityLine
-                    }
-                    let authority = authority
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: authority.symbol).foregroundStyle(authority.health == .inactive ? Color.secondary : authority.health.tint)
-                            .font(.title3).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(authority.title).font(.headline)
-                            Text(authority.detail).font(.callout).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                Spacer(minLength: 0)
-            }
-            attentionRow
-        }
-        .padding(22).frame(maxWidth: .infinity, alignment: .leading)
-        .consoleSurface(cornerRadius: 22)
-    }
-
-    /// One understated line for everything outside the authority that needs a
-    /// look. Absent when nothing does; the list opens only on request.
-    @ViewBuilder private var attentionRow: some View {
-        let attention = model.overviewAttention
-        if attention.count > 0 {
-            let text = "\(attention.count) \(attention.count == 1 ? "issue needs" : "issues need") attention"
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(text).font(.callout).foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button { showingAttention = true } label: { Text("Review").font(.callout) }
-                    .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
-                    .accessibilityLabel("Review \(text)")
-                    .popover(isPresented: $showingAttention, arrowEdge: .bottom) {
-                        attentionList(attention.items)
-                    }
-            }
-            .padding(.top, 14)
-            .overlay(alignment: .top) { Divider() }
-            .accessibilityElement(children: .contain)
-        }
-    }
-
-    private func attentionList(_ items: [WitnessAppModel.OverviewAttention.Item]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(items.prefix(8)) { item in
-                Button {
-                    showingAttention = false
-                    onNavigate(item.page)
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).font(.callout.weight(.medium))
-                            Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 12)
-                        Text(item.page.rawValue).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 8).padding(.horizontal, 14).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityHint("Shows \(item.page.rawValue)")
-                if item.id != items.prefix(8).last?.id { Divider() }
-            }
-            if items.count > 8 {
-                Text("and \(items.count - 8) more").font(.caption).foregroundStyle(.secondary).padding(14)
-            }
-        }
-        .frame(width: 340).padding(.vertical, 4)
-    }
-
-    private var appIcon: some View {
-        Image(nsImage: NSApp.applicationIconImage)
-            .resizable().interpolation(.high).frame(width: 76, height: 76)
-            .accessibilityLabel("Ruru, \(model.statusText)")
-    }
-
-    private var identityLine: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
-            let location = model.state == .running ? "Running on \(host.computerName)" : "On \(host.computerName)"
-            if model.state == .running, let started = model.serviceStartedAt {
-                let uptime = started.duration(to: .now).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 3))
-                Text("\(location) · Uptime \(uptime)")
-            } else {
-                Text(location)
-            }
-        }
-        .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-    }
-
-    // MARK: Summary cards
-
-    private var summaryCards: some View {
-        Group {
-            if availableCardWidth == 0 || availableCardWidth >= 168 * 4 + 14 * 3 {
-                HStack(alignment: .top, spacing: 14) { guardingCard; internetCard; activityCard; monitoringCard }
-            } else {
-                Grid(horizontalSpacing: 14, verticalSpacing: 14) {
-                    GridRow { guardingCard; internetCard }
-                    GridRow { activityCard; monitoringCard }
-                }
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableCardWidth = $0 }
-    }
-
-    private func plural(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
-
-    private var guardingCard: some View {
-        let owners = model.activeServiceCount
-        return WitnessServiceCard(title: "Guarding", symbol: "checkmark.shield",
-                                  status: plural(model.configuration.guardedServices.count, "service"),
-                                  detail: "\(owners) active owner\(owners == 1 ? "" : "s")",
-                                  health: owners > 0 ? .healthy : .inactive) { onNavigate(.guarding) }
-    }
-
-    private var internetCard: some View {
-        let endpoint = model.configuration.publicEndpoint
-        let connected = model.internetHealth == .healthy
-        let detail = endpoint.isEmpty ? "No public endpoint"
-            : connected ? "Public endpoint available\n\(endpoint)" : endpoint
-        return WitnessServiceCard(title: "Internet Access", symbol: "globe", brandAsset: "CloudflareLogo",
-                                  status: model.internetStateText, detail: detail,
-                                  health: model.internetHealth) { onNavigate(.internet) }
-    }
-
-    private var activityCard: some View {
-        let count = model.snapshot?.events.count ?? 0
-        return WitnessServiceCard(title: "Activity", symbol: "clock.arrow.circlepath",
-                                  status: plural(count, "recent event"),
-                                  detail: "Ownership transfers and releases", health: .inactive) { onNavigate(.activity) }
-    }
-
-    private var monitoringCard: some View {
-        let targets = model.configuration.monitorTargets
-        let active = targets.filter(\.enabled)
-        let states = active.map { model.monitorStates[$0.id]?.status ?? .unknown }
-        let failing = states.filter { $0 == .down }.count
-        let checked = states.filter { $0 != .unknown }.count
-        let status: String, detail: String, health: WitnessHealth
-        if targets.isEmpty {
-            (status, detail, health) = ("No endpoints", "Watch servers and addresses", .inactive)
-        } else if active.isEmpty {
-            (status, detail, health) = (plural(targets.count, "endpoint"), "All endpoints paused", .inactive)
-        } else if failing > 0 {
-            (status, detail, health) = (plural(active.count, "endpoint"),
-                                        "\(failing) \(failing == 1 ? "check" : "checks") failing\nActive incidents detected", .error)
-        } else if checked < active.count {
-            (status, detail, health) = (plural(active.count, "endpoint"), "Waiting for first checks", .inactive)
-        } else {
-            (status, detail, health) = (plural(active.count, "endpoint"), "All checks passing\nNo active incidents", .healthy)
-        }
-        return WitnessServiceCard(title: "Monitoring", symbol: "waveform.path.ecg", status: status,
-                                  detail: detail, health: health) { onNavigate(.monitoring) }
-    }
-
-    // MARK: Guarded services
-
-    private func open(_ service: GuardedService) {
-        model.pendingGuardedServiceID = service.id
-        onNavigate(.guarding)
-    }
-
-    private var guardedServices: some View {
-        ConsoleSection(title: "Guarded Services", padding: 18, accessory: {
-            Button("Manage Services") { onNavigate(.guarding) }.buttonStyle(.borderless).foregroundStyle(Color.accentColor)
-        }, content: {
-            let services = model.configuration.guardedServices
-            let wide = availableTableWidth == 0 || availableTableWidth >= 560
-            if services.isEmpty {
-                ConsoleEmptyState(symbol: "checkmark.shield", title: "No guarded services",
-                                  detail: "Add an app in Guarding to coordinate it with Ruru.")
-            } else {
-                VStack(spacing: 0) {
-                    if wide { tableHeader }
-                    ForEach(services) { service in
-                        Button { open(service) } label: { serviceRow(service, wide: wide) }
-                            .buttonStyle(.plain).accessibilityHint("Shows \(service.name) in Guarding")
-                        if service.id != services.last?.id { Divider() }
-                    }
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableTableWidth = $0 }
-            }
-        })
-    }
-
-    private static let participantsWidth: CGFloat = 120
-    private static let statusWidth: CGFloat = 150
-
-    private var tableHeader: some View {
-        HStack(spacing: 12) {
-            Text("Service").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Ownership").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Participants").frame(width: Self.participantsWidth, alignment: .leading)
-            Text("Status").frame(width: Self.statusWidth, alignment: .leading)
-            Color.clear.frame(width: 10)
-        }
-        .font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.bottom, 8)
-        .accessibilityHidden(true)
-    }
-
-    private func owner(_ service: GuardedService) -> (name: String, owned: Bool) {
-        let name = model.guardOwner(for: service.clusterID)
-        return (name, (model.lease(for: service.clusterID)?.remainingSeconds ?? 0) > 0)
-    }
-
-    private func participants(_ service: GuardedService) -> String {
-        let count = model.knownNodes(for: service.clusterID).count
-        return count == 0 ? "None known" : "\(count) known \(count == 1 ? "node" : "nodes")"
-    }
-
-    @ViewBuilder private func serviceRow(_ service: GuardedService, wide: Bool) -> some View {
-        let status = model.overviewStatus(for: service.clusterID)
-        let owner = owner(service)
-        let ownership = HStack(spacing: 8) {
-            Image(systemName: owner.owned ? "desktopcomputer" : "circle.dashed").foregroundStyle(owner.owned ? Color.accentColor : .secondary)
-                .accessibilityHidden(true)
-            Text(owner.name).foregroundStyle(owner.owned ? .primary : .secondary).lineLimit(1).truncationMode(.tail)
-        }
-        let statusLabel = Label { Text(status.text).lineLimit(1) } icon: {
-            Circle().fill(status.health.tint).frame(width: 7, height: 7).accessibilityHidden(true)
-        }
-        let chevron = Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-        Group {
-            if wide {
-                HStack(spacing: 12) {
-                    HStack(spacing: 10) {
-                        WitnessGuardedServiceIcon(service: service, active: status.health != .inactive, size: 32)
-                        Text(service.name).font(.callout.weight(.medium)).lineLimit(1)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    ownership.frame(maxWidth: .infinity, alignment: .leading)
-                    Text(participants(service)).foregroundStyle(.secondary).lineLimit(1)
-                        .frame(width: Self.participantsWidth, alignment: .leading)
-                    statusLabel.frame(width: Self.statusWidth, alignment: .leading)
-                    chevron.frame(width: 10)
-                }
-            } else {
-                HStack(spacing: 10) {
-                    WitnessGuardedServiceIcon(service: service, active: status.health != .inactive, size: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(service.name).font(.callout.weight(.medium)).lineLimit(1)
-                        Text("\(owner.name) · \(participants(service))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    statusLabel
-                    chevron
-                }
-            }
-        }
-        .font(.callout).padding(.vertical, 8).contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: Recent activity
-
     private var recentActivity: some View {
         ConsoleSection(title: "Recent Activity", padding: 18, accessory: {
-            Button("View All") { onNavigate(.activity) }.buttonStyle(.borderless).foregroundStyle(Color.accentColor)
+            Button("View All") { model.activityCluster = nil; onNavigate(.activity) }.buttonStyle(.borderless).foregroundStyle(Color.accentColor)
         }, content: {
-            let items = model.activityFeed(limit: 5)
+            let items = model.activityFeed(limit: 3)
             if items.isEmpty {
                 ConsoleEmptyState(symbol: "clock", title: "Nothing yet", detail: "Ownership changes and server reports appear here as your servers connect.")
             } else {
                 ActivityFeedList(items: items)
             }
         })
+    }
+}
+
+extension ConsoleService {
+    var health: WitnessHealth {
+        if protected { return .healthy }
+        if !available || !running { return .inactive }
+        return managed ? .warning : .inactive
+    }
+
+    var summary: String {
+        guard available else { return "Waiting for a fresh update from Ruru." }
+        guard running else { return remaining > 0 ? "The last permission is expiring." : "All renewals are paused." }
+        let active = owner.map { "\($0.name) is active." } ?? "No active owner."
+        guard managed else { return active }
+        guard let standby else { return active + " No standby in the priority list." }
+        return active + " " + (standby.ready ? "\(standby.name) is ready to take over." : "\(standby.name) · \(standby.reason)")
     }
 }
 

@@ -1,0 +1,151 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 1,
+  "durationS" : 20.406533584000002,
+  "effects" : 536,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 536,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 1,
+  "grantsSeen" : 16,
+  "incarnationAdoptions" : 0,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 0,
+  "maxOverlapMs" : 16463.665084,
+  "noOwnerTimeS" : 0,
+  "oscillations" : 0,
+  "overlapExamples" : [
+    {
+      "a" : "A1#1",
+      "atS" : 3.9428684999999999,
+      "b" : "A2#1",
+      "overlapMs" : 16463.665084,
+      "sameNode" : true,
+      "termsA" : [
+        1
+      ],
+      "termsB" : [
+        1
+      ]
+    }
+  ],
+  "overlaps" : 1,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 2,
+  "renewClientLatency" : {
+    "maxms" : 56.472875000000002,
+    "n" : 14,
+    "p50ms" : 29.490375,
+    "p95ms" : 55.134082999999997,
+    "p99ms" : 56.472875000000002
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 55.831041999999997,
+    "n" : 14,
+    "p50ms" : 28.500665999999999,
+    "p95ms" : 54.455334000000001,
+    "p99ms" : 55.831041999999997
+  },
+  "renewTotal" : 14,
+  "safetyHolds" : false,
+  "scenario" : "17b-zombie-restart-same-identity",
+  "seed" : 171,
+  "statusCounts" : {
+    "acquire:200" : 2,
+    "acquire:409" : 20,
+    "renew:200" : 14
+  },
+  "termViolationExamples" : [
+    {
+      "atS" : 3.9428684999999999,
+      "inst" : "A2#1",
+      "kind" : "same_term_other_instance",
+      "otherInst" : "A1#1",
+      "term" : 1
+    },
+    {
+      "atS" : 5.4038855000000003,
+      "inst" : "A1#1",
+      "kind" : "same_term_other_instance",
+      "otherInst" : "A2#1",
+      "term" : 1
+    },
+    {
+      "atS" : 6.124688667,
+      "inst" : "A2#1",
+      "kind" : "same_term_other_instance",
+      "otherInst" : "A1#1",
+      "term" : 1
+    },
+    {
+      "atS" : 7.7872942089999997,
+      "inst" : "A1#1",
+      "kind" : "same_term_other_instance",
+      "otherInst" : "A2#1",
+      "term" : 1
+    },
+    {
+      "atS" : 8.6067715000000007,
+      "inst" : "A2#1",
+      "kind" : "same_term_other_instance",
+      "otherInst" : "A1#1",
+      "term" : 1
+    }
+  ],
+  "termViolations" : 14,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+    {
+      "a" : "A2#1",
+      "aLandAfterDeadlineMs" : -6336.9164490000003,
+      "atS" : 5.433795334,
+      "b" : "A1#1",
+      "termA" : 1,
+      "termB" : 1
+    },
+    {
+      "a" : "A2#1",
+      "aLandAfterDeadlineMs" : -6279.307366,
+      "atS" : 5.4913853340000003,
+      "b" : "A1#1",
+      "termA" : 1,
+      "termB" : 1
+    },
+    {
+      "a" : "A2#1",
+      "aLandAfterDeadlineMs" : -6217.0417820000002,
+      "atS" : 5.5485323749999997,
+      "b" : "A1#1",
+      "termA" : 1,
+      "termB" : 1
+    },
+    {
+      "a" : "A2#1",
+      "aLandAfterDeadlineMs" : -6150.649907,
+      "atS" : 5.6153026669999999,
+      "b" : "A1#1",
+      "termA" : 1,
+      "termB" : 1
+    },
+    {
+      "a" : "A1#1",
+      "aLandAfterDeadlineMs" : -7567.0430420000002,
+      "atS" : 6.803427042,
+      "b" : "A2#1",
+      "termA" : 1,
+      "termB" : 1
+    }
+  ],
+  "unfencedConcurrentPairs" : 76,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 36.649964834000002
+}

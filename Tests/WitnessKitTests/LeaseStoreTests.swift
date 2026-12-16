@@ -239,6 +239,13 @@ final class LeaseStoreTests: XCTestCase {
             try database.open { connection in
                 try database.execute(connection, "UPDATE leases SET owner = '', term = \(exhaustedTerm), expires = 0 WHERE cluster = 'bot'")
             }
+            // Exhaustion must be reached in the record too, or startup correctly
+            // reports the record as rolled back.
+            let file = LeaseHighWaterFile(databaseURL: url)
+            var record = try XCTUnwrap(try file.load())
+            record.sequence += 1
+            record.clusters["bot"] = .init(term: exhaustedTerm, outstanding: false, maxExpiresIn: 0, session: nil)
+            try file.write(record)
         }
         let store = try LeaseStore(databaseURL: url)
         let refused = await store.apply(.acquire, request: request(term: 0))

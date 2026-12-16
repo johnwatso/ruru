@@ -1,0 +1,89 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 16,
+  "durationS" : 171.60329183299999,
+  "effects" : 470,
+  "effectsAfterDeadline" : 0,
+  "failovers" : [
+    9.5679857500000001,
+    8.5324168749999991,
+    10.284941708,
+    9.8039990419999992,
+    8.3947418749999994,
+    9.7639980410000007,
+    9.0621713330000002,
+    9.6827868749999997,
+    9.8015528340000007,
+    9.6904101249999997,
+    9.6029682909999998,
+    10.133026959,
+    10.129472375000001,
+    8.8666452079999996,
+    9.1486825419999995
+  ],
+  "failoverS" : {
+    "max" : 10.284941708,
+    "min" : 8.3947418749999994,
+    "p50" : 9.6827868749999997,
+    "p95" : 10.133026959
+  },
+  "fencedAccepted" : 470,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 21,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 10.247654916,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 142.09599287500001,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 16,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "maxms" : 105.903334,
+    "n" : 5,
+    "p50ms" : 100.991291,
+    "p95ms" : 105.903334,
+    "p99ms" : 105.903334
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 104.94674999999999,
+    "n" : 5,
+    "p50ms" : 100.200875,
+    "p95ms" : 104.94674999999999,
+    "p99ms" : 104.94674999999999
+  },
+  "renewTotal" : 5,
+  "safetyHolds" : true,
+  "scenario" : "25b-failover-cycles-crash",
+  "seed" : 251,
+  "statusCounts" : {
+    "acquire:200" : 16,
+    "acquire:409" : 161,
+    "renew:200" : 5
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 15,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 29.155086417
+}

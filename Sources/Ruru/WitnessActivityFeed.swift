@@ -11,6 +11,19 @@ struct ActivityFeedItem: Identifiable {
     let title: String
     let service: String
     let node: String
+    var searchDetail = ""
+}
+
+extension WitnessEvent {
+    var ownershipTitle: String {
+        switch action {
+        case "Acquired": "Ownership acquired"
+        case "Released": "Ownership released"
+        case "Resumed": "Ownership resumed"
+        case "DuplicateInstance": "Duplicate instance refused"
+        default: action
+        }
+    }
 }
 
 @MainActor
@@ -25,9 +38,9 @@ extension WitnessAppModel {
                     id: "own-\(event.clusterID)-\(event.id)", time: event.time,
                     symbol: acquired ? "checkmark.shield" : "arrow.right.circle",
                     tint: acquired ? .accentColor : .secondary,
-                    title: acquired ? "Ownership acquired" : "Ownership released",
+                    title: event.ownershipTitle,
                     service: serviceName(for: event.clusterID),
-                    node: nodeDisplayName(for: event.nodeID, reportedName: event.nodeName, clusterID: event.clusterID))
+                    node: nodeDisplayName(for: event.nodeID, reportedName: event.nodeName, clusterID: event.clusterID), searchDetail: "Term \(event.term) · " + event.clusterID + " · " + event.nodeID)
             }
         let reports = participantActivity
             .filter { clusterID == nil || $0.clusterID == clusterID }
@@ -79,10 +92,12 @@ struct ActivityFeedList: View {
     let items: [ActivityFeedItem]
     /// Hide the service name when the list is already scoped to one service.
     var showsService = true
+    @State private var selected: ActivityFeedItem?
 
     var body: some View {
-        VStack(spacing: 0) {
+        LazyVStack(spacing: 0) {
             ForEach(items) { item in
+                Button { selected = item } label: {
                 HStack(spacing: 12) {
                     Image(systemName: item.symbol).font(.system(size: 14, weight: .medium))
                         .foregroundStyle(item.tint).frame(width: 28, height: 28)
@@ -98,9 +113,18 @@ struct ActivityFeedList: View {
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         .help(item.time.formatted(date: .abbreviated, time: .standard))
                 }
-                .padding(.vertical, 8).accessibilityElement(children: .combine)
+                .padding(.vertical, 8).contentShape(Rectangle()).accessibilityElement(children: .combine)
+                }.buttonStyle(.plain).accessibilityHint("Show event details")
                 if item.id != items.last?.id { Divider().padding(.leading, 40) }
             }
+        }.sheet(item: $selected) { item in
+            VStack(alignment: .leading, spacing: 14) {
+                Label(item.title, systemImage: item.symbol).font(.title2.bold())
+                Text(item.time.formatted(date: .complete, time: .complete)).foregroundStyle(.secondary)
+                Text(item.service + " · " + item.node)
+                if !item.searchDetail.isEmpty { Text(item.searchDetail).font(.callout.monospaced()) }
+                HStack { Spacer(); Button("Done") { selected = nil }.keyboardShortcut(.defaultAction) }
+            }.textSelection(.enabled).frame(width: 390, alignment: .leading).padding(24)
         }
     }
 }

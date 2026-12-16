@@ -21,6 +21,48 @@ the Ruru repository root as the package path. Ruru's own Xcode project uses a
 small nested manifest in this directory to avoid resolving the project as its
 own package; external consumers must use the root manifest.
 
+## Pair and report presence without becoming an owner (unreleased)
+
+Use the development checkout for these additions. This example accepts a
+join code. Supply the verification callback from the host UI and put the
+returned configuration in Keychain. Reporting a standby does not start it.
+
+```swift
+import Foundation
+import RuruClient
+
+func join(endpoint: URL, code: String, installation: String,
+          saveToKeychain: (RuruConfiguration) throws -> Void,
+          show: @escaping @Sendable (String) async -> Void) async throws -> RuruConfiguration {
+    let configuration = try await RuruPairing.request(
+        endpoint: endpoint, code: code, nodeID: installation, verification: show)
+    try saveToKeychain(configuration)
+    let client = RuruLeaseClient(configuration: configuration)
+    let service = try await client.describe()
+    if service.supports("participantPresence") {
+        try await client.reportPresence(role: .standby)
+    }
+    return configuration
+}
+```
+
+Keep the approved configuration if the first presence request fails, then
+retry the report with the same identity. For check-in only use
+`try await RuruHeartbeat.checkIn(endpoint: endpoint, token: monitorToken)`.
+Check-in tokens are per monitor.
+
+For a managed service, supply `proposedService` only with a creation code.
+Use a Keychain-backed random seed for `RuruTransferIdentity(seed:)` and
+supply its `publicKey` as `transferKey` to enable encrypted state sync.
+Compare the verification string before approving access. Feature-detect
+`serviceControl` and `encryptedRelay` v1. Require a fresh, Running decision
+selecting this installation from `reportCandidate(ready:)` before acquiring.
+A nil decision means legacy policy. The following lease example assumes the
+host handles readiness and selection when managed. Follow the
+[managed lifecycle](../../Documentation/INTEGRATIONS.md) for
+`planDeparture`, `relayDirectory`, `publish`, `receive`, `acknowledge`
+and `cancelTransfer`. Drain all writers before releasing permission.
+
 ## Use it safely
 
 Store the service token in Keychain, provide a stable node ID, and stop work
@@ -55,6 +97,31 @@ Cancellation waits for the standby callback to finish stopping/draining work,
 then releases the lease when it is still valid. This does not make an unfenced
 side effect safe; read the [integration guide](../../Documentation/INTEGRATIONS.md)
 before adopting the package.
+
+### Transport and lease sessions (0.2.1)
+
+- The client refuses to send the bearer token anywhere but HTTPS, or HTTP to
+  this Mac's loopback address (`RuruError.transport("insecure_endpoint")`).
+  It never follows redirects (`transport("redirect_refused")`), and its default
+  `URLSession` is ephemeral, with no cache, cookies or credential storage.
+  `RuruConfiguration`'s description, debug description and mirror redact the token.
+- Each lease is a **session**: the client sends a random per-process
+  `instanceID` (`RuruInstance.current`) and a fresh secret `leaseID` for each
+  logical acquire. A retry after a lost response reuses the secret, so it
+  recovers the same grant; renewals and release carry it from the `RuruLease`
+  value, so they also work from another `RuruLeaseClient` in the same process.
+  A definite refusal (409, 401, 403, 400) retires the secret. Against Ruru
+  0.2.1 or later `RuruLease.isSessionBound` is true. Then:
+  - a second process using the same node ID is refused while this one owns;
+  - delayed releases or renewals from an earlier session cannot affect a newer one;
+  - this session can resume through an authority restart.
+- Older authorities ignore the extra fields, so this client works against
+  0.2.0 unchanged (`isSessionBound` is false). An operator can require sessions
+  per service once every client is upgraded; older clients then get
+  `RuruError.forbidden("lease_session_required")`.
+- Calling `acquire()` on a *new* client while another client in this process
+  holds a live session gets `ownershipHeld`. Keep one client per connection,
+  or renew the lease you already hold.
 
 If your application persists its own highest accepted fencing term, call
 `acquire(minimumTerm:)` after recovery. A grant below that floor is released

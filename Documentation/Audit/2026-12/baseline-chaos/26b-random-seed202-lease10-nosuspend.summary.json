@@ -1,0 +1,103 @@
+{
+  "actions" : {
+    "authority-reopen" : 1,
+    "authority-sigkill" : 5,
+    "crash" : 7,
+    "duplicate-reorder" : 3,
+    "graceful-stop-owner" : 2,
+    "latency-0.73" : 1,
+    "latency-0.78" : 1,
+    "latency-0.83" : 1,
+    "latency-0.97" : 1,
+    "latency-1.11" : 1,
+    "latency-1.26" : 1,
+    "latency-1.30" : 1,
+    "latency-1.54" : 1,
+    "latency-1.87" : 1,
+    "latency-2.10" : 1,
+    "latency-2.73" : 1,
+    "latency-2.75" : 1,
+    "loss-0.14" : 2,
+    "loss-0.15" : 1,
+    "loss-0.32" : 1,
+    "loss-0.34" : 1,
+    "noop" : 6,
+    "partition-blackhole" : 5,
+    "partition-reset" : 2,
+    "responses-lost-blackhole" : 1,
+    "responses-lost-reset" : 3
+  },
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 10,
+  "durationS" : 183.261305416,
+  "effects" : 3375,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 3375,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 1,
+  "grantsSeen" : 51,
+  "incarnationAdoptions" : 1,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 7.4330993330000004,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 36.942524665000001,
+  "oscillations" : 2,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 9,
+  "participantIntervals" : 11,
+  "renewClientLatency" : {
+    "maxms" : 63.721708,
+    "n" : 21,
+    "p50ms" : 54.026833000000003,
+    "p95ms" : 58.427041000000003,
+    "p99ms" : 63.721708
+  },
+  "renewFailures" : 40,
+  "renewServerLatency" : {
+    "maxms" : 63.152709000000002,
+    "n" : 25,
+    "p50ms" : 53.279041999999997,
+    "p95ms" : 61.676791000000001,
+    "p99ms" : 63.152709000000002
+  },
+  "renewTotal" : 75,
+  "safetyHolds" : true,
+  "scenario" : "26b-random-seed202-lease10-nosuspend",
+  "seed" : 202,
+  "statusCounts" : {
+    "acquire:-1" : 2,
+    "acquire:200" : 16,
+    "acquire:409" : 149,
+    "acquire:503" : 107,
+    "acquire:request_blackhole" : 5,
+    "acquire:request_reset" : 11,
+    "release:200" : 1,
+    "release:request_blackhole" : 1,
+    "renew:200" : 35,
+    "renew:503" : 36,
+    "renew:request_blackhole" : 1,
+    "renew:request_reset" : 3
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 8,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 146.10673200100001
+}

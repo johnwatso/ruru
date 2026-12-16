@@ -156,6 +156,11 @@ public actor AlertService {
         await dispatcher?.shutdown()
     }
 
+    public func acknowledge(_ id: String) async {
+        guard started, rulesActive else { return }
+        await apply(core.acknowledge(id, now: configuration.clock()))
+    }
+
     // MARK: Signals
 
     public func ingest(_ signals: [AlertSignal]) async {
@@ -319,8 +324,18 @@ public actor AlertService {
 
     // MARK: Effects
 
+    private struct DeliveryKey: Hashable {
+        let subject: String
+        let trigger: TriggerID
+        let kind: AlertHistoryEntry.Kind
+        let title: String
+    }
+
     private func apply(_ effects: [AlertEngineCore.Effect]) async {
         guard !effects.isEmpty else { return }
+        // Retain every rule's incident and history. During this observation
+        // only, send a single copy to each overlapping destination.
+        var delivered = [DeliveryKey: Set<AlertDestination>]()
         for effect in effects {
             switch effect {
             case .incident(let incident):
@@ -338,7 +353,13 @@ public actor AlertService {
                     lastTriggered[stored.ruleID] = max(lastTriggered[stored.ruleID] ?? .distantPast, stored.time)
                 }
                 revision += 1
-                if var notification { notification.entryID = stored.id; await dispatch(notification) }
+                if var notification {
+                    notification.entryID = stored.id
+                    let key = DeliveryKey(subject: notification.subjectKey ?? notification.ruleID.uuidString,
+                                          trigger: notification.trigger, kind: notification.kind, title: notification.title)
+                    let destinations = await dispatch(notification, excluding: delivered[key] ?? [])
+                    delivered[key, default: []].formUnion(destinations)
+                }
             }
         }
     }
@@ -353,7 +374,8 @@ public actor AlertService {
         return local
     }
 
-    private func dispatch(_ notification: OutgoingNotification) async {
+    private func dispatch(_ notification: OutgoingNotification,
+                          excluding previous: Set<AlertDestination>) async -> Set<AlertDestination> {
         let enabled = await configuration.enabledDestinations()
         let choice = notification.choice
         let targets = choice.useAllEnabled ? enabled : choice.destinations.intersection(enabled)
@@ -361,7 +383,11 @@ public actor AlertService {
             await recordDelivery(notification, DeliveryOutcome(destination: destination, ok: false,
                 message: "\(destination.title) isn't set up or is turned off in Settings.", time: configuration.clock()))
         }
-        await dispatcher?.enqueue(notification, to: targets.sorted { $0.rawValue < $1.rawValue })
+        let remaining = targets.subtracting(previous)
+        if !remaining.isEmpty {
+            await dispatcher?.enqueue(notification, to: remaining.sorted { $0.rawValue < $1.rawValue })
+        }
+        return remaining
     }
 
     private func recordDelivery(_ notification: OutgoingNotification, _ outcome: DeliveryOutcome) async {

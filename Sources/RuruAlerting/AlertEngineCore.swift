@@ -50,6 +50,14 @@ public struct AlertEngineCore: Sendable {
         incidents.values.filter(\.isOpen).sorted { ($0.openedAt, $0.id) > ($1.openedAt, $1.id) }
     }
 
+    public mutating func acknowledge(_ id: String, now: Date) -> [Effect] {
+        guard var incident = incidents[id], incident.isOpen, incident.acknowledgedAt == nil else { return [] }
+        incident.acknowledgedAt = now
+        incident.needsOpenNotice = false
+        incidents[id] = incident
+        return [.incident(incident)]
+    }
+
     // MARK: Rules and restoration
 
     /// Replaces the rule set. Open incidents whose rule was removed, disabled or no
@@ -187,7 +195,7 @@ public struct AlertEngineCore: Sendable {
                 } else if incident.flapCount > 0, now.timeIntervalSince(incident.stateChangedAt) >= policy.reopenWindow {
                     incident.flapCount = 0
                 }
-                guard incident.verification == .verified else {
+                guard incident.verification == .verified, incident.acknowledgedAt == nil else {
                     if incident != original { incidents[incident.id] = incident; effects.append(.incident(incident)) }
                     continue
                 }
@@ -363,6 +371,7 @@ public struct AlertEngineCore: Sendable {
            previous.resolution == .recovered,
            let resolved = previous.resolvedAt, now.timeIntervalSince(resolved) <= policy.reopenWindow || previous.flapping {
             incident = previous
+            incident.acknowledgedAt = nil
             incident.state = .open; incident.resolution = nil; incident.resolvedAt = nil
             incident.flapCount += 1
         } else {
@@ -505,6 +514,6 @@ public struct AlertEngineCore: Sendable {
                                   title: String, body: String, severity: AlertSeverity, basis: AlertBasis) -> OutgoingNotification {
         OutgoingNotification(entryID: 0, ruleID: rule.id, ruleName: rule.name, trigger: rule.trigger, kind: kind,
                              title: title, body: body, severity: severity, basis: basis, subjectName: subject.name,
-                             groupName: subject.groupName, choice: rule.delivery)
+                             groupName: subject.groupName, subjectKey: subject.key, choice: rule.delivery)
     }
 }

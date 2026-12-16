@@ -1,0 +1,66 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 1,
+  "durationS" : 29.893867166,
+  "effects" : 487,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 487,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 13,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 0,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 0,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 1,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "maxms" : 76.784541000000004,
+    "n" : 12,
+    "p50ms" : 35.646166999999998,
+    "p95ms" : 72.402417,
+    "p99ms" : 76.784541000000004
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 76.161500000000004,
+    "n" : 12,
+    "p50ms" : 34.922499999999999,
+    "p95ms" : 71.745041999999998,
+    "p99ms" : 76.161500000000004
+  },
+  "renewTotal" : 12,
+  "safetyHolds" : true,
+  "scenario" : "03-standby-crash",
+  "seed" : 1,
+  "statusCounts" : {
+    "acquire:200" : 1,
+    "acquire:409" : 22,
+    "renew:200" : 12
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 0,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 29.545284875
+}

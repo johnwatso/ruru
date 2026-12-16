@@ -47,6 +47,10 @@
 - Integrate any app with the RuruClient Swift package or the documented HTTP protocol
 - Keep the service running in the menu bar when the window closes
 
+## Remote management preview
+
+The [passkey-only console](Documentation/REMOTE_ACCESS.md) runs inside Ruru on a dedicated, opt-in loopback port. It needs its own HTTPS address. The owner can invite other administrators with independent passkeys. Activity includes a searchable Audit Log. Notifications support macOS, Discord and ntfy. See the [validation limits](Documentation/WEB_UI_ACCEPTANCE.md) before testing.
+
 ## Installation
 
 Ruru requires **macOS 15.0 or later** and an independent Mac that all participating servers can reach. It runs separately from the guarded apps and does not process their workloads.

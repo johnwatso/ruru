@@ -1,75 +1,41 @@
 import SwiftUI
 import WitnessKit
 
-enum WitnessPage: String, CaseIterable, Identifiable {
-    case overview = "Overview", guarding = "Guarding", coordination = "Coordination", monitoring = "Monitoring", alerts = "Alerts", internet = "Internet Access", activity = "Activity"
-    var id: Self { self }
-    var purpose: String {
-        switch self {
-        case .overview: "Ruru status, service ownership and issues needing attention."
-        case .guarding: "Manage which server may perform a service's exclusive work."
-        case .coordination: "Manage resource sharing and approved websites for each service."
-        case .monitoring: "Check whether configured servers and addresses are reachable."
-        case .alerts: "Choose when Ruru notifies you and review open incidents."
-        case .internet: "Manage the public HTTPS route to this Ruru."
-        case .activity: "Review ownership changes, server reports and alert activity."
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .overview: "square.grid.2x2"
-        case .guarding: "checkmark.shield"
-        case .coordination: "square.stack.3d.up"
-        case .monitoring: "waveform.path.ecg"
-        case .alerts: "bell.badge"
-        case .internet: "globe"
-        case .activity: "clock.arrow.circlepath"
-        }
-    }
-}
-
 struct WitnessDashboard: View {
     @EnvironmentObject private var model: WitnessAppModel
     private var selection: WitnessPage? { model.selectedPage }
     @State private var visibility: NavigationSplitViewVisibility = .all
     @State private var showInternet = false
-    @State private var confirmingStop = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility) {
             WitnessSidebar(selection: $model.selectedPage)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 200, max: 200)
+                .navigationSplitViewColumnWidth(min: 166, ideal: 198, max: 270)
         } detail: {
             GeometryReader { geometry in
                 destination
                     .id(selection ?? .overview)
-                    .padding(.top, visibility == .detailOnly ? 36 : 0)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                     .background(WitnessGlassBackground())
-                    .clipped()
-            }.ignoresSafeArea(.container, edges: .top)
+            }
         }
+        .tint(.ruruPurple)
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 900, minHeight: 640)
         .sheet(isPresented: $showInternet) { WitnessInternetSheet(hostname: model.configuration.tunnel.hostname).environmentObject(model) }
         .sheet(isPresented: $model.showingSetup) { RuruSetupAssistant().environmentObject(model) }
-        .confirmationDialog("Stop the Ruru service?", isPresented: $confirmingStop) {
-            Button("Stop Service", role: .destructive) { Task { await model.stop() } }
-        } message: {
-            Text("Participating apps lose access to Ruru and stop acting when their current ownership permission expires.")
-        }
     }
 
     @ViewBuilder private var destination: some View {
         switch selection ?? .overview {
         case .overview:
-            WitnessOverview(onNavigate: { model.selectedPage = $0 }, onStop: { confirmingStop = true })
+            WitnessOverview(onNavigate: { model.selectedPage = $0 })
         case .guarding:
             WitnessGuardingPage()
         case .coordination:
             WitnessCoordinationPage()
-        case .monitoring:
-            WitnessMonitoringPage()
+        case .monitoring, .locations, .connectivity:
+            WitnessMonitoringPage(page: selection ?? .monitoring)
         case .alerts:
             WitnessAlertsPage()
         case .internet:
@@ -135,59 +101,27 @@ struct WitnessOwnerDetails: View {
     }
 }
 
-struct WitnessServiceCard: View {
-    let title: String
-    let symbol: String
-    var brandAsset: String?
-    let status: String
-    let detail: String
-    let health: WitnessHealth
-    let action: () -> Void
-    @State private var hovering = false
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    ConsoleIconTile(symbol: symbol, brandAsset: brandAsset, active: health != .inactive)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.85)
-                    Label {
-                        Text(status).foregroundStyle(health == .error || health == .warning ? health.tint : Color.primary)
-                    } icon: {
-                        Circle().fill(health.tint).frame(width: 7, height: 7)
-                    }.font(.body.weight(.medium))
-                    Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true).help(detail)
-                }
-            }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(.background.opacity(hovering ? 0.75 : 0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(hovering ? 0.10 : 0.06), lineWidth: 1))
-                .contentShape(RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(.plain).onHover { hovering = $0 }
-            .accessibilityElement(children: .combine).accessibilityHint("Shows \(title)")
-    }
-}
-
 private struct WitnessInternetPage: View {
     @EnvironmentObject private var model: WitnessAppModel
     let onSetup: () -> Void
     let onConnect: () -> Void
     @State private var error: String?
     @State private var confirmingPause = false
+    @State private var showWeb = false
     @State private var showingConnectionSettings = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                ConsolePageHeader(title: "Internet Access", subtitle: "A dedicated HTTPS address for this Ruru.") {
+                ConsolePageHeader(title: "Remote Access", subtitle: "Apps and administrators use separate addresses.") {
                     Button(model.configuration.tunnel.isConfigured ? "Manage Cloudflare" : "Set Up Cloudflare", action: onSetup)
                         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                         .disabled(model.busy || model.internetBusy)
                 }
-                ConsoleSection(title: "Cloudflare Tunnel", accessory: {
+                ConsoleSettingRow(title: "WebUI access", subtitle: "Manage browser permissions, administrators and passkeys.") {
+                    Button("Manage WebUI…") { showWeb = true }
+                }.consoleRowGroup()
+                ConsoleSection(title: "Service address", accessory: {
                     WitnessStatusBadge(text: model.internetStateText, health: model.internetHealth)
                 }, content: {
                     VStack(alignment: .leading, spacing: 16) {
@@ -196,7 +130,7 @@ private struct WitnessInternetPage: View {
                                 ConsoleIconTile(symbol: "globe", brandAsset: "CloudflareLogo", active: model.internetHealth != .inactive)
                             }
                             Divider().padding(.leading, 16)
-                            ConsoleSettingRow(title: "Website", subtitle: "The HTTPS endpoint used by all guarded services.") {
+                            ConsoleSettingRow(title: "Used by your apps", subtitle: "Shared by all services.") {
                                 VStack(alignment: .trailing, spacing: 6) {
                                     Text(model.configuration.publicEndpoint.isEmpty ? "Not configured" : model.configuration.publicEndpoint)
                                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
@@ -269,6 +203,12 @@ private struct WitnessInternetPage: View {
             }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
                 .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
         }
+        .sheet(isPresented: $showWeb) {
+            VStack {
+                Form { ConsoleSettings(host: model.console) }.formStyle(.grouped)
+                HStack { Spacer(); Button("Done") { showWeb = false }.keyboardShortcut(.defaultAction) }.padding()
+            }.frame(width: 540, height: 560)
+        }
         .sheet(isPresented: $showingConnectionSettings) {
             WitnessConnectionSettingsSheet(configuration: model.configuration).environmentObject(model)
         }
@@ -313,7 +253,7 @@ private struct WitnessInternetPage: View {
     }
 
     private func connectorDetail(_ connector: WitnessTransportDiagnostics.Connector) -> String {
-        if connector.retryExhausted { return "Retry budget exhausted; pause and resume Internet Access to try again." }
+        if connector.retryExhausted { return "Retry budget exhausted; pause and resume Remote Access to try again." }
         if let date = connector.lastPublicHealthSuccess {
             return "Last public health success \(date.formatted(date: .abbreviated, time: .shortened))."
         }
@@ -327,60 +267,51 @@ private struct WitnessInternetPage: View {
 private struct WitnessActivityPage: View {
     @EnvironmentObject private var model: WitnessAppModel
     @State private var search = ""
-    private var participantEvents: [ParticipantActivityRecord] {
-        model.participantActivity.filter {
-            search.isEmpty || "\(model.serviceName(for: $0.clusterID)) \($0.nodeName) \($0.nodeID) \($0.displayTitle) \($0.detail)".localizedCaseInsensitiveContains(search)
+    @State private var audit = false
+    private var items: [ActivityFeedItem] {
+        model.activityFeed(clusterID: model.activityCluster, limit: 768).filter {
+            search.isEmpty || "\($0.title) \($0.service) \($0.node) \($0.searchDetail)".localizedCaseInsensitiveContains(search)
         }
     }
-    private var events: [WitnessEvent] {
-        (model.snapshot?.events ?? []).filter {
-            search.isEmpty || "\(model.serviceName(for: $0.clusterID)) \($0.clusterID) \($0.action) \($0.nodeID) \(model.nodeDisplayName(for: $0.nodeID, reportedName: $0.nodeName, clusterID: $0.clusterID)) \($0.term)".localizedCaseInsensitiveContains(search)
-        }
-    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            ConsolePageHeader(title: "Activity", subtitle: "Ownership, power, and operational readiness transitions.")
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Filter by service, server, action, or term", text: $search).textFieldStyle(.plain)
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear filter")
+        VStack(alignment: .leading, spacing: 20) {
+            ConsolePageHeader(title: "Activity", subtitle: audit
+                ? "Last 500 entries on this Mac. Check Services to confirm requested changes."
+                : "Ownership, server reports, checks and notifications.") {
+                Picker("Activity view", selection: $audit) {
+                    Text("Activity").tag(false)
+                    Text("Audit Log").tag(true)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            if !audit, let cluster = model.activityCluster {
+                HStack {
+                    Text(model.serviceName(for: cluster)).font(.headline)
+                    Button("Show All Activity") { model.activityCluster = nil }
                 }
-            }.padding(12).consoleRowGroup()
-            ConsoleSection(title: "Participant & Operational Activity", accessory: { Text("\(participantEvents.count) events") }, content: {
-                if participantEvents.isEmpty {
-                    ConsoleEmptyState(symbol: search.isEmpty ? "bolt" : "magnifyingglass",
-                        title: search.isEmpty ? "No participant events yet" : "No matching events",
-                        detail: "SwiftBot-reported readiness and Ruru-observed protection changes appear here alongside power and session changes.")
-                } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(participantEvents) { event in
-                            ParticipantActivityRow(event: event)
-                            if event.id != participantEvents.last?.id { Divider().padding(.leading, 42) }
-                        }
-                    }
-                }
-            })
-            ConsoleSection(title: "Ownership History", accessory: { Text("\(events.count) events") }, content: {
-                if events.isEmpty {
-                    ConsoleEmptyState(symbol: search.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass",
-                        title: search.isEmpty ? "No ownership changes yet" : "No matching events",
-                        detail: search.isEmpty ? "Ruru records transfers when your servers acquire or release ownership." : "Try another node ID, action, or term.")
-                        .frame(maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(events) { event in
-                                WitnessEventRow(event: event)
-                                if event.id != events.last?.id { Divider().padding(.leading, 42) }
+            }
+            TextField(audit ? "Search people, actions or dates" : "Filter by service, server, action or term", text: $search)
+                .textFieldStyle(.roundedBorder)
+            ScrollView {
+                if audit {
+                    TimelineView(.periodic(from: .now, by: 3)) { _ in
+                        let entries = model.auditRows(model.console.journal.entries).filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            if entries.isEmpty { Text(search.isEmpty ? "No audit entries yet" : "No matching entries").foregroundStyle(.secondary) }
+                            ForEach(entries.indices, id: \.self) { i in
+                                let parts = entries[i].components(separatedBy: "  ")
+                                Text(parts.dropFirst().joined(separator: "  ")).font(.body.weight(.medium))
+                                Text(parts.first ?? "").foregroundStyle(.secondary).font(.caption.monospacedDigit())
+                                Divider()
                             }
-                        }
+                        }.textSelection(.enabled).padding().consoleSurface()
                     }
+                } else if items.isEmpty {
+                    Text(search.isEmpty ? "No recent activity" : "No matching activity").foregroundStyle(.secondary)
+                } else {
+                    ActivityFeedList(items: items)
                 }
-            }).frame(maxHeight: .infinity)
-            Text("The last 256 ownership changes are retained. Routine renewals stay out of this history.")
-                .font(.callout).foregroundStyle(.secondary)
+            }
         }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
             .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -424,7 +355,7 @@ struct WitnessEventRow: View {
                 .font(.system(size: 16, weight: .medium)).frame(width: 22).padding(.top, 3)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(event.action == "Acquired" ? "Ownership acquired" : "Ownership released").font(.callout.weight(.medium))
+                    Text(event.ownershipTitle).font(.callout.weight(.medium))
                     Spacer(minLength: 8)
                     Text("Term \(event.term)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }

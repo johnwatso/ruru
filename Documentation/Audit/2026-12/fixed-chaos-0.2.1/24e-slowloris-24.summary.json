@@ -1,0 +1,67 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 1,
+  "durationS" : 45.784235125000002,
+  "effects" : 711,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 711,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 19,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 0,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 0,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 1,
+  "recoveryAfterFloodS" : 0.00084654100000000003,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "maxms" : 101.824833,
+    "n" : 18,
+    "p50ms" : 61.278874999999999,
+    "p95ms" : 100.75741600000001,
+    "p99ms" : 101.824833
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 101.09770899999999,
+    "n" : 18,
+    "p50ms" : 60.347124999999998,
+    "p95ms" : 100.17666699999999,
+    "p99ms" : 101.09770899999999
+  },
+  "renewTotal" : 18,
+  "safetyHolds" : true,
+  "scenario" : "24e-slowloris-24",
+  "seed" : 24,
+  "statusCounts" : {
+    "acquire:200" : 1,
+    "acquire:409" : 43,
+    "renew:200" : 18
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 0,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 45.417924290999999
+}

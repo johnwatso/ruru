@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Network
+import Security
 
 /// A reachability target Ruru checks on a schedule. Monitoring is observation
 /// only: results feed the UI and alerts and never touch leases or ownership.
@@ -42,12 +43,21 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     /// HTTP only: read the app's `/.well-known/ruru` status document on the
     /// same origin instead of `url`. Opt-in; see ENHANCED_MONITORING.md.
     public var enhancedStatus: Bool
+    public var location: String
+    public enum Purpose: String, Codable, CaseIterable, Sendable {
+        case website = "Website", internet = "Internet", device = "Device", application = "Application", certificate = "Certificate", heartbeat = "Heartbeat", advanced = "Advanced"
+    }
+    public var purpose: Purpose
+    public var presence: UniFiPresence?
 
     public init(id: String = UUID().uuidString.lowercased(), name: String, kind: Kind, host: String = "", port: Int = 0,
                 url: String = "", dnsQueryName: String = "example.com", intervalSeconds: Int = MonitorTarget.defaultInterval,
                 timeoutSeconds: Int = MonitorTarget.defaultTimeout,
                 failureThreshold: Int = MonitorTarget.defaultThreshold, enabled: Bool = true,
-                needsAttention: Bool = false, requiresNumericHost: Bool = false, enhancedStatus: Bool = false) {
+                needsAttention: Bool = false, requiresNumericHost: Bool = false, enhancedStatus: Bool = false,
+                location: String = "", purpose: Purpose = .advanced) {
+        self.location = location
+        self.purpose = purpose
         self.needsAttention = needsAttention
         self.enhancedStatus = enhancedStatus
         self.requiresNumericHost = requiresNumericHost
@@ -58,13 +68,16 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, kind, host, port, url, dnsQueryName, intervalSeconds, timeoutSeconds, failureThreshold, enabled, needsAttention, requiresNumericHost, enhancedStatus
+        case id, name, kind, host, port, url, dnsQueryName, intervalSeconds, timeoutSeconds, failureThreshold, enabled, needsAttention, requiresNumericHost, enhancedStatus, location, purpose, presence
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
         name = try values.decode(String.self, forKey: .name)
+        location = try values.decodeIfPresent(String.self, forKey: .location) ?? ""
+        presence = try values.decodeIfPresent(UniFiPresence.self, forKey: .presence)
+        purpose = try values.decodeIfPresent(Purpose.self, forKey: .purpose) ?? .advanced
         kind = try values.decode(Kind.self, forKey: .kind)
         host = try values.decode(String.self, forKey: .host)
         port = try values.decode(Int.self, forKey: .port)
@@ -81,7 +94,9 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
 
     /// What the target points at, for display.
     public var address: String {
-        switch kind {
+        if purpose == .heartbeat { return "Inbound check-in" }
+        if presence != nil { return "UniFi network presence" }
+        return switch kind {
         case .tcp: host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
         case .http: enhancedStatus ? (Self.validURL(url).flatMap(MonitorStatusDocument.documentURL)?.absoluteString ?? url) : url
         case .dns: "\(host.contains(":") ? "[\(host)]" : host):\(port) · \(dnsQueryName)"
@@ -90,10 +105,14 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
 
     public var isValid: Bool {
         guard UUID(uuidString: id) != nil,
+              location.isEmpty || (WitnessNodeName.normalized(location) == location && location.utf8.count <= 64),
+              purpose != .certificate || (kind == .http && !enhancedStatus && URL(string: url)?.scheme?.lowercased() == "https"),
               WitnessNodeName.normalized(name) == name, name.utf8.count <= 128,
               Self.intervalRange.contains(intervalSeconds), Self.timeoutRange.contains(timeoutSeconds),
               timeoutSeconds < intervalSeconds, Self.thresholdRange.contains(failureThreshold),
               !enhancedStatus || kind == .http else { return false }
+        if purpose == .heartbeat { return presence == nil && !requiresNumericHost && !enhancedStatus }
+        if let presence { return purpose == .device && !requiresNumericHost && !enhancedStatus && UniFiPresence.validConsole(presence.console) }
         switch kind {
         case .tcp: return Self.validHost(host) && (1...65535).contains(port)
         case .http: return Self.validURL(url) != nil
@@ -106,7 +125,7 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     /// DNS-rebinding gap before the later network connection. Native monitoring
     /// remains able to use a trusted operator's host names.
     public var isWebPermitted: Bool {
-        guard isValid else { return false }
+        guard isValid, presence == nil, purpose != .heartbeat else { return false }
         let hostText: String
         switch kind {
         case .http: hostText = Self.validURL(url)?.host ?? ""
@@ -355,6 +374,9 @@ public struct MonitorState: Equatable, Sendable {
 
 public enum MonitorProbe {
     public static func run(_ target: MonitorTarget) async -> MonitorResult {
+        if target.presence != nil || target.purpose == .heartbeat {
+            return MonitorResult(ok: false, detail: "Waiting for the reporting source", inconclusive: true)
+        }
         // Enforce the browser-origin safety invariant at execution time too.
         // Configuration can outlive the request that created it, and checking
         // the literal immediately before any connection closes DNS rebinding.
@@ -363,7 +385,7 @@ public enum MonitorProbe {
         }
         return switch target.kind {
         case .tcp: await tcp(host: target.host, port: target.port, timeout: target.timeoutSeconds)
-        case .http: await http(url: target.url, timeout: target.timeoutSeconds, statusDocument: target.enhancedStatus)
+        case .http: await http(url: target.url, timeout: target.timeoutSeconds, statusDocument: target.enhancedStatus, certificate: target.purpose == .certificate)
         case .dns: await dns(host: target.host, port: target.port, queryName: target.dnsQueryName, timeout: target.timeoutSeconds)
         }
     }
@@ -493,7 +515,7 @@ public enum MonitorProbe {
     /// With `statusDocument`, the single request goes to `/.well-known/ruru` on
     /// the same origin and a 200 body (at most 16 KiB) is parsed. A missing or
     /// invalid document never makes an answering server count as down.
-    static func http(url text: String, timeout: Int, statusDocument: Bool = false) async -> MonitorResult {
+    static func http(url text: String, timeout: Int, statusDocument: Bool = false, certificate: Bool = false) async -> MonitorResult {
         guard let configured = MonitorTarget.validURL(text) else { return MonitorResult(ok: false, detail: "Invalid URL") }
         guard let url = statusDocument ? MonitorStatusDocument.documentURL(for: configured) : configured else {
             return MonitorResult(ok: false, detail: "Invalid URL")
@@ -504,9 +526,11 @@ public enum MonitorProbe {
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        let delegate = NoRedirects()
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
+        if certificate { request.httpMethod = "HEAD" }
         request.setValue("Ruru-Monitor", forHTTPHeaderField: "User-Agent")
         if statusDocument { request.setValue("application/json", forHTTPHeaderField: "Accept") }
         let started = ContinuousClock.now
@@ -515,6 +539,10 @@ public enum MonitorProbe {
             guard let http = response as? HTTPURLResponse else { bytes.task.cancel(); return MonitorResult(ok: false, detail: "Not an HTTP response") }
             let elapsed = started.duration(to: .now)
             let milliseconds = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+            if certificate {
+                bytes.task.cancel()
+                return certificateResult(expiry: delegate.expiration, now: Date())
+            }
             // A redirect proves the server is answering; it is not followed.
             let ok = (200..<400).contains(http.statusCode)
             guard statusDocument, ok else {
@@ -573,7 +601,28 @@ public enum MonitorProbe {
         }
     }
 
+    static func certificateResult(expiry: Date?, now: Date) -> MonitorResult {
+        guard let expiry else { return MonitorResult(ok: false, detail: "Certificate expiry unavailable", inconclusive: true) }
+        let days = Int(floor(expiry.timeIntervalSince(now) / 86400))
+        return MonitorResult(ok: days >= 14, detail: days < 0 ? "Certificate expired" : "Certificate expires in \(days) days")
+    }
+
     private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var observedExpiration: Date?
+        var expiration: Date? { lock.withLock { observedExpiration } }
+
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            // Observe the leaf only. URLSession still performs normal system trust validation.
+            defer { completionHandler(.performDefaultHandling, nil) }
+            guard let trust = challenge.protectionSpace.serverTrust,
+                  let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
+                  let fields = SecCertificateCopyValues(leaf, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) as? [String: Any],
+                  let field = fields[kSecOIDX509V1ValidityNotAfter as String] as? [String: Any],
+                  let seconds = field[kSecPropertyKeyValue as String] as? Double else { return }
+            lock.withLock { observedExpiration = Date(timeIntervalSinceReferenceDate: seconds) }
+        }
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? { nil }
     }
@@ -679,7 +728,12 @@ public actor MonitorEngine {
         for (id, task) in tasks where wanted[id] == nil || wanted[id] != targets[id] || wanted[id]?.enabled == false {
             task.cancel(); tasks[id] = nil
         }
-        for id in states.keys where wanted[id] == nil { states[id] = nil }
+        // A restore can keep an ID while replacing its endpoint. Never
+        // attribute the old endpoint's evidence to the replacement.
+        let replaced = Set(targets.keys.filter { wanted[$0] != targets[$0] })
+        for id in replaced { states[id] = nil }
+        observations.removeAll { replaced.contains($0.targetID) }
+        pending.removeAll { replaced.contains($0.targetID) }
         targets = wanted
         for (id, target) in wanted where target.enabled && tasks[id] == nil {
             if states[id] == nil { states[id] = MonitorState() }

@@ -27,10 +27,21 @@ with tempfile.TemporaryDirectory(prefix='witness-cloudflared-') as folder:
         output = Path(folder) / f'cloudflared-{arch}'
         output.write_bytes(binary)
         output.chmod(0o755)
+        # SEC-A-08: the archive digest comes from the same release API, so also
+        # require Cloudflare's own Developer ID signature before re-signing.
+        subprocess.run(['codesign', '--verify', '--strict', '-v', str(output)], check=True)
+        details = subprocess.run(['codesign', '-dvv', str(output)], capture_output=True, text=True).stderr
+        if 'Authority=Developer ID Application: Cloudflare' not in details:
+            raise RuntimeError(f'{arch} slice is not signed with a Cloudflare Developer ID')
+        team = next((l for l in details.splitlines() if l.startswith('TeamIdentifier=')), 'TeamIdentifier=?')
+        print(f'{arch}: Cloudflare signature verified ({team})')
         slices.append(str(output))
     subprocess.run(['lipo', '-create', *slices, '-output', str(resources / 'cloudflared')], check=True)
     (resources / 'cloudflared').chmod(0o755)
     subprocess.run(['codesign', '--force', '--sign', '-', str(resources / 'cloudflared')], check=True)
+    digest = hashlib.sha256((resources / 'cloudflared').read_bytes()).hexdigest()
+    # Reviewed with the binary; validate_release.swift refuses a mismatch.
+    (resources / 'cloudflared.sha256').write_text(f'{digest}  cloudflared\n')
 license_url = f'https://raw.githubusercontent.com/cloudflare/cloudflared/{VERSION}/LICENSE'
 (resources / 'cloudflared-LICENSE.txt').write_bytes(urllib.request.urlopen(license_url, timeout=30).read())
 print(f'Vendored cloudflared {VERSION}; both upstream archive digests verified.')

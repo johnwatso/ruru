@@ -280,7 +280,9 @@ final class CoordinationTests: XCTestCase {
                         return (try await send(path, body).1, false)
                     }
                 }
-                for _ in 0..<10 { group.addTask { (try await send("/v1/lease/renew", renewData).1, true) } }
+                // A real client has one renewal in flight; up to the per-node
+                // limit may overlap, and none may be crowded out by reports.
+                for _ in 0..<WitnessHTTPServer.trustedPerIdentity { group.addTask { (try await send("/v1/lease/renew", renewData).1, true) } }
                 for try await (status, renewal) in group {
                     if renewal { XCTAssertEqual(status, 200) }
                     else { XCTAssertTrue([200, 429].contains(status)) }
@@ -331,14 +333,16 @@ final class CoordinationTests: XCTestCase {
             metadata.httpMethod = "POST"
             metadata.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             metadata.httpBody = try JSONEncoder().encode(CoordinationReport(clusterID: "app", nodeID: "a", resources: [resource()]))
-            var status = 0
-            for _ in 0..<50 {
-                let (_, response) = try await session.data(for: metadata)
-                status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if status == 429 { break }
-                try await Task.sleep(for: .milliseconds(50))
+            // A completed request can otherwise arrive before the last slow
+            // socket is classified, causing the slow socket itself to be refused.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+            while await server.coordinationConnectionCount < 4, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
             }
-            XCTAssertEqual(status, 429)
+            let occupied = await server.coordinationConnectionCount
+            XCTAssertEqual(occupied, 4)
+            let (_, metadataResponse) = try await session.data(for: metadata)
+            XCTAssertEqual((metadataResponse as? HTTPURLResponse)?.statusCode, 429)
             var lease = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/lease/acquire")!)
             lease.httpMethod = "POST"
             lease.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")

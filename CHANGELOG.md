@@ -1,5 +1,15 @@
 # Release notes
 
+## Unreleased
+
+- Added opt-in [Remote Access](Documentation/REMOTE_ACCESS.md) for phones
+  and computers. Approve owner enrolment on the Mac, sign in with a passkey
+  and choose which controls to allow. A separate HTTPS route is required.
+- Manage service pairing, failover and automatic return, monitoring,
+  incidents, notifications and host maintenance from a browser. The Mac
+  remains the recovery path for lost passkeys and operating system approvals.
+- Updated the Icon Composer owl with violet light and dark appearances.
+
 ## 0.2.0 — First official pre-1.0 release
 
 - Adds **Alerts**: configurable alert rules with persistent incidents, recovery, cooldowns, quiet hours and flapping control, default rules that follow what you set up, and a native rule builder. Monitoring and Alerts now work without any guarded service, and checks that can't run (no network, Mac asleep) no longer count as outages. Existing notification settings migrate to equivalent rules.

@@ -26,6 +26,12 @@ struct GuardedService: Codable, Equatable, Identifiable {
     var dismissedNodeIDs: [String] = []
     /// How long a grant lasts. Clients renew at about a third of this.
     var leaseSeconds = GuardedService.defaultLeaseSeconds
+    /// Refuse lease requests from clients without the session protocol (0.2.0
+    /// clients). Off for existing services until every server is upgraded.
+    var requireLeaseSessions = false
+    /// Accept the service's shared bearer token. Paired servers use their own
+    /// node tokens and do not need it.
+    var allowsSharedToken = true
 
     init(id: String = UUID().uuidString.lowercased(), name: String, clusterID: String, kind: Kind = .custom,
          nodeDisplayNames: [String: String] = [:], leaseSeconds: Int = GuardedService.defaultLeaseSeconds) {
@@ -42,6 +48,8 @@ struct GuardedService: Codable, Equatable, Identifiable {
         nodeDisplayNames = try values.decodeIfPresent([String: String].self, forKey: .nodeDisplayNames) ?? [:]
         dismissedNodeIDs = try values.decodeIfPresent([String].self, forKey: .dismissedNodeIDs) ?? []
         leaseSeconds = try values.decodeIfPresent(Int.self, forKey: .leaseSeconds) ?? Self.defaultLeaseSeconds
+        requireLeaseSessions = try values.decodeIfPresent(Bool.self, forKey: .requireLeaseSessions) ?? false
+        allowsSharedToken = try values.decodeIfPresent(Bool.self, forKey: .allowsSharedToken) ?? true
     }
 
     var symbol: String { kind == .swiftBot ? "bubble.left.and.bubble.right" : "server.rack" }
@@ -83,8 +91,6 @@ struct WitnessConfiguration: Codable, Equatable {
     var showInDock = false
     var tunnel = WitnessTunnelSettings()
     var alerts = RuruAlertPreferences()
-    /// Notify! destination is not secret; its matching token lives in Keychain.
-    var notifyID = ""
     /// Every configured service, in display order. A fresh install has none.
     var services: [GuardedService] = []
     // Keyed by stable service metadata ID, so a removed/re-added service cannot
@@ -149,7 +155,7 @@ struct WitnessConfiguration: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case setup, bindAddress, port, publicEndpoint, startAutomatically, showInDock, tunnel, alerts, notifyID, services, servicePrimaryPreferences, serviceCoordinationPolicies, monitorTargets
+        case setup, bindAddress, port, publicEndpoint, startAutomatically, showInDock, tunnel, alerts, services, servicePrimaryPreferences, serviceCoordinationPolicies, monitorTargets
     }
 
     init(from decoder: Decoder) throws {
@@ -161,7 +167,6 @@ struct WitnessConfiguration: Codable, Equatable {
         showInDock = try values.decodeIfPresent(Bool.self, forKey: .showInDock) ?? false
         tunnel = try values.decodeIfPresent(WitnessTunnelSettings.self, forKey: .tunnel) ?? WitnessTunnelSettings()
         alerts = try values.decodeIfPresent(RuruAlertPreferences.self, forKey: .alerts) ?? RuruAlertPreferences()
-        notifyID = try values.decodeIfPresent(String.self, forKey: .notifyID) ?? ""
         setup = try values.decodeIfPresent(RuruSetupState.self, forKey: .setup) ?? RuruSetupState()
         services = try values.decode([GuardedService].self, forKey: .services)
         serviceCoordinationPolicies = try values.decodeIfPresent([String: CoordinationPolicy].self, forKey: .serviceCoordinationPolicies) ?? [:]
@@ -170,7 +175,6 @@ struct WitnessConfiguration: Codable, Equatable {
     }
 
     var isValid: Bool {
-        guard notifyID.isEmpty || RuruNotify.validID(notifyID) == notifyID else { return false }
         let services = guardedServices
         guard Set(serviceCoordinationPolicies.keys).isSubset(of: Set(services.map(\.id))),
               serviceCoordinationPolicies.values.allSatisfy(\.isValid) else { return false }
@@ -201,6 +205,8 @@ enum WitnessStorage {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Ruru", isDirectory: true)
     }
+    /// The running Cloudflare connector's PID, start time and path (SEC-A-03).
+    static var connectorRecordURL: URL { directory.appendingPathComponent("cloudflared.record") }
 
     static func load(from directory: URL = Self.directory) throws -> WitnessConfiguration {
         let url = directory.appendingPathComponent("configuration.json")
@@ -237,5 +243,42 @@ enum WitnessStorage {
             case .invalidPrimaryPreference: "Choose a guarded service and a valid server node ID of up to 128 bytes."
             }
         }
+    }
+}
+
+/// A cluster name can be reused. Credentials belong to one particular service
+/// installation even when a restore or an interrupted removal reuses that name.
+struct ServiceTokenIndex<Value: Codable>: Codable {
+    let byService: [String: Entry]
+    struct Entry: Codable {
+        let clusterID: String
+        let value: Value
+    }
+
+    init(_ values: [String: Value], services: [GuardedService]) {
+        byService = Dictionary(uniqueKeysWithValues: services.compactMap { service in
+            values[service.clusterID].map { (service.id, Entry(clusterID: service.clusterID, value: $0)) }
+        })
+    }
+
+    func values(for services: [GuardedService]) -> [String: Value] {
+        Dictionary(uniqueKeysWithValues: services.compactMap { service in
+            guard let entry = byService[service.id], entry.clusterID == service.clusterID else { return nil }
+            return (service.clusterID, entry.value)
+        })
+    }
+
+    static func load(_ text: String?, services: [GuardedService], migrate: (String) throws -> Void) throws -> [String: Value] {
+        guard let text else { return [:] }
+        let data = Data(text.utf8)
+        if let index = try? JSONDecoder().decode(Self.self, from: data) { return index.values(for: services) }
+        let legacy = try JSONDecoder().decode([String: Value].self, from: data)
+        let index = Self(legacy, services: services)
+        try migrate(try index.encoded())
+        return index.values(for: services)
+    }
+
+    func encoded() throws -> String {
+        try String(decoding: JSONEncoder().encode(self), as: UTF8.self)
     }
 }

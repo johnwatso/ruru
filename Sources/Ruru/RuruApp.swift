@@ -18,8 +18,8 @@ struct RuruApp: App {
                 .ruruDiagnosticExportPresenter(diagnostics)
         }
         .defaultSize(width: 1180, height: 850)
-        .windowStyle(.hiddenTitleBar)
         .commands {
+            SidebarCommands()
             CommandGroup(replacing: .newItem) { }
             CommandGroup(replacing: .appInfo) {
                 Button("About Ruru") { RuruAboutPanel.show() }
@@ -45,6 +45,7 @@ struct RuruApp: App {
                 interactionActivity.recordInteraction()
                 delegate.model = model
                 updater.prepareForInstallation = model.shutdown
+                model.console.updater = updater
                 updater.start()
             }
         }
@@ -66,6 +67,14 @@ final class WitnessAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating, let model else { return .terminateNow }
+        if model.state == .running && !model.configuration.guardedServices.isEmpty {
+            let warning = NSAlert()
+            warning.messageText = "Quit Ruru and stop all renewals?"
+            warning.informativeText = "Current permissions will expire for " + model.configuration.guardedServices.map(\.name).joined(separator: ", ") + ". Close the window to keep Ruru running in the menu bar."
+            warning.addButton(withTitle: "Cancel")
+            warning.addButton(withTitle: "Quit Ruru")
+            guard warning.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         terminating = true
         Task {
             await model.shutdown()
@@ -120,6 +129,7 @@ private struct WitnessWindowContent: View {
             delegate.openMainWindow = { openWindow(id: "witness") }
             model.applyDockVisibility()
             updater.prepareForInstallation = model.shutdown
+            model.console.updater = updater
             updater.start()
         }
     }
@@ -134,14 +144,37 @@ private struct WitnessMenu: View {
 
     var body: some View {
         Text("Ruru: \(model.statusText)")
-        Text("Guarding " + model.guardingSummary).font(.caption)
+        if model.configuration.guardedServices.count == 1, let service = model.configuration.guardedServices.first {
+            Text(service.name + " · " + model.serviceScreen(service, summaryRevision: "").status)
+        } else {
+            Text("Services · " + model.guardingSummary)
+        }
+        let count = model.alertSnapshot.openIncidents.count
+        if count > 0 {
+            Button("Review Incidents (\(count))") {
+                model.selectedPage = .alerts
+                openWindow(id: "witness")
+                NSApplication.shared.activate()
+            }
+        }
         Divider()
         Button("Open Ruru…") {
             openWindow(id: "witness")
             NSApplication.shared.activate()
         }
-        Button(model.state == .running ? "Stop Service" : "Start Service") {
+        Button(model.state == .running ? "Pause All Renewals…" : "Start Ruru Listener") {
+            let pausing = model.state == .running
+            if pausing {
+                let alert = NSAlert()
+                alert.messageText = "Pause renewals for all services?"
+                alert.informativeText = "Owners will stop when their current permission expires. Individual service settings are preserved."
+                alert.addButton(withTitle: "Cancel")
+                alert.addButton(withTitle: "Pause Listener")
+                NSApplication.shared.activate()
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+            }
             Task {
+                guard pausing == (model.state == .running) else { return }
                 if model.state == .running { await model.stop() }
                 else { await model.start() }
             }

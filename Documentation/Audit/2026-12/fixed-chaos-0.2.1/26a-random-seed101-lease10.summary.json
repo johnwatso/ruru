@@ -1,0 +1,109 @@
+{
+  "actions" : {
+    "authority-reopen" : 4,
+    "authority-sigkill" : 5,
+    "crash" : 8,
+    "duplicate-reorder" : 6,
+    "graceful-stop-owner" : 7,
+    "latency-0.49" : 1,
+    "latency-0.81" : 1,
+    "latency-1.14" : 1,
+    "latency-1.24" : 1,
+    "latency-1.59" : 1,
+    "latency-1.77" : 1,
+    "latency-1.82" : 1,
+    "latency-2.12" : 1,
+    "latency-2.31" : 1,
+    "latency-2.34" : 1,
+    "latency-2.93" : 1,
+    "latency-3.26" : 1,
+    "loss-0.18" : 1,
+    "loss-0.24" : 1,
+    "loss-0.30" : 1,
+    "loss-0.34" : 1,
+    "loss-0.38" : 1,
+    "loss-0.39" : 1,
+    "loss-0.40" : 1,
+    "loss-0.44" : 1,
+    "loss-0.47" : 1,
+    "loss-0.50" : 1,
+    "noop" : 2,
+    "partition-blackhole" : 8,
+    "partition-reset" : 6,
+    "responses-lost-blackhole" : 3,
+    "responses-lost-reset" : 6,
+    "sigstop" : 10
+  },
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 11,
+  "durationS" : 303.42692225000002,
+  "effects" : 1428,
+  "effectsAfterDeadline" : 3,
+  "fencedAccepted" : 1428,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 103,
+  "maxEffectLatenessMs" : 107.269541,
+  "maxNoOwnerGapS" : 28.565417249999999,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 69.082252666999992,
+  "oscillations" : 1,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 8,
+  "participantIntervals" : 10,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "maxms" : 552.33183399999996,
+    "n" : 66,
+    "p50ms" : 51.482832999999999,
+    "p95ms" : 156.22416699999999,
+    "p99ms" : 347.26249999999999
+  },
+  "renewFailures" : 10,
+  "renewServerLatency" : {
+    "maxms" : 517.48429199999998,
+    "n" : 82,
+    "p50ms" : 51.589958000000003,
+    "p95ms" : 141.04225,
+    "p99ms" : 346.25854099999998
+  },
+  "renewTotal" : 97,
+  "safetyHolds" : true,
+  "scenario" : "26a-random-seed101-lease10",
+  "seed" : 101,
+  "statusCounts" : {
+    "acquire:-1" : 6,
+    "acquire:200" : 16,
+    "acquire:409" : 334,
+    "acquire:503" : 68,
+    "acquire:request_blackhole" : 7,
+    "acquire:request_reset" : 44,
+    "release:200" : 3,
+    "release:request_blackhole" : 1,
+    "renew:200" : 87,
+    "renew:request_blackhole" : 4,
+    "renew:request_reset" : 6
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 9,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 233.88514570800001
+}

@@ -381,14 +381,16 @@ final class WitnessHTTPTests: XCTestCase {
         if case .reject(400) = HTTPParser.parse(pipelined) { } else { XCTFail("Pipelined request accepted") }
     }
 
-    func testShelvedWebRoutesReturnNotFoundWhileServiceAPIRemainsAvailable() async throws {
+    func testClientListenerRejectsRetiredBrowserPagesAndStillServesHealthAndLeases() async throws {
         let database = try store()
         let server = try WitnessHTTPServer(store: database, clusterID: "bot", token: token)
         let port = try await server.start(port: 0)
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         do {
-            for path in ["/", "/web/", "/web/app.js", "/api/web/monitors", "/api/web/auth/options"] {
+            for path in ["/", "/web/", "/web/ruru.png", "/web/app.js", "/web/app.css", "/api/web/status",
+                         "/api/web/monitors", "/api/web/guarded", "/api/web/service", "/api/web/operators",
+                         "/api/web/passkeys/authentication/options"] {
                 let (_, response) = try await session.data(from: URL(string: "http://127.0.0.1:\(port)\(path)")!)
                 XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404, path)
             }
@@ -408,34 +410,25 @@ final class WitnessHTTPTests: XCTestCase {
         }
     }
 
-    func testWebHandlerIsBoundedToWebNamespaceAndCannotInterceptLeases() async throws {
-        let database = try store()
-        let server = try WitnessHTTPServer(store: database, clusterID: "bot", token: token,
-            webHandler: { request in
-                guard request.path == "/" else { return nil }
-                XCTAssertTrue(request.isLoopbackPeer)
-                return WitnessWebResponse(contentType: "text/plain; charset=utf-8", body: Data("Ruru Web UI".utf8),
-                                          headers: ["X-Ruru-Web": "present"])
-            })
+    func testClientCredentialsCannotEnableRetiredBrowserActions() async throws {
+        let server = try WitnessHTTPServer(store: store(), clusterID: "bot", token: token)
         let port = try await server.start(port: 0)
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         do {
-            let (index, indexResponse) = try await session.data(for: URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
-            XCTAssertEqual((indexResponse as? HTTPURLResponse)?.statusCode, 200)
-            XCTAssertEqual(String(decoding: index, as: UTF8.self), "Ruru Web UI")
-            XCTAssertEqual((indexResponse as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Ruru-Web"), "present")
-
-            var leaseRequest = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/lease/acquire")!)
-            leaseRequest.httpMethod = "POST"
-            leaseRequest.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-            leaseRequest.httpBody = try JSONEncoder().encode(LeaseRequest(clusterID: "bot", nodeID: "primary", term: 0))
-            let (lease, leaseResponse) = try await session.data(for: leaseRequest)
-            XCTAssertEqual((leaseResponse as? HTTPURLResponse)?.statusCode, 200)
-            XCTAssertEqual(try JSONDecoder().decode(LeaseGrant.self, from: lease).ownerNodeID, "primary")
-
-            let (_, unknownResponse) = try await session.data(for: URLRequest(url: URL(string: "http://127.0.0.1:\(port)/web/not-found")!))
-            XCTAssertEqual((unknownResponse as? HTTPURLResponse)?.statusCode, 404)
+            for path in ["passkeys/registration/options", "passkeys/registration/finish",
+                         "passkeys/authentication/finish", "operators/invitations", "operators/remove",
+                         "logout", "monitors", "monitors/delete", "monitors/check"] {
+                var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/web/\(path)")!)
+                request.httpMethod = "POST"
+                request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+                request.httpBody = Data("{}".utf8)
+                let (body, response) = try await session.data(for: request)
+                let http = try XCTUnwrap(response as? HTTPURLResponse)
+                XCTAssertEqual(http.statusCode, 404, path)
+                XCTAssertNil(http.value(forHTTPHeaderField: "Set-Cookie"))
+                XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body)["error"], "not_found")
+            }
             await server.stop()
         } catch {
             await server.stop()

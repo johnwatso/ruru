@@ -1,7 +1,7 @@
 import Foundation
 
 /// Sends one notification to one destination. Implementations live in the app,
-/// where macOS notifications and the Discord and Notify! credentials are.
+/// where macOS notifications and the Discord and ntfy credentials are.
 public protocol AlertTransport: Sendable {
     func send(_ notification: OutgoingNotification, to destination: AlertDestination) async -> DeliveryOutcome
 }

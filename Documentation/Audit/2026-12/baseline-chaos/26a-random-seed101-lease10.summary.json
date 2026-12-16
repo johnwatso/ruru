@@ -1,0 +1,151 @@
+{
+  "actions" : {
+    "authority-reopen" : 4,
+    "authority-sigkill" : 5,
+    "crash" : 8,
+    "duplicate-reorder" : 7,
+    "graceful-stop-owner" : 7,
+    "latency-0.49" : 1,
+    "latency-0.81" : 1,
+    "latency-1.14" : 1,
+    "latency-1.24" : 1,
+    "latency-1.59" : 1,
+    "latency-1.77" : 1,
+    "latency-1.82" : 1,
+    "latency-2.12" : 1,
+    "latency-2.31" : 1,
+    "latency-2.34" : 1,
+    "latency-2.93" : 1,
+    "latency-3.26" : 1,
+    "loss-0.18" : 1,
+    "loss-0.24" : 1,
+    "loss-0.30" : 1,
+    "loss-0.34" : 1,
+    "loss-0.38" : 1,
+    "loss-0.39" : 1,
+    "loss-0.40" : 1,
+    "loss-0.44" : 1,
+    "loss-0.47" : 1,
+    "loss-0.50" : 1,
+    "noop" : 2,
+    "partition-blackhole" : 8,
+    "partition-reset" : 6,
+    "responses-lost-blackhole" : 4,
+    "responses-lost-reset" : 6,
+    "sigstop" : 10
+  },
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 14,
+  "durationS" : 303.21287620800001,
+  "effects" : 1195,
+  "effectsAfterDeadline" : 9,
+  "fencedAccepted" : 1194,
+  "fencedRejected" : 1,
+  "fencedSameTermOtherInstance" : 2,
+  "grantsSeen" : 81,
+  "incarnationAdoptions" : 2,
+  "maxEffectLatenessMs" : 9371.4221249999991,
+  "maxNoOwnerGapS" : 19.687352749999999,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 92.443684781999977,
+  "oscillations" : 2,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 13,
+  "participantIntervals" : 16,
+  "renewClientLatency" : {
+    "maxms" : 61.093249999999998,
+    "n" : 34,
+    "p50ms" : 53.516624999999998,
+    "p95ms" : 58.758417000000001,
+    "p99ms" : 61.093249999999998
+  },
+  "renewFailures" : 30,
+  "renewServerLatency" : {
+    "maxms" : 59.471041,
+    "n" : 40,
+    "p50ms" : 54.153874999999999,
+    "p95ms" : 58.463707999999997,
+    "p99ms" : 59.471041
+  },
+  "renewTotal" : 82,
+  "safetyHolds" : false,
+  "scenario" : "26a-random-seed101-lease10",
+  "seed" : 101,
+  "statusCounts" : {
+    "acquire:-1" : 6,
+    "acquire:200" : 24,
+    "acquire:409" : 279,
+    "acquire:503" : 161,
+    "acquire:request_blackhole" : 8,
+    "acquire:request_reset" : 42,
+    "release:200" : 1,
+    "release:503" : 2,
+    "release:request_reset" : 1,
+    "renew:-1" : 1,
+    "renew:200" : 57,
+    "renew:503" : 12,
+    "renew:request_blackhole" : 6,
+    "renew:request_reset" : 11
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 15,
+  "unfencedConcurrentExamples" : [
+    {
+      "a" : "C#2",
+      "aLandAfterDeadlineMs" : 4897.9934169999997,
+      "atS" : 106.9003855,
+      "b" : "A#1",
+      "termA" : 3,
+      "termB" : 4
+    },
+    {
+      "a" : "C#2",
+      "aLandAfterDeadlineMs" : 4897.9934169999997,
+      "atS" : 107.070686708,
+      "b" : "A#1",
+      "termA" : 3,
+      "termB" : 4
+    },
+    {
+      "a" : "C#2",
+      "aLandAfterDeadlineMs" : 4897.9934169999997,
+      "atS" : 107.231009125,
+      "b" : "A#1",
+      "termA" : 3,
+      "termB" : 4
+    },
+    {
+      "a" : "C#2",
+      "aLandAfterDeadlineMs" : 4897.9934169999997,
+      "atS" : 107.396383375,
+      "b" : "A#1",
+      "termA" : 3,
+      "termB" : 4
+    },
+    {
+      "a" : "C#2",
+      "aLandAfterDeadlineMs" : 4897.9934169999997,
+      "atS" : 107.55564029200001,
+      "b" : "A#1",
+      "termA" : 3,
+      "termB" : 4
+    }
+  ],
+  "unfencedConcurrentPairs" : 23,
+  "unfencedStaleLandings" : 1,
+  "validTimeS" : 210.54749459299998
+}

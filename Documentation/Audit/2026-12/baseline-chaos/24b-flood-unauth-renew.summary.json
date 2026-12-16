@@ -1,0 +1,69 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 1,
+  "durationS" : 45.642484750000001,
+  "effects" : 719,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 719,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 14,
+  "incarnationAdoptions" : 0,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 0,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 0,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 0,
+  "participantIntervals" : 1,
+  "recoveryAfterFloodS" : 0.0018767499999999999,
+  "renewClientLatency" : {
+    "maxms" : 104.65587499999999,
+    "n" : 13,
+    "p50ms" : 75.407416999999995,
+    "p95ms" : 103.137458,
+    "p99ms" : 104.65587499999999
+  },
+  "renewFailures" : 11,
+  "renewServerLatency" : {
+    "maxms" : 104.414125,
+    "n" : 13,
+    "p50ms" : 75.130707999999998,
+    "p95ms" : 102.868292,
+    "p99ms" : 104.414125
+  },
+  "renewTotal" : 24,
+  "safetyHolds" : true,
+  "scenario" : "24b-flood-unauth-renew",
+  "seed" : 24,
+  "statusCounts" : {
+    "acquire:-1" : 16,
+    "acquire:200" : 1,
+    "acquire:409" : 27,
+    "renew:-1" : 11,
+    "renew:200" : 13
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 0,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 45.435977708000003
+}

@@ -1,0 +1,86 @@
+{
+  "acquireAfterFreeingSpaceBody" : "{\"error\":\"authority_unavailable\"}",
+  "acquireAfterFreeingSpaceStatus" : 503,
+  "afterFullStatuses" : {
+    "\/v1\/lease\/acquire=200\/{\"expiresInSeconds\":0.9984759170000004,\"term\":1,\"ownerNodeID\":\"A\"}" : 1,
+    "\/v1\/lease\/acquire=200\/{\"ownerNodeID\":\"A\",\"term\":1,\"expiresInSeconds\":0.09779174999999896}" : 1,
+    "\/v1\/lease\/acquire=200\/{\"ownerNodeID\":\"A\",\"term\":1,\"expiresInSeconds\":0.0019445420000003821}" : 1,
+    "\/v1\/lease\/acquire=409\/{\"error\":\"ownership_held\"}" : 12,
+    "\/v1\/lease\/acquire=503\/{\"error\":\"authority_unavailable\"}" : 23,
+    "\/v1\/lease\/renew=200\/{\"ownerNodeID\":\"A\",\"term\":1,\"expiresInSeconds\":10}" : 1,
+    "\/v1\/lease\/renew=503\/{\"error\":\"authority_unavailable\"}" : 12
+  },
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 1,
+  "durationS" : 31.614821625000001,
+  "effects" : 270,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 270,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsAfterFull" : 4,
+  "grantsSeen" : 7,
+  "highestAcknowledgedTerm" : 1,
+  "incarnationAdoptions" : 0,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 13.897151008,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 13.978768892,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 3,
+  "participantIntervals" : 3,
+  "renewClientLatency" : {
+    "maxms" : 57.203707999999999,
+    "n" : 3,
+    "p50ms" : 54.482750000000003,
+    "p95ms" : 57.203707999999999,
+    "p99ms" : 57.203707999999999
+  },
+  "renewFailures" : 12,
+  "renewServerLatency" : {
+    "maxms" : 56.336624999999998,
+    "n" : 3,
+    "p50ms" : 53.498666,
+    "p95ms" : 56.336624999999998,
+    "p99ms" : 56.336624999999998
+  },
+  "renewTotal" : 15,
+  "reopenedAfterFull" : true,
+  "safetyHolds" : true,
+  "scenario" : "21-disk-full",
+  "seed" : 21,
+  "statusCounts" : {
+    "acquire:200" : 4,
+    "acquire:409" : 17,
+    "acquire:503" : 23,
+    "renew:200" : 3,
+    "renew:503" : 12
+  },
+  "storedTerm" : 1,
+  "storedTermsAfterReopen" : [
+    "bot=1"
+  ],
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 0,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 17.294744775000002
+}

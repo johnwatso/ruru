@@ -1,0 +1,105 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 4,
+  "durationS" : 50.17469475,
+  "effects" : 51,
+  "effectsAfterDeadline" : 3,
+  "fencedAccepted" : 48,
+  "fencedRejected" : 3,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 11,
+  "incarnationAdoptions" : 0,
+  "maxEffectLatenessMs" : 3986.1132090000001,
+  "maxNoOwnerGapS" : 1.8818539590000001,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 5.0691829589999999,
+  "oscillations" : 2,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 3,
+  "participantIntervals" : 4,
+  "renewClientLatency" : {
+    "maxms" : 57.867041,
+    "n" : 7,
+    "p50ms" : 57.158499999999997,
+    "p95ms" : 57.867041,
+    "p99ms" : 57.867041
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 57.133749999999999,
+    "n" : 7,
+    "p50ms" : 56.481999999999999,
+    "p95ms" : 57.133749999999999,
+    "p99ms" : 57.133749999999999
+  },
+  "renewTotal" : 7,
+  "safetyHolds" : false,
+  "scenario" : "16-sigstop-owner",
+  "seed" : 16,
+  "statusCounts" : {
+    "acquire:200" : 4,
+    "acquire:409" : 41,
+    "renew:200" : 7
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 3,
+  "unfencedConcurrentExamples" : [
+    {
+      "a" : "A#1",
+      "aLandAfterDeadlineMs" : 3411.1630009999999,
+      "atS" : 10.519765584,
+      "b" : "B#1",
+      "termA" : 1,
+      "termB" : 2
+    },
+    {
+      "a" : "A#1",
+      "aLandAfterDeadlineMs" : 3411.1630009999999,
+      "atS" : 10.949172459,
+      "b" : "B#1",
+      "termA" : 1,
+      "termB" : 2
+    },
+    {
+      "a" : "A#1",
+      "aLandAfterDeadlineMs" : 3411.1630009999999,
+      "atS" : 11.384005291999999,
+      "b" : "B#1",
+      "termA" : 1,
+      "termB" : 2
+    },
+    {
+      "a" : "A#1",
+      "aLandAfterDeadlineMs" : 3411.1630009999999,
+      "atS" : 11.819542999999999,
+      "b" : "B#1",
+      "termA" : 1,
+      "termB" : 2
+    },
+    {
+      "a" : "A#1",
+      "aLandAfterDeadlineMs" : 3411.1630009999999,
+      "atS" : 12.252456541999999,
+      "b" : "B#1",
+      "termA" : 1,
+      "termB" : 2
+    }
+  ],
+  "unfencedConcurrentPairs" : 15,
+  "unfencedStaleLandings" : 3,
+  "validTimeS" : 44.891122832000001
+}

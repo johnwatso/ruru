@@ -293,6 +293,20 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertEqual(notes(engine.tick(now: base + 7201)).map(\.kind), [.opened], "09:00 has passed and it is still down")
     }
 
+    func testAcknowledgementSurvivesRestoreWithoutResolvingOrRepeating() throws {
+        let reminding = rule(repeat: 600)
+        var engine = core([reminding])
+        _ = engine.ingest(down(at: base), now: base)
+        let incident = try XCTUnwrap(engine.openIncidents.first)
+        XCTAssertEqual(engine.acknowledge(incident.id, now: base + 5).count, 1)
+        XCTAssertTrue(engine.acknowledge(incident.id, now: base + 6).isEmpty)
+        var restarted = core([reminding], now: base + 10)
+        _ = restarted.restore(incidents: engine.openIncidents, evidence: [], now: base + 10)
+        _ = restarted.ingest(down(at: base + 15), now: base + 15)
+        XCTAssertTrue(notes(restarted.tick(now: base + 700)).isEmpty)
+        XCTAssertEqual(restarted.openIncidents.first?.acknowledgedAt, base + 5)
+    }
+
     func testRepeatRemindersWhileUnresolvedButNotWhenUnverified() {
         let reminding = rule(repeat: 600)
         var engine = core([reminding])

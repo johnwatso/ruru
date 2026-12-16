@@ -18,16 +18,55 @@
   This remains safe if the shortened renewal's response is lost.
 - History keeps the last 256 events per service, so one busy service cannot
   evict another's.
-- Ownership terms never decrease. Grants are acknowledged only after the DuckDB
-  transaction commits to persistent storage. Lost/corrupt storage
-  fails closed; the app never silently resets an existing authority.
-- A process restart with outstanding ownership waits a full lease before new
-  grants. Repeated restarts do not skip that wait; earlier clock epochs are never
-  treated as active leases. An instance lock prevents simultaneous authorities
-  using the same database.
+- Ownership terms never decrease. Since 0.2.1 this rests on the **high-water
+  record**, not on DuckDB (see below). Lost/corrupt storage fails closed; the
+  app never silently resets an existing authority.
+- After a process restart, a service whose last grant may still be outstanding
+  is quarantined for that grant's longest possible remaining length; services
+  with nothing outstanding are not. Repeated restarts do not skip that wait;
+  earlier clock epochs are never treated as active leases. During quarantine
+  only the recorded lease session may resume (see
+  [Lease sessions](LEASE_REFERENCES.md#lease-sessions)). An instance lock
+  prevents simultaneous authorities using the same database.
+
+## High-water record (0.2.1)
+
+DuckDB 1.1.3 does not `F_FULLFSYNC` on commit, so on macOS an acknowledged
+commit can be lost on power failure (audit FO-02, measured). Ruru 0.2.1
+therefore keeps `Authority/leases.highwater` beside the database: one small
+file per authority, per service holding the highest term ever issued, whether a
+grant may be outstanding, the longest such grant (`maxExpiresIn`) and the last
+lease session (owner, instance, hash of its secret).
+
+- It is written atomically (temporary file, `F_FULLFSYNC`, rename, directory
+  sync) **before** any new term is acknowledged and before the DuckDB commit.
+  If the write fails, nothing is granted and `/health` reports not ready.
+  Renewals do not write it unless they lengthen the longest outstanding grant.
+- The authority publishes in-memory expiry and session changes only after the
+  DuckDB transaction commits. If a release rolls back, a successful write for
+  another service still sees the original grant as outstanding until expiry.
+- The file starts with a SHA-256 of its JSON body and carries a random
+  lineage, also stamped into the database (`authority_meta`).
+- Startup verifies the record **before opening the database** and refuses to
+  start, leaving every file untouched, if the record is missing, damaged, from
+  another authority (lineage mismatch), older than the database (a term in the
+  database above the record's), or if the database was deleted while the
+  record remained.
+- First start of 0.2.1 on a 0.2.0 database writes a record with every term
+  raised by 1,000,000 and every service treated as possibly owned for 300 s,
+  because 0.2.0 could have lost acknowledged grants. Expect one quarantine of
+  up to 5 minutes at that upgrade.
+- Restore writes a new record with the restored, raised terms.
+- Residual: rolling back **both** the database and the record together to an
+  older consistent copy cannot be detected locally (audit R1). Never copy
+  authority files back; use Restore.
 - The last 256 ownership transitions are retained; renewals are not logged.
   Logs contain node IDs and terms, never bearer credentials or bot data.
 - `GET /health` exposes only readiness, with 503 during recovery/storage failure.
+  It is answered without the lease actor, from state that every durable write
+  and a storage probe every 15 seconds keep current: files present, the last
+  durable write succeeded, storage confirmed within 60 seconds, and no
+  configured service still in quarantine.
 
 Non-secret settings live in `~/Library/Application Support/Ruru/`; the live
 `leases.duckdb`, its markers, locks and archives live in its `Authority/`
@@ -44,6 +83,9 @@ ownership database back into place**; it would reissue terms bots have seen.
   database, startup fails closed and points to Restore from Backup.
 - While the authority is open, Ruru writes a daily secret-free lease snapshot
   (terms, last owners, history and reported names) to `Snapshots/`, keeping 14.
+  Each snapshot includes the highest recorded term for every service in DuckDB
+  or the high-water record. A service missing from the lease table gets an
+  ownerless entry so its term and restore wait survive a move to another Mac.
   Snapshots are in Time Machine. Settings → Backup can also snapshot on demand.
 - **Export** writes one JSON file: settings plus a fresh snapshot (or the newest
   file if the database is unavailable). It omits bearer tokens, Cloudflare

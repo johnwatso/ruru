@@ -29,6 +29,16 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(recovered.first?.context, .init(service: "SwiftBot", currentOwner: "Home Mac"))
     }
 
+    func testLateTakeoverClosesTheIncidentAndRecordsOneFailover() {
+        var monitor = RuruAlertMonitor()
+        _ = monitor.observe(observe(["bot": "AKL"]), at: start)
+        _ = monitor.observe(observe([:]), at: start + 1)
+        _ = monitor.observe(observe([:]), at: start + 17)
+        let alerts = monitor.observe(observe(["bot": "IVC"]), at: start + 90)
+        XCTAssertEqual(alerts.map(\.kind), [.failover, .serviceRecovered])
+        XCTAssertTrue(monitor.observe(observe(["bot": "IVC"]), at: start + 91).isEmpty)
+    }
+
     func testATakeoverWithinTheGraceIsAFailoverNotAnOutage() throws {
         var monitor = RuruAlertMonitor()
         _ = monitor.observe(observe(["bot": "Home Mac"]), at: start)
@@ -90,18 +100,19 @@ final class AlertTests: XCTestCase {
             .init(clusterID: "bot", nodeID: "backup", nodeName: "Backup Mac", state: state,
                   components: [], ageSeconds: 0, fresh: true)
         }
-        let first = monitor.observe([status(.ready)], participants: [participant], owners: ["bot"],
+        let first = monitor.observe([status(.ready)], participants: [participant], owners: ["bot": "primary"],
                                     serviceNames: ["bot": "SwiftBot"], at: start)
         XCTAssertTrue(first.alerts.isEmpty, "The first report establishes the baseline")
         XCTAssertEqual(first.events.map(\.kind), [.operationalReady])
 
-        let degraded = monitor.observe([status(.degraded)], participants: [participant], owners: ["bot"],
+        let degraded = monitor.observe([status(.degraded)], participants: [participant], owners: ["bot": "primary"],
                                        serviceNames: ["bot": "SwiftBot"], at: start + 15)
         XCTAssertEqual(degraded.alerts.map(\.kind), [.operationalDegraded, .failoverProtectionImpaired])
         XCTAssertEqual(degraded.events.map(\.kind), [.operationalDegraded, .failoverProtectionImpaired])
-        XCTAssertTrue(degraded.alerts.last?.detail.contains("Primary still owns") == true)
+        XCTAssertEqual(degraded.alerts.last?.detail,
+                       "The service has an owner, but Ruru can no longer confirm a ready standby.")
 
-        let recovered = monitor.observe([status(.ready)], participants: [participant], owners: ["bot"],
+        let recovered = monitor.observe([status(.ready)], participants: [participant], owners: ["bot": "primary"],
                                         serviceNames: ["bot": "SwiftBot"], at: start + 30)
         XCTAssertEqual(recovered.alerts.map(\.kind), [.operationalRecovered, .failoverProtectionRestored])
         XCTAssertEqual(recovered.events.map(\.kind), [.operationalReady, .failoverProtectionRestored])
@@ -113,11 +124,11 @@ final class AlertTests: XCTestCase {
                                                  role: .standby, ageSeconds: 0, fresh: true)
         let ready = OperationalStatusObservation(clusterID: "bot", nodeID: "backup", nodeName: "Backup Mac",
                                                  state: .ready, components: [], ageSeconds: 0, fresh: true)
-        _ = monitor.observe([ready], participants: [participant], owners: ["bot"],
+        _ = monitor.observe([ready], participants: [participant], owners: ["bot": "primary"],
                             serviceNames: ["bot": "SwiftBot"], at: start)
         let stale = OperationalStatusObservation(clusterID: "bot", nodeID: "backup", nodeName: "Backup Mac",
                                                  state: .ready, components: [], ageSeconds: 46, fresh: false)
-        let result = monitor.observe([stale], participants: [participant], owners: ["bot"],
+        let result = monitor.observe([stale], participants: [participant], owners: ["bot": "primary"],
                                      serviceNames: ["bot": "SwiftBot"], at: start + 46)
         XCTAssertEqual(result.events.first?.kind, .operationalUnavailable)
         XCTAssertEqual(result.events.first?.detail, "Ruru observed that the operational report is stale or unavailable.")
@@ -254,6 +265,24 @@ final class AlertSignalTests: XCTestCase {
 
     private func unreachable(_ signals: [AlertSignal]) -> AlertSignal? { signals.first { $0.trigger == .primaryUnreachable } }
 
+    func testManagedStartWaitsForGraceAndRequiresFreshOwner() {
+        var monitor = RuruAlertMonitor()
+        var waiting = observe([:])
+        waiting.managed = ["bot"]
+        _ = monitor.observe(waiting, at: start)
+        guard case .condition(.inconclusive) = unreachable(monitor.conditionSignals(subjects: subjects, at: start + 44))?.shape else {
+            return XCTFail("A short wait must stay quiet")
+        }
+        guard case .condition(.active) = unreachable(monitor.conditionSignals(subjects: subjects, at: start + 46))?.shape else {
+            return XCTFail("Managed startup should not remain unverified indefinitely")
+        }
+        waiting.services = [:]
+        _ = monitor.observe(waiting, at: start + 47)
+        guard case .condition(.inconclusive) = unreachable(monitor.conditionSignals(subjects: subjects, at: start + 49))?.shape else {
+            return XCTFail("Intentional stop cannot imply recovery")
+        }
+    }
+
     func testOwnerLossIsAConditionThatStartsAtTheLossNotAtTheGracePeriod() {
         var monitor = RuruAlertMonitor()
         _ = monitor.observe(observe(["bot": "Home Mac"]), at: start)
@@ -325,11 +354,11 @@ final class AlertSignalTests: XCTestCase {
                                          components: [], ageSeconds: fresh ? 1 : 100, fresh: fresh)
         }
         let standby = ParticipantObservation(clusterID: "bot", nodeID: "backup", nodeName: "Backup Mac", role: .standby, ageSeconds: 1, fresh: true)
-        _ = monitor.observe([report(.synchronizing)], participants: [standby], owners: [], serviceNames: ["bot": "SwiftBot"], at: start)
+        _ = monitor.observe([report(.synchronizing)], participants: [standby], owners: [:], serviceNames: ["bot": "SwiftBot"], at: start)
         XCTAssertTrue(monitor.conditionSignals(subjects: subjects, at: start).filter { $0.trigger == .nodeDegraded }.isEmpty,
                       "A node that was never ready is not a degradation")
-        _ = monitor.observe([report(.ready)], participants: [standby], owners: ["bot"], serviceNames: ["bot": "SwiftBot"], at: start + 10)
-        _ = monitor.observe([report(.degraded)], participants: [standby], owners: ["bot"], serviceNames: ["bot": "SwiftBot"], at: start + 20)
+        _ = monitor.observe([report(.ready)], participants: [standby], owners: ["bot": "primary"], serviceNames: ["bot": "SwiftBot"], at: start + 10)
+        _ = monitor.observe([report(.degraded)], participants: [standby], owners: ["bot": "primary"], serviceNames: ["bot": "SwiftBot"], at: start + 20)
         var signals = monitor.conditionSignals(subjects: subjects, at: start + 21)
         let degraded = signals.first { $0.trigger == .nodeDegraded }
         XCTAssertEqual(degraded?.basis, .applicationReported)
@@ -339,10 +368,10 @@ final class AlertSignalTests: XCTestCase {
         guard case .condition(.active) = impaired?.shape else { return XCTFail("Primary owns, no ready standby") }
         XCTAssertEqual(impaired?.basis, .ruruObserved)
         // The report goes stale: Ruru's own observation, not the application's claim.
-        _ = monitor.observe([report(.ready, fresh: false)], participants: [standby], owners: ["bot"], serviceNames: ["bot": "SwiftBot"], at: start + 90)
+        _ = monitor.observe([report(.ready, fresh: false)], participants: [standby], owners: ["bot": "primary"], serviceNames: ["bot": "SwiftBot"], at: start + 90)
         signals = monitor.conditionSignals(subjects: subjects, at: start + 91)
         XCTAssertEqual(signals.first { $0.trigger == .nodeDegraded }?.basis, .ruruObserved)
-        _ = monitor.observe([report(.ready)], participants: [standby], owners: ["bot"], serviceNames: ["bot": "SwiftBot"], at: start + 100)
+        _ = monitor.observe([report(.ready)], participants: [standby], owners: ["bot": "primary"], serviceNames: ["bot": "SwiftBot"], at: start + 100)
         signals = monitor.conditionSignals(subjects: subjects, at: start + 101)
         guard case .condition(.clear) = signals.first(where: { $0.trigger == .nodeDegraded })?.shape else { return XCTFail() }
         guard case .condition(.clear) = signals.first(where: { $0.trigger == .protectionImpaired })?.shape else { return XCTFail() }
@@ -365,7 +394,7 @@ final class AlertSignalTests: XCTestCase {
             func poll(_ reports: [OperationalStatusObservation], uptime: TimeInterval, wall: TimeInterval? = nil)
                 -> ([RuruAlert.Kind], [AlertHistoryEntry.Kind]) {
                 let now = start + (wall ?? uptime)
-                let result = monitor.observe(reports, participants: [standby], owners: ["bot"],
+                let result = monitor.observe(reports, participants: [standby], owners: ["bot": "primary"],
                                              serviceNames: ["bot": "SwiftBot"], at: now, uptime: uptime)
                 let notes = monitor.conditionSignals(subjects: subjects, at: now).flatMap { signal in
                     engine.ingest(signal, now: now).compactMap { effect -> OutgoingNotification? in
@@ -402,7 +431,7 @@ final class AlertSignalTests: XCTestCase {
             -> [RuruAlert] {
             monitor.observe([.init(clusterID: "bot", nodeID: "backup", nodeName: nil, state: state,
                                    components: [], ageSeconds: fresh ? 0 : 46, fresh: fresh)],
-                            participants: [standby], owners: ["bot"], serviceNames: ["bot": "SwiftBot"],
+                            participants: [standby], owners: ["bot": "primary"], serviceNames: ["bot": "SwiftBot"],
                             at: start + uptime, uptime: uptime).alerts
         }
         _ = poll(.ready, uptime: 0)
@@ -465,7 +494,7 @@ final class AlertSignalTests: XCTestCase {
         let embed = (json?["embeds"] as? [[String: Any]])?.first
         XCTAssertEqual((embed?["footer"] as? [String: String])?["text"], "Ruru • Alerts • Authoritative lease record")
         XCTAssertEqual(embed?["color"] as? Int, 0x30A46C)
-        XCTAssertNotNil(try? RuruNotify.payload(for: alert))
+        XCTAssertNotNil(try? RuruNtfy(topic: "test")!.payload(for: alert))
     }
 }
 

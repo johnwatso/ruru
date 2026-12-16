@@ -22,3 +22,8 @@ Component namespace, ID, and reason code are bounded ASCII machine codes, so
 applications must not send free-form logs, paths, URLs, credentials, or user
 data. Fresh reports last 45 seconds and observations are discarded after 10
 minutes, on authority restart, or when the service credential changes.
+
+A node token may report only for its own `nodeID`. Since 0.2.1 the shared
+service token may not report for a node that has its own node token. Both get
+`403 {"error":"forbidden_node"}`; earlier versions answered `400
+invalid_request` for a node token naming another node.

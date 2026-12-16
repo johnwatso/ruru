@@ -1,18 +1,23 @@
 // Sequoia-compatible adaptations of SwiftBot's native console components.
 import SwiftUI
 
+extension Color {
+    static let ruruPurple = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.68, green: 0.59, blue: 1, alpha: 1)
+            : NSColor(srgbRed: 0.36, green: 0.24, blue: 0.84, alpha: 1)
+    })
+    static let ruruSurface = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.114, green: 0.125, blue: 0.188, alpha: 1) : .white
+    })
+}
+
 struct WitnessGlassBackground: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-            LinearGradient(colors: [
-                Color(nsColor: .controlBackgroundColor).opacity(scheme == .dark ? 0.34 : 0.24),
-                Color(nsColor: .underPageBackgroundColor).opacity(scheme == .dark ? 0.24 : 0.16),
-                Color(nsColor: .windowBackgroundColor).opacity(scheme == .dark ? 0.18 : 0.10)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Color.primary.opacity(scheme == .dark ? 0.030 : 0.012)
-        }.ignoresSafeArea()
+        (scheme == .dark ? Color(red: 0.078, green: 0.086, blue: 0.133)
+            : Color(red: 0.965, green: 0.969, blue: 0.988)).ignoresSafeArea()
     }
 }
 
@@ -39,14 +44,15 @@ enum WitnessHealth {
 struct WitnessStatusBadge: View {
     let text: String
     let health: WitnessHealth
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         Label {
             Text(text)
         } icon: {
-            Circle().fill(health.tint).frame(width: 7, height: 7).accessibilityHidden(true)
+            Image(systemName: health.symbol).accessibilityHidden(true)
         }
         .font(.callout.weight(.semibold))
-        .foregroundStyle(health.tint)
+        .foregroundStyle(scheme == .light && health != .inactive ? health.tint.mix(with: .black, by: 0.38) : health.tint)
         .padding(.horizontal, 10).padding(.vertical, 4)
         .background(health.tint.opacity(0.12), in: Capsule())
         .accessibilityElement(children: .combine)
@@ -111,9 +117,9 @@ extension ConsoleSection where Accessory == EmptyView {
 }
 
 extension View {
-    func consoleSurface(cornerRadius: CGFloat = 20) -> some View {
+    func consoleSurface(cornerRadius: CGFloat = 16) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return background(shape.fill(.primary.opacity(0.04)))
+        return background(shape.fill(Color.ruruSurface))
             .overlay(shape.strokeBorder(.primary.opacity(0.07), lineWidth: 1).allowsHitTesting(false))
             .shadow(color: .black.opacity(0.02), radius: 3, y: 1)
     }

@@ -5,18 +5,22 @@ struct WitnessGuardingPage: View {
     @EnvironmentObject private var model: WitnessAppModel
     @State private var selectedID: String?
     @State private var adding = false
+    @State private var inviting = false
 
     private var selected: GuardedService? { model.configuration.guardedServices.first { $0.id == selectedID } }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                if !model.configuration.setup.completed || model.overviewAttention.items.contains(where: { $0.page != .guarding && $0.page != .coordination }) || model.state != .running || model.isRecovering {
+                    Button("Review setup and issues in Overview", systemImage: "exclamationmark.circle") { model.selectedPage = .overview }
+                        .buttonStyle(.link)
+                }
                 if let selected {
-                    WitnessGuardedServiceDetails(service: selected) { selectedID = nil }
+                    WitnessGuardedServiceDetails(service: selected) { selectedID = nil }.id(selected.id)
                 } else {
-                    ConsolePageHeader(title: "Guarding", subtitle: "The services Ruru guards and the servers participating in them.") {
-                        Button("Add Service", systemImage: "plus") { adding = true }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                            .disabled(model.busy || model.internetBusy || model.configuration.guardedServices.count >= 32)
+                    ConsolePageHeader(title: "Services", subtitle: "Choose an app to review ownership and failover.")
+                    if model.pairingCodes.contains(where: { $0.createsService }) || model.pairingRequests.contains(where: { $0.proposedService != nil }) {
+                        NewServiceInvitation()
                     }
                     if model.legacyStorageNeedsReplacement { WitnessLegacyStorageNotice() }
                     WitnessGuardedServicesSummary { selectedID = $0.id }
@@ -26,12 +30,83 @@ struct WitnessGuardingPage: View {
             }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
                 .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
         }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                    Menu {
+                        Button("All Services") { selectedID = nil }
+                        ForEach(model.configuration.guardedServices) { item in
+                            Button(item.name) { selectedID = item.id }
+                        }
+                    } label: { Label("Services", systemImage: "square.stack") }.fixedSize()
+                    Menu("Add Service", systemImage: "plus") {
+                        Button("SwiftBot…") { inviting = true }
+                        Button("Other App…") { adding = true }
+                    }.fixedSize().disabled(model.busy || model.internetBusy || model.configuration.guardedServices.count >= 32)
+            }
+        }
+        .sheet(isPresented: $inviting) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Add SwiftBot").font(.title.bold())
+                ScrollView { NewServiceInvitation() }
+                HStack { Spacer(); Button("Done") { inviting = false; selectedID = nil }.keyboardShortcut(.defaultAction) }
+            }.padding(24).frame(width: 540, height: 390)
+        }
         .sheet(isPresented: $adding) { WitnessAddServiceSheet().environmentObject(model) }
         .onAppear {
-            guard let id = model.pendingGuardedServiceID else { return }
+            guard let id = model.pendingGuardedServiceID else {
+                if model.configuration.guardedServices.count == 1, !model.pairingRequests.contains(where: { $0.proposedService != nil }), !model.pairingCodes.contains(where: { $0.createsService }) { selectedID = model.configuration.guardedServices.first?.id }
+                return
+            }
             model.pendingGuardedServiceID = nil
             if model.configuration.guardedServices.contains(where: { $0.id == id }) { selectedID = id }
         }
+    }
+}
+
+struct NewServiceInvitation: View {
+    @EnvironmentObject private var model: WitnessAppModel
+    @State private var problem: String?
+
+    var body: some View {
+        let requests = model.pairingRequests.filter { $0.proposedService != nil && model.service(for: $0.clusterID) == nil }
+        let codes = model.pairingCodes.filter(\.createsService)
+        VStack(alignment: .leading, spacing: 14) {
+            if requests.isEmpty && codes.isEmpty {
+                Text("Create an invitation for the first Mac. In SwiftBot, choose Create Service and paste the invitation. Compare the digits before approving.")
+                Button("Invite SwiftBot") {
+                    Task {
+                        do { try await model.inviteNewService(); problem = nil }
+                        catch { problem = error.localizedDescription }
+                    }
+                }.disabled(model.busy || model.state != .running).buttonStyle(.borderedProminent)
+                if model.state != .running { Text("Start Ruru to invite SwiftBot.") }
+            }
+            ForEach(requests.isEmpty ? codes : [], id: \.code) { code in
+                let invite = (model.configuration.publicEndpoint + " " + code.code).trimmingCharacters(in: .whitespaces)
+                Text("In SwiftBot, choose Create Service. Paste this invitation within \(Int(ceil(code.expiresIn / 60))) min.")
+                Text(invite).monospaced().textSelection(.enabled)
+                HStack {
+                    Button("Copy Invitation") { model.copy(invite) }
+                    Button("Cancel Invitation") { Task { await model.cancelPairingCode(code.code) } }
+                }
+            }
+            ForEach(requests) { request in
+                Text("Create \(request.proposedService ?? "service") for \(request.nodeName ?? "this Mac")?").font(.headline)
+                Text(request.nodeID).font(.callout.monospaced()).textSelection(.enabled)
+                Text("Verify \(request.verification) in SwiftBot · \(Int(request.age))s ago").font(.headline)
+                Text(request.transferKey == nil ? "Allows service access." : "Allows service access, encrypted configuration and bot credentials.")
+                HStack {
+                    Button("Reject") { Task { await model.rejectPairing(request) } }
+                    Button("Create & Pair") {
+                        Task {
+                            do { try await model.approveNewService(request); problem = nil }
+                            catch { problem = error.localizedDescription }
+                        }
+                    }.disabled(model.busy).buttonStyle(.borderedProminent)
+                }
+            }
+            if let problem { Text(problem).foregroundStyle(.orange) }
+        }.padding(16).consoleSurface()
     }
 }
 
@@ -39,25 +114,26 @@ struct WitnessGuardedServicesSummary: View {
     @EnvironmentObject private var model: WitnessAppModel
     let onOpen: (GuardedService) -> Void
     var body: some View {
-        ConsoleSection(title: "Guarded Services", accessory: {
+        ConsoleSection(title: "Your Services", accessory: {
             Text(model.guardingSummary)
         }, content: {
             VStack(spacing: 0) {
                 if model.configuration.guardedServices.isEmpty {
                     ConsoleEmptyState(symbol: "checkmark.shield", title: "No guarded services",
-                                      detail: "Use Add Service in Guarding to connect an app. Removed services cannot acquire or renew ownership.")
+                                      detail: "Use Add Service in Services to connect an app. Removed services cannot acquire or renew ownership.")
                 }
                 ForEach(model.configuration.guardedServices) { service in
+                    let screen = model.serviceScreen(service, summaryRevision: "")
                     Button { onOpen(service) } label: {
                         HStack(spacing: 14) {
                             WitnessGuardedServiceIcon(service: service, active: model.guardHealth(for: service.clusterID) == .healthy)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(service.name).font(.headline)
-                                Text(service.kind.rawValue + " · " + model.guardOwner(for: service.clusterID))
+                                Text(screen.summary)
                                     .font(.callout).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer(minLength: 8)
-                            WitnessStatusBadge(text: model.guardStatus(for: service.clusterID), health: model.guardHealth(for: service.clusterID))
+                            WitnessStatusBadge(text: screen.status, health: screen.health)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }.padding(16).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityHint("Shows service ownership and known servers")
@@ -98,13 +174,19 @@ private struct WitnessGuardedServiceDetails: View {
     @State private var renaming = false
     @State private var selectedNode: String?
     @State private var confirmingRemoval = false
+    @State private var removalRequested = false
     @State private var removalError: String?
     @State private var choosingPrimary = false
     @State private var preferenceError: String?
     private var preference: WitnessPrimaryPreference { model.configuration.primaryPreference(for: service.id) }
     private var lease: LeaseStatus? { model.lease(for: service.clusterID) }
     private var grouped: (current: [String], earlier: [String]) { model.groupedKnownNodes(for: service.clusterID) }
-    private var nodes: [String] { grouped.current }
+    private var nodes: [String] {
+        let active = grouped.current
+        return active + (model.pairedNodes[service.clusterID] ?? []).map(\.nodeID).filter { !active.contains($0) }
+    }
+    @State private var pairing = false
+    @State private var revoking: WitnessNodeToken?
     @State private var showingEarlier = false
     private var events: [WitnessEvent] { model.events(for: service.clusterID) }
 
@@ -185,78 +267,50 @@ private struct WitnessGuardedServiceDetails: View {
     }
 
     var body: some View {
-        Button("Guarding", systemImage: "chevron.left", action: onBack).buttonStyle(.borderless)
-        HStack(spacing: 16) {
+        let screen = model.serviceScreen(service, summaryRevision: "")
+        HStack(spacing: 14) {
             WitnessGuardedServiceIcon(service: service, size: 48)
-            ConsolePageHeader(title: service.name, subtitle: service.kind.rawValue + " · " + service.clusterID) {
-                HStack(spacing: 10) {
-                    Button("Remove…", systemImage: "trash", role: .destructive) { confirmingRemoval = true }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                        .disabled(model.busy || model.internetBusy)
-                    Button("Edit", systemImage: "pencil") { renaming = true }.buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    Button("Connection Details", systemImage: "link") { connecting = true }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            ConsolePageHeader(title: service.name, subtitle: "") {
+                HStack {
+                    Button(service.kind == .swiftBot ? "Pair a Mac" : "Pair a Server", systemImage: "plus") { pairing = true }
+                        .buttonStyle(.borderedProminent)
+                    Menu("More", systemImage: "ellipsis.circle") {
+                        Button("Edit Service…") { renaming = true }
+                        Button("Connection Details…") { connecting = true }
+                    }.fixedSize()
                 }
             }
         }
-        if let removalError { ConsoleIssue(title: "Service could not be removed", detail: removalError) }
-        ConsoleSettingRow(title: "Resource sharing", subtitle: model.configuration.coordinationPolicy(for: service.id).enabled
-                          ? "Resource catalogue enabled for this service." : "Optional. Guarding works without resource sharing.") {
-            Button("Open Coordination") {
+        if let removalError { ConsoleIssue(title: "Couldn’t remove access", detail: removalError) }
+        if model.coordinationEnrollments.contains(where: { $0.clusterID == service.clusterID }) {
+            Button("Review website requests…") {
                 model.pendingCoordinationServiceID = service.id
                 model.selectedPage = .coordination
             }
-        }.consoleRowGroup()
+        }
+        ServiceProtection(service: service, screen: screen)
         if !model.pairingRequests(for: service.clusterID).isEmpty {
-            ConsoleSection(title: "Pairing Requests", accessory: { Text("Expire after 10 minutes") }, content: {
-                WitnessPairingRequestList(service: service)
-            })
+            ConsoleSection("Review pairing") { WitnessPairingRequestList(service: service) }
         }
-        if !(model.pairedNodes[service.clusterID] ?? []).isEmpty {
-            ConsoleSection(title: "Paired Servers", accessory: {
-                Button("Pair Another Server", systemImage: "plus") { connecting = true }
-                    .buttonStyle(.bordered)
-            }, content: {
-                WitnessPairedServerList(service: service)
-            })
-        }
-        ConsoleSection(title: "Ownership", accessory: {
-            WitnessStatusBadge(text: model.guardStatus(for: service.clusterID), health: model.guardHealth(for: service.clusterID))
-        }, content: {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 14) {
-                    ConsoleIconTile(symbol: "desktopcomputer", active: (lease?.remainingSeconds ?? 0) > 0, size: 46)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Current owner").font(.callout).foregroundStyle(.secondary)
-                        Text(model.guardOwner(for: service.clusterID)).font(.title2.weight(.semibold)).textSelection(.enabled)
-                    }
-                }
-                WitnessLeaseCode(lease: lease, leaseSeconds: Double(service.leaseSeconds), recovering: model.isRecovering)
-                if (lease?.remainingSeconds ?? 0) > 0 {
-                    Label("Ruru's recorded grant expiry. The client's own local deadline is authoritative and may differ.",
-                          systemImage: "info.circle")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("The term is the fencing token servers attach to their work; it only ever increases. The ring shows how long the current grant lasts without another renewal, and refills each time the owner renews.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Connect this service’s servers using its connection details. Any number of participants can compete; one holds ownership at a time.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-        })
-        ConsoleSection(title: "Known Servers", accessory: { Text("\(nodes.count) \(nodes.count == 1 ? "server" : "servers")") }, content: {
+        ServiceSelectionPanel(service: service).id(service.id)
+        ConsoleSection(title: service.kind == .swiftBot ? "All Macs" : "Servers", accessory: { Text("\(nodes.count)") }, content: {
             if nodes.isEmpty {
                 ConsoleEmptyState(symbol: "server.rack", title: "No servers observed yet", detail: "Compatible servers report their presence while active or in standby. Earlier clients appear after holding ownership.")
             } else {
                 VStack(spacing: 0) {
                     ForEach(nodes, id: \.self) { node in
+                        let paired = model.pairedNodes[service.clusterID]?.first { $0.nodeID == node }
+                        HStack {
                         Button { selectedNode = node } label: {
                             HStack(spacing: 14) {
                                 ConsoleIconTile(symbol: "desktopcomputer", size: 34)
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(model.nodeDisplayName(for: node, reportedName: model.reportedName(for: node, clusterID: service.clusterID), clusterID: service.clusterID))
                                         .font(.callout.weight(.semibold))
-                                    Text(node).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(paired == nil ? "No paired key" : "Paired").font(.caption).foregroundStyle(.secondary)
+                                    if screen.managed && node != screen.owner?.id {
+                                        Text(model.consoleNode(node, service).reason).font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 5) {
@@ -293,6 +347,10 @@ private struct WitnessGuardedServiceDetails: View {
                         }.buttonStyle(.plain)
                             .accessibilityLabel(serverAccessibilityLabel(node))
                             .accessibilityHint("Shows server details")
+                        if let paired {
+                            Button("Revoke…", role: .destructive) { revoking = paired }.padding(.trailing, 12)
+                        }
+                        }
                         if node != nodes.last { Divider().padding(.leading, 58) }
                     }
                 }.consoleRowGroup()
@@ -326,8 +384,8 @@ private struct WitnessGuardedServiceDetails: View {
                     Text("Earlier identities (\(grouped.earlier.count))").font(.callout).foregroundStyle(.secondary)
                 }
             }
-            preferredPrimaryRow
-            if let replacement = model.liveReplacementForPreferredPrimary(for: service.clusterID) {
+            if model.serviceControls[service.clusterID] == nil { preferredPrimaryRow }
+            if model.serviceControls[service.clusterID] == nil, let replacement = model.liveReplacementForPreferredPrimary(for: service.clusterID) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.orange).accessibilityHidden(true)
                     Text("The preferred primary is not reporting, but a server with the same name is under a newer ID.")
@@ -345,17 +403,53 @@ private struct WitnessGuardedServiceDetails: View {
             Text("Recent contact comes from authenticated server reports. Standby and active roles are reported by each server; current ownership comes from Ruru’s lease. Contact becomes stale after 45 seconds and does not prove failover readiness.")
                 .font(.caption).foregroundStyle(.secondary)
         })
-        ConsoleSection("Recent Activity") {
-            let items = model.activityFeed(clusterID: service.clusterID, limit: 10)
+        DisclosureGroup("Advanced") {
+            ConsoleSettingRow(title: "Resource sharing", subtitle: "Manage this service’s resources and websites.") {
+                Button("Manage Sharing…") {
+                    model.pendingCoordinationServiceID = service.id
+                    model.selectedPage = .coordination
+                }
+            }.consoleRowGroup()
+        }
+        ConsoleSection(title: "Recent Activity", accessory: {
+            Button("View All") { model.activityCluster = service.clusterID; model.selectedPage = .activity }.buttonStyle(.link)
+        }, content: {
+            let items = model.activityFeed(clusterID: service.clusterID, limit: 3)
             if items.isEmpty {
                 ConsoleEmptyState(symbol: "clock", title: "No activity yet", detail: "Ownership changes and server reports for this service appear here.")
             } else {
                 ActivityFeedList(items: items, showsService: false)
             }
+        })
+        .alert("Revoke this server?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+                                           presenting: revoking) { node in
+            Button("Revoke", role: .destructive) {
+                Task {
+                    do { try await model.revokeNode(clusterID: service.clusterID, nodeID: node.nodeID); removalError = nil }
+                    catch { self.removalError = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { node in
+            Text("\(node.name ?? node.nodeID) loses its paired key. Current permission lasts until expiry. Data already copied stays on that device."
+                 + (service.allowsSharedToken ? " While the shared service token is accepted, its holder can still act as this server; turn it off in Edit Service." : ""))
+        }
+        .sheet(isPresented: $pairing) {
+            VStack {
+                ScrollView { WitnessPairingPanel(service: service) }
+                HStack { Spacer(); Button("Done") { pairing = false }.keyboardShortcut(.defaultAction) }
+            }.padding(22).frame(width: 560, height: 480)
         }
         .sheet(isPresented: $connecting) { ConnectionDetailsSheet(clusterID: service.clusterID).environmentObject(model) }
         .sheet(isPresented: $choosingPrimary) { WitnessPreferredPrimarySheet(service: service).environmentObject(model) }
-        .sheet(isPresented: $renaming) { WitnessEditServiceSheet(service: service).environmentObject(model) }
+        .sheet(isPresented: $renaming, onDismiss: {
+            if removalRequested { removalRequested = false; confirmingRemoval = true }
+        }) {
+            WitnessEditServiceSheet(service: service) {
+                removalRequested = true
+                renaming = false
+            }.environmentObject(model)
+        }
         .confirmationDialog("Remove \(service.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button("Remove Service", role: .destructive) {
                 Task {
@@ -411,7 +505,7 @@ struct WitnessAddServiceSheet: View {
         self.symbol = symbol
     }
 
-    @State private var kind = GuardedService.Kind.custom
+    private let kind = GuardedService.Kind.custom
     @State private var leaseSeconds = GuardedService.defaultLeaseSeconds
     @State private var saving = false
     @State private var error: String?
@@ -431,7 +525,6 @@ struct WitnessAddServiceSheet: View {
                                          onPick: pickIcon, onClear: { iconPNG = nil }, onError: { iconError = $0 })
                 if let iconError { ConsoleIssue(title: "Icon could not be used", detail: iconError) }
                 TextField("Service name", text: $name, prompt: Text("e.g. Production Bot or Media Server"))
-                Picker("Application", selection: $kind) { ForEach(GuardedService.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 TextField("Cluster ID", text: $clusterID, prompt: Text("A unique ID used by this service’s servers"))
                 WitnessLeaseLengthPicker(seconds: $leaseSeconds)
                 Text("Use the same cluster ID on every participant in this service. Connection details will include a separate bearer token.")
@@ -449,9 +542,6 @@ struct WitnessAddServiceSheet: View {
                     }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid || saving || model.busy)
             }
-        }
-        .onChange(of: kind) { _, selectedKind in
-            leaseSeconds = GuardedService.defaultLeaseSeconds(for: selectedKind)
         }
         .padding(24).frame(width: 560).interactiveDismissDisabled(saving)
         .serviceIconDrop(onPick: pickIcon, onError: { iconError = $0 })
@@ -484,16 +574,31 @@ private struct WitnessEditServiceSheet: View {
     let service: GuardedService
     @State private var name: String
     @State private var leaseSeconds: Int
+    @State private var requireLeaseSessions: Bool
+    @State private var allowsSharedToken: Bool
+    @State private var protocols: [String: Bool] = [:]
     @State private var saving = false
     @State private var error: String?
     /// nil until the icon is edited; then `.some(nil)` means "use the default".
     @State private var editedIcon: Data??
     @State private var iconError: String?
-    init(service: GuardedService) {
+    let remove: () -> Void
+    init(service: GuardedService, remove: @escaping () -> Void) {
+        self.remove = remove
         self.service = service
         _name = State(initialValue: service.name)
         _leaseSeconds = State(initialValue: service.leaseSeconds)
+        _requireLeaseSessions = State(initialValue: service.requireLeaseSessions)
+        _allowsSharedToken = State(initialValue: service.allowsSharedToken)
     }
+
+    /// Servers seen in this run that still use the 0.2.0 lease protocol.
+    private var legacyServers: [String] {
+        protocols.filter { !$0.value }.keys.sorted().map {
+            model.nodeDisplayName(for: $0, reportedName: nil, clusterID: service.clusterID)
+        }
+    }
+    private var pairedCount: Int { (model.pairedNodes[service.clusterID] ?? []).count }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Edit Service").font(.title2.weight(.semibold))
@@ -505,15 +610,40 @@ private struct WitnessEditServiceSheet: View {
             WitnessLeaseLengthPicker(seconds: $leaseSeconds)
             Text("Shorter leases fail over faster; longer leases need fewer renewals. A new length applies from the owner’s next renewal, and after a restart Ruru waits for the longest lease it granted.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            Toggle(isOn: $requireLeaseSessions) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Require lease sessions")
+                    Text("Refuse servers using the older lease protocol, which cannot tell two copies of the same server apart.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if requireLeaseSessions, !legacyServers.isEmpty {
+                ConsoleIssue(title: "Some servers still use the older protocol",
+                             detail: legacyServers.joined(separator: ", ") + " will lose ownership and cannot take it until upgraded.")
+            }
+            Toggle(isOn: $allowsSharedToken) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Accept the shared service token")
+                    Text("Paired servers use their own tokens and never the shared one. Turn this off once every server is paired.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !allowsSharedToken, pairedCount == 0 {
+                ConsoleIssue(title: "No servers are paired", detail: "Every server of this service will be refused until it is paired.")
+            }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+                Button("Remove…", role: .destructive) { remove() }.disabled(saving || model.busy)
                 Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
                 Button("Save") {
                     saving = true
                     Task {
                         do {
-                            try await model.updateService(id: service.id, name: name, leaseSeconds: leaseSeconds)
+                            try await model.updateService(id: service.id, name: name, leaseSeconds: leaseSeconds,
+                                                          requireLeaseSessions: requireLeaseSessions,
+                                                          allowsSharedToken: allowsSharedToken)
                             if let editedIcon { model.setServiceIcon(editedIcon, for: service.id) }
                             dismiss()
                         }
@@ -524,6 +654,7 @@ private struct WitnessEditServiceSheet: View {
             }
         }.padding(24).frame(width: 460).interactiveDismissDisabled(saving)
             .serviceIconDrop(onPick: { editedIcon = .some($0.png); iconError = nil }, onError: { iconError = $0 })
+            .task { protocols = await model.leaseProtocols(clusterID: service.clusterID) }
     }
 
     private var displayedIcon: NSImage? {
@@ -534,13 +665,12 @@ private struct WitnessEditServiceSheet: View {
 
 @MainActor
 extension WitnessAppModel {
-    func guardOwner(for clusterID: String) -> String {
-        guard let lease = lease(for: clusterID), lease.remainingSeconds > 0 else { return "No active owner" }
-        return nodeDisplayName(for: lease.ownerNodeID, reportedName: lease.ownerNodeName, clusterID: clusterID)
-    }
     func guardStatus(for clusterID: String) -> String {
         if state != .running { return state.rawValue }
-        if isRecovering { return "Recovering" }
+        if serviceControls[clusterID]?.running == false {
+            return recovering(clusterID) || (lease(for: clusterID)?.remainingSeconds ?? 0) > 0 ? "Stopping" : "Stopped"
+        }
+        if recovering(clusterID) { return "Recovering" }
         return (lease(for: clusterID)?.remainingSeconds ?? 0) > 0 ? "Guarding" : "Waiting for owner"
     }
     /// Concise Overview status. Lease ownership, participant contact and
@@ -548,7 +678,8 @@ extension WitnessAppModel {
     /// reported as "Owned", never as healthy.
     func overviewStatus(for clusterID: String) -> (text: String, health: WitnessHealth) {
         if state != .running { return (state == .stopped ? "Authority stopped" : state.rawValue, serviceHealth) }
-        if isRecovering { return ("Recovering", .warning) }
+        if serviceControls[clusterID]?.running == false { return (guardStatus(for: clusterID), .inactive) }
+        if recovering(clusterID) { return ("Recovering", .warning) }
         guard (lease(for: clusterID)?.remainingSeconds ?? 0) > 0, let owner = lease(for: clusterID)?.ownerNodeID else {
             return ("Unowned", .inactive)
         }
@@ -567,7 +698,9 @@ extension WitnessAppModel {
         return ("Owned", .inactive)
     }
     func guardHealth(for clusterID: String) -> WitnessHealth {
-        if state != .running || isRecovering { return serviceHealth }
+        if state != .running { return serviceHealth }
+        if serviceControls[clusterID]?.running == false { return .inactive }
+        if recovering(clusterID) { return .warning }
         return (lease(for: clusterID)?.remainingSeconds ?? 0) > 0 ? .healthy : .inactive
     }
 }
@@ -759,9 +892,11 @@ struct WitnessPairingPanel: View {
     }
 
     var body: some View {
-        ConsoleSection(title: "Pair a Server", accessory: { Text("Single use") }, content: {
+        ConsoleSection(title: service.kind == .swiftBot ? "Pair a Mac" : "Pair a Server", accessory: { Text("Single use") }, content: {
             VStack(alignment: .leading, spacing: 14) {
-                if let code {
+                if !model.pairingRequests(for: service.clusterID).isEmpty {
+                    Text("Compare these digits directly on the requesting device.").font(.callout)
+                } else if let code {
                     WitnessPairingCodeView(code: code) { Task { await model.cancelPairingCode(code.code) } }
                     if let invite = inviteText(for: code) {
                         HStack(spacing: 10) {
@@ -799,7 +934,7 @@ struct WitnessPairingPanel: View {
                 }
                 if let error { ConsoleIssue(title: "Pairing code unavailable", detail: error) }
                 WitnessPairingRequestList(service: service)
-                Text("The server’s software must support Ruru pairing codes (RuruClient’s RuruPairing, or POST /v1/pair). Otherwise, use the details above.")
+                Text("If your app doesn’t support pairing codes, use More → Connection Details.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         })
@@ -842,50 +977,20 @@ struct WitnessPairingCodeView: View {
 
 /// Servers paired with their own credential. Revoking one cuts off only that
 /// server; it must pair again to return.
-struct WitnessPairedServerList: View {
-    @EnvironmentObject private var model: WitnessAppModel
-    let service: GuardedService
-    @State private var error: String?
-    @State private var revoking: WitnessNodeToken?
-
-    var body: some View {
-        let nodes = model.pairedNodes[service.clusterID] ?? []
-        VStack(spacing: 0) {
-            ForEach(nodes, id: \.nodeID) { node in
-                HStack(spacing: 12) {
-                    ConsoleIconTile(symbol: "desktopcomputer", size: 34)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(node.name ?? "Unnamed server").font(.callout.weight(.semibold))
-                        Text(node.nodeID).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    Button("Revoke…", role: .destructive) { revoking = node }.buttonStyle(.bordered)
-                }.padding(12)
-                if node.nodeID != nodes.last?.nodeID { Divider().padding(.leading, 58) }
-            }
-        }.consoleRowGroup()
-        if let error { ConsoleIssue(title: "Server could not be revoked", detail: error) }
-        Color.clear.frame(height: 0).alert("Revoke this server?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
-                                           presenting: revoking) { node in
-            Button("Revoke", role: .destructive) {
-                Task {
-                    do { try await model.revokeNode(clusterID: service.clusterID, nodeID: node.nodeID); error = nil }
-                    catch { self.error = error.localizedDescription }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { node in
-            Text("\(node.name ?? node.nodeID) will stop working immediately and must be paired again.")
-        }
-    }
-}
-
 /// Servers waiting for approval. Approving releases this service's endpoint
 /// details and bearer token to that server once.
 struct WitnessPairingRequestList: View {
     @EnvironmentObject private var model: WitnessAppModel
     let service: GuardedService
     @State private var error: String?
+    @State private var replacing: PairingDesk.Request?
+
+    private func approve(_ request: PairingDesk.Request, replacing: Bool) {
+        Task {
+            do { try await model.approvePairing(request, replacing: replacing); error = nil }
+            catch { self.error = error.localizedDescription }
+        }
+    }
 
     var body: some View {
         let requests = model.pairingRequests(for: service.clusterID)
@@ -894,19 +999,28 @@ struct WitnessPairingRequestList: View {
                 ForEach(requests) { request in
                     HStack(spacing: 12) {
                         ConsoleIconTile(symbol: "desktopcomputer", size: 34)
+                        let existing = model.pairedNode(replacedBy: request)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text((request.nodeName ?? "Unnamed server") + " wants to pair").font(.callout.weight(.semibold))
-                            Text(request.nodeID + " · " + (request.age < 60 ? "just now" : "\(Int(request.age / 60)) min ago"))
-                                .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                            // The node ID is what the token is bound to; the name is only what the server reported.
+                            if request.transferKey != nil {
+                                Text("Includes access to encrypted configuration and bot credentials").foregroundStyle(.orange).font(.caption)
+                            }
+                            Text("Verify " + request.verification).font(.headline.monospaced())
+                            Text(request.nodeID).font(.system(.callout, design: .monospaced).weight(.semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            Text("Reports itself as “" + (request.nodeName ?? "unnamed") + "” · " + (request.age < 60 ? "just now" : "\(Int(request.age / 60)) min ago"))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if let existing {
+                                Label("Replaces paired server " + (existing.name ?? existing.nodeID), systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
                         }
                         Spacer(minLength: 8)
                         Button("Reject") { Task { await model.rejectPairing(request) } }.buttonStyle(.bordered)
-                        Button("Approve") {
-                            Task {
-                                do { try await model.approvePairing(request); error = nil }
-                                catch { self.error = error.localizedDescription }
-                            }
-                        }.buttonStyle(.borderedProminent)
+                        if existing != nil {
+                            Button("Replace…", role: .destructive) { replacing = request }.buttonStyle(.bordered)
+                        } else {
+                            Button(request.transferKey == nil ? "Approve" : "Approve Sync") { approve(request, replacing: false) }.buttonStyle(.borderedProminent)
+                        }
                     }.padding(12)
                     if request.id != requests.last?.id { Divider().padding(.leading, 58) }
                 }
@@ -915,5 +1029,162 @@ struct WitnessPairingRequestList: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         if let error { ConsoleIssue(title: "Request could not be approved", detail: error) }
+        Color.clear.frame(height: 0).alert("Replace the paired server?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
+                                           presenting: replacing) { request in
+            Button("Replace", role: .destructive) { approve(request, replacing: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text("The server already paired as \(request.nodeID) loses its token immediately. Only continue if you are re-pairing that same server.")
+        }
+    }
+}
+
+private struct ServiceSelectionPanel: View {
+    @EnvironmentObject private var model: WitnessAppModel
+    let service: GuardedService
+    @State private var draft: ServiceControl?
+    @State private var confirming = false
+    @State private var target: String?
+    @State private var expectedRevision = ""
+    private var screen: ConsoleService { model.serviceScreen(service, summaryRevision: "") }
+    @State private var message: String?
+    private var cluster: String { service.clusterID }
+    private var saved: ServiceControl? { model.serviceControls[cluster] }
+    private var nodes: [String] { (model.pairedNodes[cluster] ?? []).map(\.nodeID) }
+    private var owner: String? {
+        guard let lease = model.lease(for: cluster), lease.remainingSeconds > 0 else { return nil }
+        return lease.ownerNodeID
+    }
+
+    private func name(_ node: String) -> String {
+        model.nodeDisplayName(for: node, reportedName: model.reportedName(for: node, clusterID: cluster), clusterID: cluster)
+    }
+
+    private func edit() {
+        var value = saved ?? ServiceControl(automaticFailover: false)
+        value.priority = value.priority.filter(nodes.contains) + nodes.filter { !value.priority.contains($0) }
+        value.maintenance.formIntersection(nodes)
+        draft = value
+    }
+
+    var body: some View {
+        ConsoleSection(title: "Failover", accessory: {
+            if let saved {
+                Button(saved.running ? "Stop Service…" : "Start Service…") { expectedRevision = screen.rev; confirming = true }
+                    .disabled(model.busy || draft != nil)
+            }
+        }, content: {
+            VStack(alignment: .leading, spacing: 12) {
+                if let saved {
+                    Text("Priority · " + saved.priority.map(name).joined(separator: " → ")).font(.headline)
+                    Text("Automatic failover \(saved.automaticFailover ? "on" : "off") · Automatic return \(saved.automaticFailback ? "on" : "off")")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text("Compatible clients currently compete for ownership. Pair every instance, require lease sessions and turn off the shared token in Edit before enabling Ruru selection.")
+                }
+                HStack {
+                    Button(saved == nil ? "Set Up Failover…" : "Edit Priority & Policy…") { message = nil; edit() }
+                        .disabled(nodes.isEmpty || !service.requireLeaseSessions || service.allowsSharedToken)
+                    if let saved, saved.running, screen.available, screen.owner != nil {
+                        let candidates = saved.priority.filter { $0 != owner && model.consoleNode($0, service).ready }
+                        if let first = candidates.first {
+                            if candidates.count == 1 {
+                                Button("Switch to \(name(first))…") { expectedRevision = screen.rev; target = first }
+                            } else {
+                                Menu("Switch to…") {
+                                    ForEach(candidates, id: \.self) { id in
+                                        Button(name(id)) { expectedRevision = screen.rev; target = id }
+                                    }
+                                }.fixedSize()
+                            }
+                        }
+                    }
+                }
+                if let message { Text(message).font(.callout).textSelection(.enabled) }
+            }
+        })
+        .sheet(isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Failover · " + service.name).font(.title2.bold())
+                                    if let value = draft {
+                    ForEach(value.priority, id: \.self) { node in
+                        let ready = model.candidateStatus[cluster]?[node]
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(name(node)).font(.headline).lineLimit(1).help(node)
+                                Text(!nodes.contains(node) ? "Revoked" : value.maintenance.contains(node) ? "Maintenance" :
+                                    ready == nil ? "No recent report" : ready == true ? "Reports ready" : "Connected · Waiting")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if let i = value.priority.firstIndex(of: node) {
+                                Button("Move up", systemImage: "arrow.up") { draft?.priority.swapAt(i, i - 1) }
+                                    .labelStyle(.iconOnly).disabled(i == 0)
+                                Button("Move down", systemImage: "arrow.down") { draft?.priority.swapAt(i, i + 1) }
+                                    .labelStyle(.iconOnly).disabled(i + 1 == value.priority.count)
+                                Toggle("Maintenance", isOn: Binding(get: { value.maintenance.contains(node) }, set: {
+                                    if $0 { draft?.maintenance.insert(node) } else { draft?.maintenance.remove(node) }
+                                }))
+                            } else if value.running && ready == true && nodes.contains(node) && !value.maintenance.contains(node) {
+                                Button("Switch here…") { target = node }
+                            }
+                        }
+                    }
+                }
+                if let value = draft {
+                    Toggle("Automatically take over if the owner expires", isOn: Binding(get: { value.automaticFailover }, set: { draft?.automaticFailover = $0 }))
+                    Toggle("Return to the first instance when stable", isOn: Binding(get: { value.automaticFailback }, set: { draft?.automaticFailback = $0 }))
+                    Text("Changing the order leaves the current owner in place. Maintenance blocks renewals, including for the active device. Enabling selection ends legacy acquisition.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Cancel") { draft = nil }
+                        Button(saved == nil ? "Enable Ruru Selection" : "Save Priority & Policy") { save(value) }
+                            .disabled(model.busy || nodes.isEmpty)
+                    }
+
+                }
+                    if let message { Text(message).foregroundStyle(.orange) }
+                }.padding(24)
+            }.frame(width: 520, height: 440)
+        }
+        .confirmationDialog(saved?.running == true ? "Stop this service on all Macs?" : "Start this service?", isPresented: $confirming) {
+            if var value = saved {
+                Button(value.running ? "Stop All Instances" : "Start Service", role: value.running ? .destructive : nil) {
+                    guard expectedRevision == screen.rev && (value.running || (screen.available && screen.remaining == 0)) else { message = "Service changed. Review it and try again."; return }
+                    value.running.toggle()
+                    save(value)
+                }
+            }
+        }
+        .confirmationDialog("Switch from \(screen.owner?.name ?? "current device") to \(target.map(name) ?? "standby")?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), presenting: target) { node in
+            Button("Switch to \(name(node))") {
+                guard let saved, screen.available, expectedRevision == screen.rev, model.consoleNode(node, service).ready else {
+                    message = "Ownership or readiness changed. Review the current devices."
+                    return
+                }
+                Task {
+                    do {
+                        try await model.transfer(cluster, to: node, revision: saved.revision)
+                        message = nil
+                    } catch { message = error.localizedDescription }
+                }
+            }
+        }
+    }
+
+    private func save(_ value: ServiceControl) {
+        let operation = UUID()
+        Task {
+            do {
+                if let saved, saved.revision != value.revision {
+                    message = "The policy changed. Current order is " + saved.priority.map(name).joined(separator: " → ") + ". Cancel and reopen to edit the new order."
+                    return
+                }
+                try await model.changeControl(value, service: service, operation: operation)
+                draft = nil
+                message = nil
+            } catch { message = error.localizedDescription }
+        }
     }
 }

@@ -4,7 +4,7 @@ info:
   version: "1"
   description: >
     Exclusive ownership leases for services that run on several servers.
-    Every request uses the service's own bearer token. Terms only increase and
+    Service calls use a service or installation bearer token. Terms only increase and
     are fencing tokens; see Documentation/INTEGRATIONS.md for the client rules.
     The resource catalogue (/v1/coordination/*) is described in COORDINATION_API.md.
 servers:
@@ -104,8 +104,8 @@ paths:
         "200": { $ref: "#/components/responses/Grant" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "409": { description: "ownership_held — another server owns the service", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "forbidden_node (token bound to another node, or shared token naming a paired node) or lease_session_required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "ownership_held — another server or another lease session owns the service", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { description: "authority_recovering or authority_unavailable — retry with backoff", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/lease/renew:
     post:
@@ -182,6 +182,103 @@ paths:
                   clusterID: { type: string }
                   preferredPrimaryNodeID: { type: [string, "null"] }
                   preferenceRevision: { type: integer, format: int64 }
+  /v1/service/candidate:
+    post:
+      summary: Report this paired installation's readiness and obtain a selection
+      description: The serviceControl v1 selection grants no permission to run. Use the same process instanceID to acquire.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [instanceID, ready]
+              properties:
+                instanceID: { type: string, minLength: 16 }
+                ready: { type: boolean }
+      responses:
+        "200":
+          description: A decision for managed services or JSON null for legacy services
+          content:
+            application/json:
+              schema:
+                type: [object, "null"]
+                required: [running, revision, automaticFailback]
+                properties:
+                  running: { type: boolean }
+                  revision: { type: integer, format: int64 }
+                  selectedNodeID: { type: string }
+                  transferTo: { type: string }
+                  automaticFailback: { type: boolean }
+        "400": { description: Invalid readiness report }
+        "401": { description: Invalid credential }
+        "403": { description: Installation pairing required }
+  /v1/service/departure:
+    post:
+      summary: Reserve a ready successor before draining the current owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [leaseID]
+              properties:
+                leaseID: { type: string }
+      responses:
+        "200":
+          description: Selected successor node ID. The current grant still exists.
+          content: { application/json: { schema: { type: string } } }
+        "409": { description: Current session could not reserve a successor }
+  /v1/service/relay:
+    post:
+      summary: Exchange encrypted checkpoints between approved installations
+      description: encryptedRelay v1. Only a live owner may publish. Only the named recipient may read and acknowledge. Data fields use base64.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [directory, put, get, acknowledge, cancel] }
+                leaseID: { type: string, description: Required for the owner }
+                recipient: { type: string }
+                term: { type: integer, format: int64, description: Required except for directory }
+                transferID: { type: string, format: uuid }
+                offset: { type: integer, minimum: 0 }
+                total: { type: integer, minimum: 28, maximum: 2097152 }
+                data: { type: string, contentEncoding: base64, description: Up to 2048 bytes before encoding }
+      responses:
+        "200":
+          description: Owner and current term with action-specific data
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [owner, term]
+                properties:
+                  owner: { type: string }
+                  term: { type: integer, format: int64 }
+                  keys: { type: object, additionalProperties: { type: string, contentEncoding: base64 } }
+                  receipts: { type: object, additionalProperties: { type: string, format: uuid } }
+                  transferID: { type: string, format: uuid }
+                  offset: { type: integer }
+                  total: { type: integer }
+                  data: { type: string, contentEncoding: base64 }
+        "400": { description: Invalid chunk or destination }
+        "401": { description: Invalid credential }
+        "403": { description: Missing approval or current lease session }
+        "409": { description: Transfer unavailable or changed }
+        "429": { description: Relay capacity reached }
+  /v1/monitor/check-in:
+    post:
+      summary: Report contact for one enabled heartbeat monitor
+      description: Use the monitor-specific bearer credential. The request grants no service permissions.
+      responses:
+        "200": { description: Check-in recorded }
+        "401": { description: Check-in refused }
   /v1/pair:
     post:
       summary: Exchange a one-time pairing code for a pending request (no bearer token)
@@ -196,10 +293,12 @@ paths:
                 code: { type: string, description: "As shown in Ruru, e.g. 7KQ4-M2XP; case, spaces and dashes are ignored" }
                 nodeID: { type: string, maxLength: 128 }
                 nodeName: { type: string }
+                proposedService: { type: string, description: Only for new-service invitations }
+                transferKey: { type: string, contentEncoding: base64, description: 32-byte public key }
       responses:
         "202":
           description: Waiting for the operator to approve in Ruru
-          content: { application/json: { schema: { type: object, properties: { pairingID: { type: string }, status: { const: pending }, retryAfter: { type: number } } } } }
+          content: { application/json: { schema: { type: object, properties: { pairingID: { type: string }, createsService: { type: boolean }, transferKeyAccepted: { type: boolean }, status: { const: pending }, retryAfter: { type: number } } } } }
         "404": { description: "invalid_code — wrong, used or expired" }
         "429": { description: "too_many_attempts — wait a minute" }
   /v1/pair/status:
@@ -246,6 +345,8 @@ components:
               nodeID: { type: string, maxLength: 128, description: "Stable across restarts" }
               nodeName: { type: string, description: "Optional display name" }
               term: { type: integer, format: int64, minimum: 0, description: "Highest term seen (acquire) or the granted term (renew/release)" }
+              instanceID: { type: string, pattern: "^[0-9A-Za-z_-]{16,128}$", description: "Since 0.2.1. Random per client process; send together with leaseID" }
+              leaseID: { type: string, pattern: "^[0-9A-Za-z_-]{32,128}$", description: "Since 0.2.1. Client-generated secret for one logical acquire; reused by its retries, renewals and release. Session leases match only the same node, instance, secret and term" }
   responses:
     Grant:
       description: Ownership granted or extended
@@ -258,6 +359,7 @@ components:
               ownerNodeID: { type: string, description: "Only own the lease if this is your nodeID" }
               term: { type: integer, format: int64, description: "Fencing token" }
               expiresInSeconds: { type: number, maximum: 300, description: "Positive granted remaining duration; acquire retries do not extend it, and shorter renewals retain earlier permission. Measure from request send time with a stopping margin." }
+              leaseSessions: { type: boolean, description: "Since 0.2.1. true when the grant is bound to the request's lease session" }
     Error:
       description: Error
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }

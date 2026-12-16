@@ -1,0 +1,131 @@
+import Darwin
+import Foundation
+import WitnessKit
+import XCTest
+
+/// Deterministic, fast (sub-second) regressions distilled from the chaos
+/// campaign. Candidates for WitnessKitTests in CI.
+final class ChaosRegressionTests: XCTestCase {
+    final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Double
+        init(_ value: Double = 1000) { self.value = value }
+        func now() -> Double { lock.lock(); defer { lock.unlock() }; return value }
+        func advance(_ seconds: Double) { lock.lock(); value += seconds; lock.unlock() }
+    }
+
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("RuruChaosRegression-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func grant(_ reply: LeaseReply) -> LeaseGrant? {
+        reply.status == 200 ? try? JSONDecoder().decode(LeaseGrant.self, from: reply.body) : nil
+    }
+
+    private func req(_ node: String, _ term: Int64 = 0) -> LeaseRequest { LeaseRequest(clusterID: "bot", nodeID: node, term: term) }
+
+    /// A second process with the same nodeID receives the live grant and term.
+    /// Fencing by term cannot separate the two; node identity must be unique.
+    func testDuplicateIdentitySharesTheLiveGrantAndTerm() async throws {
+        let clock = Clock()
+        let store = try LeaseStore(databaseURL: try folder().appendingPathComponent("leases.duckdb"), clock: clock.now)
+        let r1 = await store.apply(.acquire, request: req("A"), leaseDuration: 10)
+        let first = try XCTUnwrap(grant(r1))
+        clock.advance(3)
+        let r2 = await store.apply(.acquire, request: req("A"), leaseDuration: 10)
+        let second = try XCTUnwrap(grant(r2))
+        XCTAssertEqual(second.term, first.term)
+        XCTAssertEqual(second.expiresInSeconds, 7, accuracy: 1e-9)
+        // Both "instances" can keep renewing the one lease indefinitely.
+        for _ in 0..<5 {
+            clock.advance(3)
+            let renewed = await store.apply(.renew, request: req("A", first.term), leaseDuration: 10)
+            XCTAssertNotNil(grant(renewed))
+        }
+        let other = await store.apply(.acquire, request: req("B"), leaseDuration: 10)
+        XCTAssertEqual(other.status, 409)
+    }
+
+    /// An owner whose responses are lost but whose requests arrive keeps
+    /// re-creating fresh grants it never learns about. Polling at least as
+    /// fast as the standby, it captures every expiry first: the standby starves.
+    func testOneWayResponseLossCanStarveAHealthyStandby() async throws {
+        let clock = Clock(0)
+        let store = try LeaseStore(databaseURL: try folder().appendingPathComponent("leases.duckdb"), clock: clock.now)
+        var phantomTerms = Set<Int64>()
+        var standbyGrants = 0
+        // A polls acquire on whole seconds (all responses lost, so it keeps
+        // sending its last known term 0); B polls on half seconds.
+        for tick in 0..<240 {
+            if tick.isMultiple(of: 2) {
+                let reply = await store.apply(.acquire, request: req("A"), leaseDuration: 10)
+                if let g = grant(reply) { phantomTerms.insert(g.term) }
+            } else {
+                let reply = await store.apply(.acquire, request: req("B"), leaseDuration: 10)
+                if grant(reply) != nil { standbyGrants += 1 }
+            }
+            clock.advance(0.5)
+        }
+        XCTAssertEqual(standbyGrants, 0, "standby acquired")
+        XCTAssertGreaterThanOrEqual(phantomTerms.count, 11, "unacknowledged owner re-captured each expiry")
+    }
+
+    /// Unauthenticated idle connections occupy the 32-connection admission
+    /// budget; a legitimate renewal is refused while they are held.
+    func testIdleConnectionsExhaustAdmissionForLegitimateRenewals() async throws {
+        let store = try LeaseStore(databaseURL: try folder().appendingPathComponent("leases.duckdb"))
+        let token = String(repeating: "regression-", count: 4)
+        let server = try WitnessHTTPServer(store: store, services: [WitnessServiceCredential(clusterID: "bot", token: token, leaseSeconds: 10)])
+        let port = try await server.start(port: 0)
+        defer { Task { await server.stop() } }
+        let acquire = Data("POST /v1/lease/acquire HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nContent-Length: 41\r\n\r\n{\"clusterID\":\"bot\",\"nodeID\":\"A\",\"term\":0}".utf8)
+        XCTAssertEqual(directHTTP(port, acquire).status, 200)
+        var idle: [Int32] = []
+        for _ in 0..<32 {
+            let fd = Sock.connectLoopback(port)
+            Sock.writeAll(fd, Data("GET /health HTTP/1.1\r\n".utf8))
+            idle.append(fd)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let refused = directHTTP(port, acquire, timeout: 2)
+        XCTAssertLessThan(refused.status, 0, "legitimate request admitted despite 32 idle connections")
+        for fd in idle { Darwin.close(fd) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(directHTTP(port, acquire).status, 200)
+    }
+
+    /// Revoking the owner's node token stops new grants immediately, but its
+    /// outstanding lease still blocks the standby until expiry (it is never
+    /// shortened), and the standby then gets a strictly higher term.
+    func testRevocationNeverGrantsAgainAndStandbyWaitsForExpiry() async throws {
+        let clock = Clock()
+        let store = try LeaseStore(databaseURL: try folder().appendingPathComponent("leases.duckdb"), clock: clock.now)
+        let shared = String(repeating: "shared-", count: 6)
+        let tokenA = String(repeating: "node-a-", count: 6), tokenB = String(repeating: "node-b-", count: 6)
+        let both = WitnessServiceCredential(clusterID: "bot", token: shared, nodeTokens: [.init(nodeID: "A", token: tokenA), .init(nodeID: "B", token: tokenB)], leaseSeconds: 10)
+        let server = try WitnessHTTPServer(store: store, services: [both])
+        let port = try await server.start(port: 0)
+        defer { Task { await server.stop() } }
+        func lease(_ action: String, _ node: String, _ term: Int64, _ token: String) -> (Int, Int64?) {
+            let body = #"{"clusterID":"bot","nodeID":"\#(node)","term":\#(term)}"#
+            let r = directHTTP(port, Data("POST /v1/lease/\(action) HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8))
+            return (r.status, grantTerm(r.body))
+        }
+        let (s1, t1) = lease("acquire", "A", 0, tokenA)
+        XCTAssertEqual(s1, 200)
+        try await server.configureServices([WitnessServiceCredential(clusterID: "bot", token: shared, nodeTokens: [.init(nodeID: "B", token: tokenB)], leaseSeconds: 10)])
+        XCTAssertEqual(lease("renew", "A", t1!, tokenA).0, 401)
+        XCTAssertEqual(lease("acquire", "A", 0, tokenA).0, 401)
+        XCTAssertEqual(lease("acquire", "B", 0, tokenB).0, 409)
+        clock.advance(10.01)
+        let (s2, t2) = lease("acquire", "B", 0, tokenB)
+        XCTAssertEqual(s2, 200)
+        XCTAssertGreaterThan(t2!, t1!)
+        // The shared service token still speaks for any node, including the revoked one.
+        clock.advance(10.01)
+        XCTAssertEqual(lease("acquire", "A", 0, shared).0, 200, "shared token can still act as a revoked node")
+    }
+}

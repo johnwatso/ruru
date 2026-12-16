@@ -40,7 +40,8 @@ struct DuckDBDatabase: Sendable {
 
     static func createSchema(_ connection: Connection) throws {
         _ = try connection.query("""
-            CREATE TABLE leases (cluster VARCHAR PRIMARY KEY, owner VARCHAR NOT NULL, term BIGINT NOT NULL, expires DOUBLE NOT NULL, duration DOUBLE NOT NULL DEFAULT 30);
+            CREATE TABLE leases (cluster VARCHAR PRIMARY KEY, owner VARCHAR NOT NULL, term BIGINT NOT NULL, expires DOUBLE NOT NULL, duration DOUBLE NOT NULL DEFAULT 30, instance VARCHAR NOT NULL DEFAULT '', lease_hash VARCHAR NOT NULL DEFAULT '');
+            CREATE TABLE authority_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);
             CREATE TABLE events (id BIGINT PRIMARY KEY, time DOUBLE NOT NULL, action VARCHAR NOT NULL, cluster VARCHAR NOT NULL, node VARCHAR NOT NULL, term BIGINT NOT NULL);
             CREATE TABLE node_names (cluster VARCHAR NOT NULL, node VARCHAR NOT NULL, name VARCHAR NOT NULL, PRIMARY KEY (cluster, node));
             CREATE TABLE participant_events (id BIGINT PRIMARY KEY, time DOUBLE NOT NULL, kind VARCHAR NOT NULL, cluster VARCHAR NOT NULL, node VARCHAR NOT NULL, node_name VARCHAR NOT NULL, detail VARCHAR NOT NULL);

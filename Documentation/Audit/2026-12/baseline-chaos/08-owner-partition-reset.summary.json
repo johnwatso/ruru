@@ -1,0 +1,68 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 2,
+  "durationS" : 31.430481540999999,
+  "effects" : 467,
+  "effectsAfterDeadline" : 0,
+  "failoverS" : 8.9988578750000006,
+  "fencedAccepted" : 467,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 10,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 1.5643388330000001,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 1.5643388330000001,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 1,
+  "participantIntervals" : 2,
+  "renewClientLatency" : {
+    "maxms" : 52.897666999999998,
+    "n" : 8,
+    "p50ms" : 41.005499999999998,
+    "p95ms" : 52.897666999999998,
+    "p99ms" : 52.897666999999998
+  },
+  "renewFailures" : 7,
+  "renewServerLatency" : {
+    "maxms" : 52.292749999999998,
+    "n" : 8,
+    "p50ms" : 40.244790999999999,
+    "p95ms" : 52.292749999999998,
+    "p99ms" : 52.292749999999998
+  },
+  "renewTotal" : 15,
+  "safetyHolds" : true,
+  "scenario" : "08-owner-partition-reset",
+  "seed" : 1,
+  "statusCounts" : {
+    "acquire:200" : 2,
+    "acquire:409" : 21,
+    "acquire:request_reset" : 10,
+    "renew:200" : 8,
+    "renew:request_reset" : 7
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 29.630587083000002
+}

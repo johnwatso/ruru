@@ -93,6 +93,27 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(actual7, 43 + LeaseRestore.termMargin)
     }
 
+    /// FO-11: when the live database is lost, restore must still start above
+    /// every term ever granted, as the high-water record knows, not only above
+    /// the (older) backup.
+    func testRestoreStartsAboveTheHighWaterRecordWhenTheDatabaseIsLost() async throws {
+        let url = try folder().appendingPathComponent("Authority/leases.duckdb"), clock = TestClock(0)
+        var store: LeaseStore? = try LeaseStore(databaseURL: url, clock: clock.now)
+        var last = try term(await store!.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "home", term: 0)))
+        let backup = try await store!.makeSnapshot()
+        for index in 0..<5 {
+            clock.advance(31)
+            last = try term(await store!.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "n\(index)", term: last + 100)))
+        }
+        store = nil
+        let recorded = try XCTUnwrap(try LeaseHighWaterFile(databaseURL: url).load()?.clusters["bot"]?.term)
+        XCTAssertEqual(recorded, last)
+        XCTAssertGreaterThan(recorded, 400)
+        for path in [url, url.appendingPathExtension("wal")] { try? FileManager.default.removeItem(at: path) }
+        let result = try LeaseRestore.restore(databaseURL: url, snapshot: backup)
+        XCTAssertEqual(result.terms["bot"], recorded + LeaseRestore.termMargin)
+    }
+
     func testDamagedOrForeignSnapshotsChangeNothing() async throws {
         let url = try folder().appendingPathComponent("leases.duckdb")
         var store: LeaseStore? = try LeaseStore(databaseURL: url, clock: TestClock(0).now)

@@ -20,10 +20,14 @@ final class DuckDBStorageTests: XCTestCase {
         }
         original = nil
         let restarted = try LeaseStore(databaseURL: url, clock: clock.now)
-        for cluster in ["bot", "worker", "archive", "new-service"] {
+        for cluster in ["bot", "worker", "archive"] {
             let blocked = await restarted.apply(.acquire, request: LeaseRequest(clusterID: cluster, nodeID: "replacement", term: 0))
             XCTAssertEqual(blocked.status, 503)
         }
+        // The high-water record proves nothing was ever granted for a service it
+        // does not list, so that service needs no quarantine (FO-07).
+        let fresh = await restarted.apply(.acquire, request: LeaseRequest(clusterID: "new-service", nodeID: "replacement", term: 0))
+        XCTAssertEqual(fresh.status, 200)
         clock.advance(31)
         for (cluster, expected) in [("bot", Int64(12)), ("worker", Int64(52)), ("archive", Int64(92))] {
             let granted = await restarted.apply(.acquire, request: LeaseRequest(clusterID: cluster, nodeID: "replacement", term: 0))

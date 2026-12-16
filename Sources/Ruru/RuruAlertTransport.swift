@@ -2,7 +2,7 @@ import Foundation
 import RuruAlerting
 
 /// Connects the alert engine's dispatcher to Ruru's existing macOS, Discord and
-/// Notify! delivery. Credentials are read at send time, so a webhook replaced in
+/// ntfy delivery. Credentials are read at send time, so a webhook replaced in
 /// Settings applies immediately and no secret is held by the alert engine.
 struct RuruAlertTransport: AlertTransport {
     let delivery: RuruAlertDelivery

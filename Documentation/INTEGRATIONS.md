@@ -9,6 +9,45 @@ protocol is SwiftBot-specific.
 Lease guarding controls exclusive work; participant reports independently show
 recent contact, including servers in standby.
 
+## Managed services and outbound synchronisation (unreleased)
+
+Use [the native setup guide](MANAGED_SERVICES.md) for a SwiftBot walkthrough.
+These are optional, application-neutral capabilities. Probe `describe()` for
+`serviceControl`, `encryptedRelay` and `leaseSessions` v1. Discovery says
+what the authority implements. Only the operator can enable managed selection.
+Keep the existing lease routes and their session fields unchanged.
+
+1. Call `RuruPairing.request` with the stable installation ID. For a creation
+   invitation supply `proposedService`. Omit it for a join. For sync, provide
+   the public key of a persistent `RuruTransferIdentity`. Compare the eight
+   displayed hex digits on both devices. Never send the private seed. A
+   pending request confers no access. Save the approved credential in Keychain.
+2. Report contact and operational health independently. Only a candidate
+   intending to run calls `reportCandidate(ready:)`. Use the same client
+   throughout a process. Refresh every 15 seconds and withdraw on shutdown.
+   The authority forgets readiness after 45 seconds. Treat JSON null as legacy
+   policy. A managed client with missing policy, configuration or readiness
+   waits. It cannot elect itself or revert to independent execution.
+3. Acquire only when Running and selected. Refresh selection separately from
+   renewal. A transfer target prepares while the owner retains its lease. An
+   owner quitting can reserve a destination with `planDeparture(lease:)`.
+   Freeze writes, drain, confirm the final receipt and recheck the decision.
+   Stop output before releasing. Always enforce the local monotonic deadline
+   even during sync or a failed renewal. Never use a receipt as a lease.
+4. Read `relayDirectory(lease:)` and check the term, owner and approved keys.
+   Only the session owner may `publish`. The destination calls `receive`,
+   validates the payload, saves it durably and calls `acknowledge`. Use
+   `cancelTransfer` to discard a pending transfer. A changed owner, key or
+   term requires a fresh directory and a fresh checkpoint. Key distribution
+   trusts the approving Ruru authority. Applications decide which secrets to
+   replicate and how to validate, order and apply their own state.
+5. For a task that only checks in, provision a Heartbeat monitor and call
+   `RuruHeartbeat.checkIn(endpoint:token:)` with its dedicated credential.
+   Never pass a service or installation token to this endpoint.
+
+See [the wire reference](openapi.yaml) and [Swift examples](../Clients/RuruClient/README.md).
+The legacy preferred-primary hint below applies to unmanaged clients.
+
 ## Operational status (v1)
 
 `operationalStatus` is a separate, feature-detected diagnostic capability for a
@@ -82,9 +121,13 @@ replaced. Two cases:
   minutes, so a lost response can be retried and returns the same new token.
 - **Shared service token.** An operator rotates the service key in Ruru's
   Connection Details and picks how long the old key stays valid (15 minutes,
-  1 hour or 24 hours). During that time the old token still works and calling
-  rotate returns the new one. Without a pending rotation it returns 409
-  `no_rotation_pending`; a caller can never mint a token on its own.
+  1 hour, 24 hours, or no grace when the key leaked). During that time the old
+  token still works and calling rotate returns the new one; anyone holding the
+  old token can do so, which is why a leaked key needs no grace. Without a
+  pending rotation it returns 409 `no_rotation_pending`; a caller can never
+  mint a token on its own. The shared token cannot act as a paired node
+  (`403 forbidden_node`), and an operator can turn it off per service (then
+  `401`).
 
 Save the new token to Keychain **before** using it. Ruru never pushes a token;
 the client pulls it. Ending the grace early, or letting it lapse, makes the old

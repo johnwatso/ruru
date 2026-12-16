@@ -41,9 +41,11 @@ actor TunnelManager {
     private let retryDelay: Double
     private let monitorNetwork: Bool
     private let session: URLSession
+    private let recordURL: URL?
 
-    init(binaryURL: URL? = nil, retryDelay: Double = 2, monitorNetwork: Bool = true) {
+    init(binaryURL: URL? = nil, retryDelay: Double = 2, monitorNetwork: Bool = true, recordURL: URL? = nil) {
         self.binaryURL = binaryURL
+        self.recordURL = recordURL
         self.retryDelay = retryDelay
         self.monitorNetwork = monitorNetwork
         let config = URLSessionConfiguration.ephemeral
@@ -118,6 +120,7 @@ actor TunnelManager {
                 Task { await manager.exited(id: id, status: status) }
             }
             try connector.run()
+            if let recordURL { ConnectorRecord.write(pid: connector.processIdentifier, to: recordURL) }
             process = connector
             processID = id
             outputBuffer = ""
@@ -207,6 +210,7 @@ actor TunnelManager {
         outputBuffer = ""
         child?.terminationHandler = nil
         (child?.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+        if child != nil, let recordURL { ConnectorRecord.remove(recordURL) }
         guard let child, child.isRunning else { return }
         child.terminate()
         let clock = ContinuousClock()
@@ -300,5 +304,67 @@ actor TunnelManager {
     enum HelperError: LocalizedError {
         case missing
         var errorDescription: String? { "The bundled cloudflared helper is missing or not executable." }
+    }
+}
+
+/// SEC-A-03. Records the running connector so that, after Ruru crashes or is
+/// killed, the next launch can stop the orphaned connector before anything else
+/// can bind the local port it forwards public traffic to. A process is only
+/// signalled when its PID, start time and executable all match the record, so
+/// a reused PID is never touched.
+public enum ConnectorRecord {
+    struct Entry: Codable, Equatable {
+        let pid: Int32
+        let startSeconds: Int
+        let startMicroseconds: Int32
+        let path: String
+    }
+
+    static func entry(for pid: Int32) -> Entry? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        let start = info.kp_proc.p_un.__p_starttime
+        return Entry(pid: pid, startSeconds: start.tv_sec, startMicroseconds: start.tv_usec,
+                     path: String(cString: buffer))
+    }
+
+    static func parent(of pid: Int32) -> Int32? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
+    }
+
+    static func write(pid: Int32, to url: URL) {
+        guard let entry = entry(for: pid), let data = try? JSONEncoder().encode(entry) else { return }
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        _ = data.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+    }
+
+    static func remove(_ url: URL) { unlink(url.path) }
+
+    public enum Outcome: Equatable, Sendable { case none, stopped(pid: Int32), stale }
+
+    /// Stops the recorded connector if it is still running and has been
+    /// orphaned (its parent is launchd). Removes the record either way.
+    @discardableResult
+    public static func reapOrphan(record url: URL, requireOrphan: Bool = true) -> Outcome {
+        guard let data = try? Data(contentsOf: url) else { return .none }
+        defer { remove(url) }
+        guard let recorded = try? JSONDecoder().decode(Entry.self, from: data),
+              recorded.pid > 1, URL(fileURLWithPath: recorded.path).lastPathComponent == "cloudflared",
+              let live = entry(for: recorded.pid), live == recorded,
+              !requireOrphan || parent(of: recorded.pid) == 1 else { return .stale }
+        kill(recorded.pid, SIGTERM)
+        for _ in 0..<40 where entry(for: recorded.pid) == recorded { usleep(50_000) }
+        if entry(for: recorded.pid) == recorded { kill(recorded.pid, SIGKILL) }
+        return .stopped(pid: recorded.pid)
     }
 }

@@ -45,9 +45,11 @@ public struct LeaseSnapshot: Codable, Equatable, Sendable {
     public let events: [Event]
     public let nodeNames: [NodeName]
     public let participantEvents: [ParticipantEvent]
+    public let controls: [String: ServiceControl]?
 
     init(createdAt: Date, leases: [Lease], events: [Event], nodeNames: [NodeName],
-         participantEvents: [ParticipantEvent] = []) {
+         participantEvents: [ParticipantEvent] = [], controls: [String: ServiceControl]? = nil) {
+        self.controls = controls
         format = Self.currentFormat
         version = Self.currentVersion
         self.createdAt = createdAt
@@ -58,7 +60,7 @@ public struct LeaseSnapshot: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case format, version, createdAt, leases, events, nodeNames, participantEvents
+        case format, version, createdAt, leases, events, nodeNames, participantEvents, controls
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +71,7 @@ public struct LeaseSnapshot: Codable, Equatable, Sendable {
         leases = try values.decode([Lease].self, forKey: .leases)
         events = try values.decode([Event].self, forKey: .events)
         nodeNames = try values.decode([NodeName].self, forKey: .nodeNames)
+        controls = try values.decodeIfPresent([String: ServiceControl].self, forKey: .controls)
         participantEvents = try values.decodeIfPresent([ParticipantEvent].self, forKey: .participantEvents) ?? []
     }
 
@@ -79,6 +82,10 @@ public struct LeaseSnapshot: Codable, Equatable, Sendable {
             (allowEmpty || !value.isEmpty) && value.utf8.count <= 128
         }
         guard format == Self.currentFormat, (1...Self.currentVersion).contains(version) else { throw LeaseRestoreError.unsupportedSnapshot }
+        if let controls {
+            guard controls.count <= 1024, controls.allSatisfy({ identifier($0.key) && $0.value.valid })
+                else { throw LeaseRestoreError.invalidSnapshot }
+        }
         guard leases.count <= 1024, events.count <= 32 * LeaseStore.eventsKeptPerService, nodeNames.count <= 4096,
               Set(leases.map(\.clusterID)).count == leases.count,
               Set(events.map(\.id)).count == events.count,
@@ -177,6 +184,13 @@ public enum LeaseRestore {
             for (cluster, term) in existing where LeaseDatabaseSetup.validTerm(term) {
                 terms[cluster] = max(terms[cluster] ?? 0, term)
             }
+            // The high-water record, when readable, knows every term ever granted
+            // even if the database lost rows.
+            let highWater = LeaseHighWaterFile(databaseURL: databaseURL)
+            let localRecord = try? highWater.load()
+            if let record = localRecord {
+                for (cluster, known) in record.clusters { terms[cluster] = max(terms[cluster] ?? 0, known.term) }
+            }
             guard terms.count <= 1024, terms.keys.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }) else {
                 throw LeaseRestoreError.invalidSnapshot
             }
@@ -192,13 +206,30 @@ public enum LeaseRestore {
             for path in [staged, staged.appendingPathExtension("wal")] where files.fileExists(atPath: path.path) {
                 try files.removeItem(at: path)
             }
-            try build(staged, snapshot: snapshot, terms: terms)
+            var record = LeaseHighWater.fresh(origin: .restore)
+            record.sequence = 1
+            // A portable restore must never restart a deliberately stopped service.
+            var controls = snapshot.controls ?? [:]
+            controls.merge(localRecord?.controls ?? [:]) { _, current in current }
+            record.controls = controls.isEmpty ? nil : controls.mapValues { policy in
+                var restored = policy
+                restored.running = false
+                restored.operationID = nil
+                return restored
+            }
+            try record.validate()
+            for (cluster, term) in terms {
+                // Unknown previous lease lengths: quarantine for the longest permitted.
+                record.clusters[cluster] = .init(term: term, outstanding: true,
+                                                 maxExpiresIn: LeaseStore.leaseDurationRange.upperBound, session: nil)
+            }
+            try build(staged, snapshot: snapshot, terms: terms, lineage: record.lineage)
             guard !files.fileExists(atPath: staged.appendingPathExtension("wal").path) else {
                 throw WitnessError.database("The restored database could not be checkpointed.")
             }
 
             var archive: URL?
-            let current = [databaseURL, databaseURL.appendingPathExtension("wal")].filter { files.fileExists(atPath: $0.path) }
+            let current = [databaseURL, databaseURL.appendingPathExtension("wal"), highWater.url].filter { files.fileExists(atPath: $0.path) }
             let marker = databaseURL.appendingPathExtension("initialized")
             if !current.isEmpty || files.fileExists(atPath: marker.path) {
                 let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -219,6 +250,9 @@ public enum LeaseRestore {
             }
             try LeaseDatabaseSetup.writeMarker(LeaseDatabaseSetup.retiredMarker, to: legacyURL.appendingPathExtension("initialized"))
             try LeaseDatabaseSetup.writeMarker(LeaseDatabaseSetup.marker, to: marker)
+            // The record goes in before the database: until the rename, startup
+            // finds the marker without a database and fails closed.
+            try highWater.write(record)
             guard renamex_np(staged.path, databaseURL.path, UInt32(RENAME_EXCL)) == 0 else {
                 throw WitnessError.database("The restored database could not be moved into place.")
             }
@@ -227,12 +261,15 @@ public enum LeaseRestore {
         }
     }
 
-    private static func build(_ url: URL, snapshot: LeaseSnapshot, terms: [String: Int64]) throws {
+    private static func build(_ url: URL, snapshot: LeaseSnapshot, terms: [String: Int64], lineage: String) throws {
         let database = try DuckDBDatabase(url: url)
         try database.open { connection in
             try database.execute(connection, "BEGIN TRANSACTION")
             do {
                 try DuckDBDatabase.createSchema(connection)
+                _ = try database.query(connection, "INSERT INTO authority_meta VALUES ('highwater_lineage', ?)") {
+                    try $0.bind(lineage, at: 1)
+                }
                 for (cluster, term) in terms.sorted(by: { $0.key < $1.key }) {
                     // Ownerless with a non-zero expiry and the longest permitted
                     // length: the previous authority's lengths are unknown, so the

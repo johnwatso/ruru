@@ -6,11 +6,14 @@ import WitnessKit
 
 @MainActor
 final class WitnessAppModel: ObservableObject {
+    let console: ConsoleHost
+    private(set) var consoleSample: ContinuousClock.Instant?
     enum ServiceState: String { case stopped = "Stopped", starting = "Starting", running = "Running", failed = "Unavailable" }
 
     @Published private(set) var configuration = WitnessConfiguration() {
         didSet { alertingInputsChanged() }
     }
+    @Published var activityCluster: String?
     @Published var selectedPage: WitnessPage? = .overview
     /// A service Overview asked Guarding to open; Guarding consumes it when it appears.
     var pendingGuardedServiceID: String?
@@ -23,7 +26,18 @@ final class WitnessAppModel: ObservableObject {
     private let pairing = PairingDesk()
     private let participants = ParticipantPresence()
     private let operationalStatus = OperationalStatusRegistry()
-    private let monitor = MonitorEngine(networkAvailable: { NetworkPathGate.shared.isAvailable })
+    private let inbox = HeartbeatInbox()
+    let uniFi = UniFiReader()
+    private lazy var monitor = MonitorEngine(prober: { [inbox, uniFi] target in
+        if target.purpose == .heartbeat { return await inbox.read(target) }
+        if let selection = target.presence {
+            guard let key = try? WitnessKeychain.read("unifi-" + selection.console) else {
+                return .init(ok: false, detail: "Reconnect UniFi", inconclusive: true)
+            }
+            return await uniFi.check(selection, key: key)
+        }
+        return await MonitorProbe.run(target)
+    }, networkAvailable: { NetworkPathGate.shared.isAvailable })
     @Published private(set) var participantObservations: [ParticipantObservation] = []
     @Published private(set) var operationalObservations: [OperationalStatusObservation] = []
     @Published private(set) var participantActivity: [ParticipantActivityRecord] = []
@@ -60,7 +74,7 @@ final class WitnessAppModel: ObservableObject {
     @Published private(set) var snapshotError: String?
     private var snapshotTask: Task<Void, Never>?
     @Published private(set) var discordConfigured = false
-    @Published private(set) var notifyConfigured = false
+    var ntfyConfigured: Bool { ntfyDestination != nil }
     @Published private(set) var alertDeliveryError: String?
     private var alertMonitor = RuruAlertMonitor()
     private var participantAlertMonitor = ParticipantAlertMonitor()
@@ -88,18 +102,20 @@ final class WitnessAppModel: ObservableObject {
         var services: Set<String>
     }
     private var discordWebhook: URL?
-    private var notifyToken: String?
+    @Published private var ntfyDestination: RuruNtfy?
 
     @Published private(set) var internetStatus = WitnessInternetStatus()
     @Published private(set) var internetBusy = false
     @Published private(set) var internetProgress = ""
     @Published private(set) var internetError: String?
-    /// Results from an explicit, observation-only Internet Access check.
+    /// Results from an explicit, observation-only Remote Access check.
     @Published private(set) var transportDiagnostics: WitnessTransportDiagnostics?
     @Published private(set) var transportDiagnosticsBusy = false
-    private let internetAccess = WitnessInternetAccess()
+    private let internetAccess = WitnessInternetAccess(connectorRecord: WitnessStorage.connectorRecordURL)
     private var shuttingDown = false
 
+    @Published private(set) var serviceControls = [String: ServiceControl]()
+    @Published private(set) var candidateStatus = [String: [String: Bool]]()
     private var store: LeaseStore?
     private var server: WitnessHTTPServer?
     private var serviceCredentials: [String: String] = [:]
@@ -118,6 +134,7 @@ final class WitnessAppModel: ObservableObject {
          ProcessInfo.processInfo.arguments.contains("--preview-alerts") ||
          Bundle.main.object(forInfoDictionaryKey: "RuruScreenshotPreview") as? Bool == true) {
         self.preview = preview
+        console = ConsoleHost(storage: preview ? .preview : .live)
         if preview {
             // Display-only service; previews never touch storage or Keychain.
             configuration.services = [Self.previewService]
@@ -180,6 +197,11 @@ final class WitnessAppModel: ObservableObject {
             }
             return
         }
+        console.attach(self)
+        alertDelivery.managementLink = { [weak console] in
+            guard let console, console.enabled, console.includeAlertLinks else { return nil }
+            return RuruAlertLink(host: console.hostname)
+        }
         do {
             configuration = try WitnessStorage.load()
             showingSetup = !configuration.setup.completed
@@ -190,8 +212,9 @@ final class WitnessAppModel: ObservableObject {
             discordWebhook = (try? WitnessKeychain.read(RuruDiscordWebhook.keychainAccount)).flatMap { $0 }
                 .flatMap(RuruDiscordWebhook.validated)
             discordConfigured = discordWebhook != nil
-            notifyToken = (try? WitnessKeychain.read(RuruNotify.keychainAccount)).flatMap { $0 }
-            notifyConfigured = notifyToken != nil && RuruNotify.validID(configuration.notifyID) != nil
+            if let stored = try? WitnessKeychain.read(RuruNtfy.keychainAccount) {
+                ntfyDestination = try? JSONDecoder().decode(RuruNtfy.self, from: Data(stored.utf8))
+            }
             // Monitoring does not depend on the lease authority: it starts first, and
             // keeps running even when authority storage fails to open below.
             let monitor = monitor, targets = runtimeMonitorTargets(configuration.monitorTargets)
@@ -200,17 +223,29 @@ final class WitnessAppModel: ObservableObject {
             startAlerting()
             try WitnessStorage.checkAuthorityPresent()
             store = try LeaseStore(databaseURL: WitnessStorage.databaseURL)
+            // The store's lifetime lock proves no other Ruru runs, so a recorded
+            // connector still alive belongs to a crashed predecessor. Stop it
+            // before the listener starts, so it cannot forward public traffic
+            // to whatever else might bind the port (SEC-A-03).
+            ConnectorRecord.reapOrphan(record: WitnessStorage.connectorRecordURL)
             try WitnessStorage.recordAuthorityCreated()
             beginSnapshots()
             for service in configuration.guardedServices {
                 serviceCredentials[service.clusterID] = try WitnessKeychain.loadOrCreate(account: service.keychainAccount)
             }
-            pairedNodes = try Self.loadNodeTokens()
-            previousServiceTokens = Self.liveServiceTokens((try? Self.loadPreviousServiceTokens()) ?? [:], current: serviceCredentials)
+            pairedNodes = try loadNodeTokens()
+            previousServiceTokens = Self.liveServiceTokens(try loadPreviousServiceTokens(), current: serviceCredentials)
             pairedNodes = Self.liveNodeTokens(pairedNodes)
             refreshLoginStatus()
             beginPolling()
-            if configuration.startAutomatically { Task { await start() } }
+            if configuration.startAutomatically {
+                Task {
+                    await start()
+                    if selectedPage == .overview, configuration.setup.completed, state == .running,
+                       configuration.guardedServices.count == 1, overviewAttention.items.isEmpty,
+                       !attentionItems.contains(where: { $0.tier == .authority }) { selectedPage = .guarding }
+                }
+            }
         } catch {
             legacyStorageNeedsReplacement = error is LegacyAuthorityStorageError
             self.error = error.localizedDescription
@@ -225,8 +260,17 @@ final class WitnessAppModel: ObservableObject {
     private func loadScreenshotPreview() {
         // Display-only fixtures: never initialize storage, credentials, a listener,
         // a connector or polling. The lease remains stable while taking screenshots.
-        configuration.publicEndpoint = "https://gaurd.ruruapp.dev"
-        configuration.tunnel.hostname = "gaurd.ruruapp.dev"
+        consoleSample = .now
+        configuration.services[0].requireLeaseSessions = true
+        configuration.services[0].allowsSharedToken = false
+        pairedNodes[previewCluster] = [
+            WitnessNodeToken(nodeID: "home-mac", token: "fixture", name: "Home Mac"),
+            WitnessNodeToken(nodeID: "backup-mac", token: "fixture", name: "Backup Mac")
+        ]
+        serviceControls[previewCluster] = ServiceControl(priority: ["home-mac", "backup-mac"], automaticFailover: true)
+        candidateStatus[previewCluster] = ["backup-mac": true]
+        configuration.publicEndpoint = "https://guard.ruruapp.dev"
+        configuration.tunnel.hostname = "guard.ruruapp.dev"
         configuration.tunnel.enabled = true
         configuration.tunnel.tunnelID = "00000000-0000-4000-8000-000000000001"
         configuration.tunnel.accountID = "screenshot-preview"
@@ -273,6 +317,7 @@ final class WitnessAppModel: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, let current = self.snapshot else { return }
+                self.consoleSample = .now
                 self.snapshot = WitnessSnapshot(recoverySeconds: 0, leases: current.leases.map {
                     LeaseStatus(clusterID: $0.clusterID, ownerNodeID: $0.ownerNodeID, term: $0.term,
                                 remainingSeconds: $0.remainingSeconds <= 26 ? 30 : $0.remainingSeconds - 1,
@@ -574,21 +619,66 @@ final class WitnessAppModel: ObservableObject {
 #endif
 
     /// Adds a target, or replaces the one with the same ID. Never touches leases or listeners.
+    private func refreshHeartbeatTokens() async {
+        guard !preview else { return }
+        var tokens = [String: String]()
+        for target in configuration.monitorTargets where target.purpose == .heartbeat && target.enabled {
+            if let token = try? WitnessKeychain.read("heartbeat-" + target.id) { tokens[target.id] = token }
+        }
+        await inbox.configure(tokens)
+        await inbox.setListening(state == .running)
+    }
+
+    func issueHeartbeatToken(_ id: String) async throws {
+        copy(try await replaceHeartbeatToken(id))
+    }
+
+    func replaceHeartbeatToken(_ id: String) async throws -> String {
+        guard !preview, configuration.monitorTargets.contains(where: { $0.id == id && $0.purpose == .heartbeat }) else {
+            throw WitnessStorage.ConfigurationError.invalid
+        }
+        let token = try WitnessKeychain.randomToken()
+        try WitnessKeychain.save(token, account: "heartbeat-" + id)
+        await refreshHeartbeatTokens()
+        console.recordLocal("Issued heartbeat key", target: id)
+        return token
+    }
+
+    func addUniFiMonitor(console: String, key: String, site: UniFiReader.Item, device: UniFiReader.Item) async throws {
+        guard !preview else { throw WitnessStorage.ConfigurationError.invalid }
+        let selected = UniFiPresence(console: console, site: site.id, client: device.id)
+        guard !configuration.monitorTargets.contains(where: { $0.presence == selected }) else {
+            throw RuruBackup.Failure("This client is already monitored.")
+        }
+        var target = MonitorTarget(name: WitnessNodeName.normalized(device.name) ?? "UniFi client", kind: .tcp,
+                                   location: WitnessNodeName.normalized(site.name) ?? "", purpose: .device)
+        target.presence = selected
+        guard target.isValid else { throw WitnessStorage.ConfigurationError.invalid }
+        try WitnessKeychain.save(key, account: "unifi-" + console)
+        try await saveMonitorTarget(target)
+    }
+
     func saveMonitorTarget(_ target: MonitorTarget) async throws {
         guard !busy, !savingConfiguration, !shuttingDown, target.isValid else { throw WitnessStorage.ConfigurationError.invalid }
         var saved = configuration
+        let old = saved.monitorTargets.first { $0.id == target.id }
         let isNew = !saved.monitorTargets.contains { $0.id == target.id }
         if let index = saved.monitorTargets.firstIndex(where: { $0.id == target.id }) { saved.monitorTargets[index] = target }
         else { saved.monitorTargets.append(target) }
         guard saved.isValid else { throw WitnessStorage.ConfigurationError.invalid }
         if !preview { try WitnessStorage.save(saved) }
         configuration = saved
-        if !preview { await monitor.configure(runtimeMonitorTargets(saved.monitorTargets)) }
+        if !preview {
+            if old?.purpose == .heartbeat && target.purpose != .heartbeat { try? WitnessKeychain.delete("heartbeat-" + target.id) }
+            await refreshHeartbeatTokens()
+            await monitor.configure(runtimeMonitorTargets(saved.monitorTargets))
+        }
         // The Debug-only prototype needs no app-specific setup. Look once when
         // an HTTP(S) target is added while its developer gate is enabled.
-        if enhancedMonitoringEnabled, isNew, !preview, target.kind == .http, !target.enhancedStatus {
+        if enhancedMonitoringEnabled, isNew, !preview, target.kind == .http, target.purpose == .application, !target.enhancedStatus {
             Task { await enableStatusDocumentIfServed(targetID: target.id) }
         }
+        console.recordLocal("Saved monitor", target: target.id)
     }
 
     /// One same-origin request, with the target's own restrictions. Turns on
@@ -608,12 +698,21 @@ final class WitnessAppModel: ObservableObject {
         guard !busy, !savingConfiguration, !shuttingDown,
               configuration.monitorTargets.contains(where: { $0.id == id }) else { throw WitnessStorage.ConfigurationError.invalid }
         var saved = configuration
+        let old = saved.monitorTargets.first { $0.id == id }
         saved.monitorTargets.removeAll { $0.id == id }
         if !preview { try WitnessStorage.save(saved) }
         configuration = saved
+        if !preview {
+            await refreshHeartbeatTokens()
+            if old?.purpose == .heartbeat { try? WitnessKeychain.delete("heartbeat-" + id) }
+            if let console = old?.presence?.console, !saved.monitorTargets.contains(where: { $0.presence?.console == console }) {
+                try? WitnessKeychain.delete("unifi-" + console)
+            }
+        }
         monitorStates[id] = nil
         setServiceIcon(nil, for: id)
         if !preview { await monitor.configure(runtimeMonitorTargets(saved.monitorTargets)) }
+        console.recordLocal("Removed monitor", target: id)
     }
 
     func checkMonitorNow(_ id: String) async {
@@ -622,6 +721,10 @@ final class WitnessAppModel: ObservableObject {
         monitorStates = await monitor.snapshot()
     }
 
+    func guardOwner(for clusterID: String) -> String {
+        guard let lease = lease(for: clusterID), lease.remainingSeconds > 0 else { return "No active owner" }
+        return nodeDisplayName(for: lease.ownerNodeID, reportedName: lease.ownerNodeName, clusterID: clusterID)
+    }
     func lease(for clusterID: String) -> LeaseStatus? {
  snapshot?.leases.first { $0.clusterID == clusterID } }
     func service(for clusterID: String) -> GuardedService? { configuration.guardedServices.first { $0.clusterID == clusterID } }
@@ -735,7 +838,44 @@ final class WitnessAppModel: ObservableObject {
         if !preview { try WitnessStorage.save(draft) }
         // A cosmetic rename must never restart the listener or change a lease.
         configuration = draft
+        console.recordLocal("Updated device name", target: nodeID)
     }
+    func recovering(_ cluster: String) -> Bool {
+        guard let store else { return isRecovering }
+        return store.health.recoverySeconds(cluster) > 0
+    }
+
+    func changeControl(_ value: ServiceControl, service: GuardedService, operation: UUID) async throws {
+        guard !busy, !shuttingDown, let store, let current = self.service(for: service.clusterID),
+              current.id == service.id else { throw ServiceControlError.stale }
+        let cluster = current.clusterID
+        let paired = Set((pairedNodes[cluster] ?? []).map(\.nodeID))
+        let previous = serviceControls[cluster]
+        if value.running {
+            guard current.requireLeaseSessions, !current.allowsSharedToken, !value.priority.isEmpty,
+                  Set(value.priority).isSubset(of: paired) else { throw ServiceControlError.invalid }
+            if previous == nil {
+                guard paired == Set(value.priority), paired.allSatisfy({ candidateStatus[cluster]?[$0] != nil }) else {
+                    throw RuruBackup.Failure("Every paired installation must report support for Ruru selection before switching.")
+                }
+            }
+        }
+        busy = true
+        defer { busy = false }
+        let saved = try await store.setControl(value, for: cluster, operationID: operation)
+        serviceControls[cluster] = saved
+        console.recordLocal(previous?.running != saved.running ? (saved.running ? "Started service" : "Stopped service") : "Saved failover policy", target: service.id)
+    }
+
+    func transfer(_ cluster: String, to node: String, revision: Int64, operation: UUID = UUID()) async throws {
+        guard !busy, !shuttingDown, let store, pairedNodes[cluster]?.contains(where: { $0.nodeID == node }) == true
+        else { throw ServiceControlError.invalid }
+        try await store.requestTransfer(cluster: cluster, to: node, revision: revision, operationID: operation)
+        console.moves[cluster] = (node, .now)
+        console.recordLocal("Requested handover to " + ConsoleAudit.reference(node), target: service(for: cluster)?.id)
+        serviceControls = await store.serviceControls()
+    }
+
     var isRecovering: Bool { (snapshot?.recoverySeconds ?? 0) > 0 }
     var statusText: String { state == .running && isRecovering ? "Recovering" : state.rawValue }
     var localURL: String {
@@ -819,12 +959,14 @@ final class WitnessAppModel: ObservableObject {
             let server = try WitnessHTTPServer(store: store, services: accessCredentials(), catalogue: catalogue, pairing: pairing,
                                                participants: participants, operationalStatus: operationalStatus,
                                                authorityVersion: authorityVersion, authorityBuild: authorityBuild,
-                                               credentialRotator: { [weak self] cluster, node, usedPrevious in
+                                               heartbeats: inbox, credentialRotator: { [weak self] cluster, node, usedPrevious in
                                                    await self?.rotateCredential(clusterID: cluster, nodeID: node, usedPrevious: usedPrevious) ?? .failed
                                                })
             self.server = server
             listenerPort = try await server.start(bindAddress: configuration.bindAddress, port: UInt16(configuration.port))
             state = .running
+            console.recordLocal("Started client listener")
+            await refreshHeartbeatTokens()
             serviceStartedAt = .now
             if pollTask == nil { beginPolling() }
         } catch {
@@ -833,6 +975,7 @@ final class WitnessAppModel: ObservableObject {
             state = .failed
             serviceStartedAt = nil
             self.error = error.localizedDescription
+            console.recordLocal("Client listener failed to start")
         }
         busy = false
         await syncInternetAccess()
@@ -850,7 +993,16 @@ final class WitnessAppModel: ObservableObject {
         listenerPort = nil
         state = .stopped
         serviceStartedAt = nil
+        console.recordLocal("Paused renewals")
         busy = false
+    }
+
+    var clientRouteBusy: Bool { busy || internetBusy || savingConfiguration }
+
+    private func validateClientRoute(_ address: String, port: Int) throws {
+        guard !console.reservesClientRoute(address, port: port) else {
+            throw RuruBackup.Failure("Choose a client address and port separate from Remote Access.")
+        }
     }
 
     func saveConfiguration(_ draft: WitnessConfiguration) async throws {
@@ -860,6 +1012,7 @@ final class WitnessAppModel: ObservableObject {
         draft.servicePrimaryPreferences = configuration.servicePrimaryPreferences
         draft.serviceCoordinationPolicies = configuration.serviceCoordinationPolicies
         guard draft.isValid else { throw WitnessStorage.ConfigurationError.invalid }
+        try validateClientRoute(draft.publicEndpoint, port: draft.port)
         guard !busy, !internetBusy, !savingConfiguration else { throw WitnessStorage.ConfigurationError.invalid }
         savingConfiguration = true
         defer { savingConfiguration = false }
@@ -880,10 +1033,12 @@ final class WitnessAppModel: ObservableObject {
         configuration = draft
         applyDockVisibility()
         if wasRunning && listenerChanged { await start() }
+        console.recordLocal("Saved settings")
     }
 
     func setupInternetAccess(hostname: String, tokenDraft: String) async throws {
         guard !preview, !shuttingDown, store != nil, !busy, !internetBusy, !savingConfiguration else { throw WitnessStorage.ConfigurationError.invalid }
+        try validateClientRoute(hostname, port: configuration.port)
         internetBusy = true
         internetError = nil
         defer { internetBusy = false; internetProgress = "" }
@@ -934,6 +1089,7 @@ final class WitnessAppModel: ObservableObject {
         await internetAccess.stop()
         internetStatus = WitnessInternetStatus()
         transportDiagnostics = nil
+        console.recordLocal("Paused service address")
     }
 
     func resumeInternetAccess() async throws {
@@ -949,6 +1105,7 @@ final class WitnessAppModel: ObservableObject {
         transportDiagnostics = nil
         if state != .running { await start() }
         else { await syncInternetAccess() }
+        console.recordLocal("Resumed service address")
     }
 
     /// Reads the local listener, Cloudflare connector telemetry, and public
@@ -988,6 +1145,7 @@ final class WitnessAppModel: ObservableObject {
 
     func shutdown() async {
         shuttingDown = true
+        await console.shutdown()
         pollTask?.cancel()
         snapshotTask?.cancel()
         monitoringTask?.cancel()
@@ -1029,20 +1187,27 @@ final class WitnessAppModel: ObservableObject {
             guard let token = tokens[service.clusterID] else { throw WitnessStorage.ConfigurationError.invalid }
             return WitnessServiceCredential(clusterID: service.clusterID, token: token,
                                             previousToken: previousServiceTokens[service.clusterID].flatMap { $0.expires > .now && $0.token != token ? $0.token : nil },
+                                            previousTokenExpires: previousServiceTokens[service.clusterID]?.expires,
                                             nodeTokens: Self.liveNodeTokens(pairedNodes)[service.clusterID] ?? [],
                                             primaryPreference: configuration.primaryPreference(for: service.id),
                                             coordinationPolicy: configuration.coordinationPolicy(for: service.id),
-                                            leaseSeconds: Double(service.leaseSeconds))
+                                            leaseSeconds: Double(service.leaseSeconds),
+                                            requireLeaseSessions: service.requireLeaseSessions,
+                                            allowsSharedToken: service.allowsSharedToken)
         }
     }
 
     func addGuardedService(name: String, clusterID: String, kind: GuardedService.Kind,
-                           leaseSeconds: Int = GuardedService.defaultLeaseSeconds, iconPNG: Data? = nil) async throws {
+                           leaseSeconds: Int = GuardedService.defaultLeaseSeconds, iconPNG: Data? = nil, pairedOnly: Bool = false) async throws {
         guard !busy, !internetBusy, !savingConfiguration, !shuttingDown else { throw WitnessStorage.ConfigurationError.invalid }
         var saved = configuration
-        let service = GuardedService(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+        var service = GuardedService(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                                      clusterID: clusterID.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind,
                                      leaseSeconds: leaseSeconds)
+        if pairedOnly {
+            service.requireLeaseSessions = true
+            service.allowsSharedToken = false
+        }
         saved.services.append(service)
         guard saved.isValid else { throw WitnessStorage.ConfigurationError.invalid }
         busy = true
@@ -1060,6 +1225,7 @@ final class WitnessAppModel: ObservableObject {
         serviceCredentials = tokens
         configuration = saved
         if let iconPNG { setServiceIcon(iconPNG, for: service.id) }
+        console.recordLocal("Added service", target: service.id)
     }
 
     /// Best effort: an icon that cannot be written still shows for this session.
@@ -1085,11 +1251,43 @@ final class WitnessAppModel: ObservableObject {
         tokens.removeValue(forKey: service.clusterID)
         busy = true
         defer { busy = false }
+        if let store, var intent = await store.serviceControls()[service.clusterID] {
+            intent.running = false
+            intent.priority = []
+            intent.maintenance = []
+            serviceControls[service.clusterID] = try await store.setControl(intent, for: service.clusterID, operationID: UUID())
+        }
+        var remainingNodes = pairedNodes
+        var remainingGrace = previousServiceTokens
+        remainingNodes[service.clusterID] = nil
+        remainingGrace[service.clusterID] = nil
         if !preview {
-            // A failed startup must still allow catalog removal. No database reset
-            // or Keychain access is needed to stop admitting this service.
             let access = server == nil ? nil : try accessCredentials(configuration: saved, tokens: tokens)
-            try WitnessStorage.save(saved)
+            do {
+                // Never publish a removed catalogue while restart can still admit
+                // its old credentials. Read the indexes first on failed startup.
+                remainingNodes = try loadNodeTokens()
+                remainingGrace = try loadPreviousServiceTokens()
+                remainingNodes[service.clusterID] = nil
+                remainingGrace[service.clusterID] = nil
+                try saveNodeTokens(remainingNodes)
+                try savePreviousServiceTokens(remainingGrace)
+                try WitnessKeychain.delete(service.keychainAccount)
+                try WitnessStorage.save(saved)
+            } catch {
+                await server?.stop()
+                server = nil
+                listenerPort = nil
+                state = .failed
+                serviceStartedAt = nil
+                self.error = "Could not finish revoking service access. Restart Ruru before retrying."
+                serviceCredentials[service.clusterID] = nil
+                pairedNodes[service.clusterID] = nil
+                previousServiceTokens[service.clusterID] = nil
+                await internetAccess.stop()
+                internetStatus = WitnessInternetStatus()
+                throw error
+            }
             do { if let access { try await server?.configureServices(access) } }
             catch {
                 await server?.stop()
@@ -1110,13 +1308,8 @@ final class WitnessAppModel: ObservableObject {
         participantObservations.removeAll { $0.clusterID == service.clusterID }
         operationalObservations.removeAll { $0.clusterID == service.clusterID }
         await pairing.revoke(clusterID: service.clusterID)
-        // A service re-added under the same cluster ID must not inherit old servers.
-        if pairedNodes[service.clusterID] != nil {
-            var remaining = pairedNodes
-            remaining[service.clusterID] = nil
-            pairedNodes = remaining
-            try? Self.saveNodeTokens(remaining)
-        }
+        pairedNodes = remainingNodes
+        previousServiceTokens = remainingGrace
         if !preview, let access = try? accessCredentials() {
             try await catalogue.configureServices(access)
             try await participants.configureServices(access)
@@ -1124,6 +1317,7 @@ final class WitnessAppModel: ObservableObject {
         }
         // Durable leases and terms remain in DuckDB. Already granted permission
         // expires normally; old tokens cannot acquire or renew through the router.
+        console.recordLocal("Removed service", target: id)
     }
 
     func replaceLegacyStorage() async throws {
@@ -1223,6 +1417,7 @@ final class WitnessAppModel: ObservableObject {
         }
         let rules = await alertService?.rulesFile()
         try RuruBackup(configuration: configuration, leases: leases, alertRules: rules).encoded().write(to: url, options: .atomic)
+        console.recordLocal("Exported backup")
     }
 
     func readBackup(at url: URL) throws -> BackupContents {
@@ -1244,6 +1439,7 @@ final class WitnessAppModel: ObservableObject {
         let imported = try includeSettings
             ? backup.configuration.map { try RuruBackup.importedConfiguration($0, current: configuration) } : nil
         guard imported != nil || backup.leases != nil else { return }
+        if let imported { try validateClientRoute(imported.publicEndpoint, port: imported.port) }
         if server != nil || state == .running { await stop() }
         guard !busy else { throw WitnessStorage.ConfigurationError.invalid }
         busy = true
@@ -1268,18 +1464,32 @@ final class WitnessAppModel: ObservableObject {
                 }
             }
             if let imported {
+                // Migrate any older cluster-keyed material against the old
+                // catalogue before replacing service identities.
+                _ = try loadNodeTokens()
+                _ = try loadPreviousServiceTokens()
                 try WitnessStorage.save(imported)
                 configuration = imported
                 applyDockVisibility()
+                await monitor.configure(runtimeMonitorTargets(imported.monitorTargets))
+                monitorStates = await monitor.snapshot()
+                pairedNodes = Self.liveNodeTokens(try loadNodeTokens())
                 serviceCredentials = [:]
                 for service in imported.guardedServices {
                     serviceCredentials[service.clusterID] = try WitnessKeychain.loadOrCreate(account: service.keychainAccount)
                 }
                 // Alert rules travel with the settings they refer to (monitor and service IDs).
-                if let rules = backup.alertRules, alertRulesActive, let alertService {
-                    try? await alertService.restoreRules(rules)
+                previousServiceTokens = Self.liveServiceTokens(try loadPreviousServiceTokens(), current: serviceCredentials)
+                if let rules = backup.alertRules {
+                    guard alertRulesActive, let alertService else {
+                        throw RuruBackup.Failure("Settings restored, but the alert engine is unavailable. Ruru remains stopped.")
+                    }
+                    do { try await alertService.restoreRules(rules) }
+                    catch { throw RuruBackup.Failure("Settings restored, but notification rules could not be restored. Ruru remains stopped.") }
                     alertSnapshot = await alertService.snapshot()
                 }
+                lastAlertSync = nil
+                alertingInputsChanged()
             }
         } catch {
             reopenAfterRestore()
@@ -1287,6 +1497,7 @@ final class WitnessAppModel: ObservableObject {
         }
         reopenAfterRestore()
         if let error { throw RuruBackup.Failure(error) }
+        console.recordLocal("Restored backup")
     }
 
     private func reopenAfterRestore() {
@@ -1318,6 +1529,7 @@ final class WitnessAppModel: ObservableObject {
 
     private func refreshMonitoring() async {
         guard !preview, !shuttingDown else { return }
+        if state != .running { await inbox.setListening(false) }
         let updatedStates = await monitor.snapshot()
         if monitorStates != updatedStates { monitorStates = updatedStates }
         let observations = await monitor.drainObservations()
@@ -1387,7 +1599,7 @@ final class WitnessAppModel: ObservableObject {
         var destinations: Set<AlertDestination> = []
         if configuration.alerts.notifications { destinations.insert(.macOS) }
         if configuration.alerts.discord, discordConfigured { destinations.insert(.discord) }
-        if configuration.alerts.notify, notifyConfigured { destinations.insert(.notify) }
+        if configuration.alerts.ntfy, ntfyConfigured { destinations.insert(.ntfy) }
         return destinations
     }
 
@@ -1398,8 +1610,7 @@ final class WitnessAppModel: ObservableObject {
             rulesURL: directory.appendingPathComponent("alert-rules.json"),
             databaseURL: directory.appendingPathComponent("Alerts", isDirectory: true).appendingPathComponent("alerts.duckdb"),
             transport: RuruAlertTransport(delivery: delivery, credentials: { [weak self] in
-                RuruAlertDelivery.Credentials(webhook: self?.discordWebhook, notifyID: self?.configuration.notifyID ?? "",
-                                              notifyToken: self?.notifyToken)
+                RuruAlertDelivery.Credentials(webhook: self?.discordWebhook, ntfy: self?.ntfyDestination)
             }),
             enabledDestinations: { [weak self] in await MainActor.run { self?.enabledAlertDestinations ?? [] } }))
         alertService = service
@@ -1457,6 +1668,7 @@ final class WitnessAppModel: ObservableObject {
         guard let alertService else { throw AlertServiceError.notStarted }
         let saved = try await alertService.saveRule(rule)
         alertSnapshot = await alertService.snapshot()
+        console.recordLocal("Saved alert rule", target: saved.id.uuidString)
         return saved
     }
 
@@ -1464,12 +1676,21 @@ final class WitnessAppModel: ObservableObject {
         guard let alertService else { throw AlertServiceError.notStarted }
         try await alertService.deleteRule(id)
         alertSnapshot = await alertService.snapshot()
+        console.recordLocal("Deleted alert rule", target: id.uuidString)
+    }
+
+    func acknowledgeIncident(_ id: String) async {
+        guard let alertService else { return }
+        await alertService.acknowledge(id)
+        alertSnapshot = await alertService.snapshot()
+        console.recordLocal("Requested acknowledgement", target: id)
     }
 
     func setAlertRule(_ id: UUID, enabled: Bool) async throws {
         guard let alertService else { throw AlertServiceError.notStarted }
         try await alertService.setRuleEnabled(id, enabled)
         alertSnapshot = await alertService.snapshot()
+        console.recordLocal("Updated alert rule", target: id.uuidString)
     }
 
     func addAlertRule(fromTemplate id: String) async throws -> AlertRule {
@@ -1511,12 +1732,19 @@ final class WitnessAppModel: ObservableObject {
 
     /// Renames a service or changes its lease length. Neither interrupts the
     /// current owner: a new length applies from the owner's next renewal.
-    func updateService(id: String, name: String, leaseSeconds: Int) async throws {
+    func updateService(id: String, name: String, leaseSeconds: Int,
+                       requireLeaseSessions: Bool? = nil, allowsSharedToken: Bool? = nil) async throws {
         guard !busy, !internetBusy, !savingConfiguration, !shuttingDown else { throw WitnessStorage.ConfigurationError.invalid }
         var saved = configuration
         guard let index = saved.services.firstIndex(where: { $0.id == id }) else { throw WitnessStorage.ConfigurationError.invalid }
         saved.services[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         saved.services[index].leaseSeconds = leaseSeconds
+        if let requireLeaseSessions { saved.services[index].requireLeaseSessions = requireLeaseSessions }
+        if let allowsSharedToken { saved.services[index].allowsSharedToken = allowsSharedToken }
+        if serviceControls[saved.services[index].clusterID] != nil,
+           !saved.services[index].requireLeaseSessions || saved.services[index].allowsSharedToken {
+            throw RuruBackup.Failure("Ruru-managed services require individual pairing and lease sessions.")
+        }
         guard saved.isValid else { throw WitnessStorage.ConfigurationError.invalid }
         let access = server == nil || preview ? nil : try accessCredentials(configuration: saved)
         busy = true
@@ -1524,6 +1752,13 @@ final class WitnessAppModel: ObservableObject {
         if !preview { try WitnessStorage.save(saved) }
         configuration = saved
         if let access { try await server?.configureServices(access) }
+        console.recordLocal("Edited service", target: id)
+    }
+
+    /// Lease protocol last used by each node of a service in this Ruru process:
+    /// true for the session protocol, false for legacy (0.2.0) clients.
+    func leaseProtocols(clusterID: String) async -> [String: Bool] {
+        await store?.leaseProtocols()[clusterID] ?? [:]
     }
 
     func setPreferredPrimary(_ nodeID: String?, for serviceID: String) async throws {
@@ -1550,6 +1785,7 @@ final class WitnessAppModel: ObservableObject {
             internetStatus = WitnessInternetStatus()
             throw error
         }
+        console.recordLocal("Changed preferred primary", target: serviceID)
     }
 
     func setCoordinationPolicy(_ policy: CoordinationPolicy, for serviceID: String) async throws {
@@ -1570,6 +1806,7 @@ final class WitnessAppModel: ObservableObject {
         }
         if !preview { coordinationLocations = await catalogue.snapshot() }
         if !preview { coordinationEnrollments = await catalogue.pendingEnrollments() }
+        console.recordLocal("Saved sharing policy", target: serviceID)
     }
 
     func approveCoordinationEnrollment(id: UUID, serviceID: String) async throws {
@@ -1583,11 +1820,13 @@ final class WitnessAppModel: ObservableObject {
         // Reuse the checkpoint-before-publication path; no remote policy writes.
         try await setCoordinationPolicy(saved.coordinationPolicy(for: serviceID), for: serviceID)
         if preview { coordinationEnrollments.removeAll { $0.origin == request.origin && $0.clusterID == request.clusterID } }
+        console.recordLocal("Approved sharing request", target: serviceID)
     }
 
     func rejectCoordinationEnrollment(id: UUID) async {
         if !preview { await catalogue.rejectEnrollment(id: id) }
         coordinationEnrollments.removeAll { $0.id == id }
+        console.recordLocal("Rejected sharing request", target: id.uuidString)
     }
 
     private enum EnrollmentError: LocalizedError {
@@ -1640,7 +1879,12 @@ final class WitnessAppModel: ObservableObject {
         }
         if coordinationLocations != updatedLocations { coordinationLocations = updatedLocations }
         do {
+            let controls = await store?.serviceControls() ?? [:]
+            if serviceControls != controls { serviceControls = controls }
+            let candidates = await store?.candidateStatus() ?? [:]
+            if candidateStatus != candidates { candidateStatus = candidates }
             publishAuthoritySnapshot(try await store?.snapshot())
+            consoleSample = .now
             if let failure = await server?.failure() {
                 state = .failed
                 serviceStartedAt = nil
@@ -1788,8 +2032,8 @@ final class WitnessAppModel: ObservableObject {
         }
         if isRecovering {
             items.append(.init(id: "recovery", tier: .authority, title: "Restart quarantine",
-                               detail: "Renewals and new grants refused for \(Int(ceil(snapshot?.recoverySeconds ?? 0))) seconds while earlier leases expire.",
-                               health: .warning, actionTitle: "Guarding", action: .page(.guarding)))
+                               detail: "Affected services may need to wait up to \(Int(ceil(snapshot?.recoverySeconds ?? 0))) seconds while earlier leases expire.",
+                               health: .warning, actionTitle: "Services", action: .page(.guarding)))
         }
 
         // Guarding tier — pairing requests
@@ -1803,7 +2047,7 @@ final class WitnessAppModel: ObservableObject {
         guard configuration.setup.completed else {
             items.insert(.init(id: "setup", tier: .authority, title: "Finish setting up Ruru",
                                detail: "A few steps remain before your servers can use Ruru.", health: .warning,
-                               actionTitle: "Continue Setup", action: .continueSetup), at: 0)
+                               actionTitle: "Resume Setup", action: .continueSetup), at: 0)
             return items
         }
         if state == .stopped, !legacyStorageNeedsReplacement {
@@ -1815,13 +2059,13 @@ final class WitnessAppModel: ObservableObject {
         // Transport tier
         if !configuration.tunnel.isConfigured, !configuration.setup.localOnly {
             items.append(.init(id: "address", tier: .transport, title: "No public address",
-                               detail: "Servers on other Macs can’t reach Ruru until Internet Access is set up.",
+                               detail: "Servers on other Macs can’t reach Ruru until Remote Access is set up.",
                                health: .warning, actionTitle: "Set Up", action: .page(.internet)))
         }
         if internetStatus.state == .error {
             items.append(.init(id: "transport-error", tier: .transport, title: "Tunnel unavailable",
                                detail: internetStatus.detail, health: .error,
-                               actionTitle: "Internet Access", action: .page(.internet)))
+                               actionTitle: "Remote Access", action: .page(.internet)))
         }
 
         // Guarding tier — services
@@ -1906,7 +2150,10 @@ final class WitnessAppModel: ObservableObject {
         }
         for request in pairingRequests {
             add("pairing:" + request.id, "\(request.nodeName ?? request.nodeID) wants to pair",
-                "Approve or reject it in Guarding.", .guarding)
+                "Approve or reject it in Services.", .guarding)
+        }
+        for enrollment in coordinationEnrollments {
+            add("sharing:" + enrollment.id.uuidString, serviceName(for: enrollment.clusterID) + " · Review website", enrollment.origin, .coordination)
         }
         if internetStatus.state == .error { add("transport", "Tunnel unavailable", internetStatus.detail, .internet) }
         return result
@@ -1916,6 +2163,26 @@ final class WitnessAppModel: ObservableObject {
 
     /// A single-use code a server can exchange for this service's connection
     /// details, once approved here. Only useful while the listener is running.
+    @discardableResult
+    func inviteNewService() async throws -> PairingDesk.Code {
+        guard state == .running, configuration.guardedServices.count < 32 else {
+            throw RuruBackup.Failure("Start the listener and check the service limit first.")
+        }
+        let code = try await pairing.createServiceInvitation()
+        console.recordLocal("Created service invitation")
+        pairingCodes = await pairing.activeCodes()
+        return code
+    }
+
+    func approveNewService(_ request: PairingDesk.Request) async throws {
+        guard let name = request.proposedService,
+              await pairing.pendingRequests().contains(where: { $0.id == request.id }),
+              service(for: request.clusterID) == nil else { throw ServiceControlError.stale }
+        try await addGuardedService(name: name, clusterID: request.clusterID, kind: .swiftBot,
+                                    leaseSeconds: GuardedService.defaultLeaseSeconds(for: .swiftBot), pairedOnly: true)
+        try await approvePairing(request)
+    }
+
     func createPairingCode(for clusterID: String) async throws -> PairingDesk.Code {
         guard state == .running, service(for: clusterID) != nil else {
             throw RuruBackup.Failure("Start Ruru's service before pairing a server.")
@@ -1924,40 +2191,80 @@ final class WitnessAppModel: ObservableObject {
         do { code = try await pairing.createCode(for: clusterID) }
         catch { throw RuruBackup.Failure("Too many pairing codes are active. Wait for one to expire or cancel it.") }
         pairingCodes = await pairing.activeCodes()
+        console.recordLocal("Created pairing invitation", target: service(for: clusterID)?.id)
         return code
     }
 
     func cancelPairingCode(_ code: String) async {
         await pairing.cancelCode(code)
         pairingCodes = await pairing.activeCodes()
+        console.recordLocal("Cancelled pairing code")
     }
 
-    func approvePairing(_ request: PairingDesk.Request) async throws {
+    /// The paired server a pairing request would replace, if its node ID is already paired.
+    func pairedNode(replacedBy request: PairingDesk.Request) -> WitnessNodeToken? {
+        (pairedNodes[request.clusterID] ?? []).first { $0.nodeID == request.nodeID }
+    }
+
+    /// Approving a request whose node ID is already paired revokes that
+    /// server's token, so it needs the operator's explicit `replacing` choice.
+    func approvePairing(_ request: PairingDesk.Request, replacing: Bool = false) async throws {
+        guard !busy, !savingConfiguration, !shuttingDown else { throw ServiceControlError.stale }
+        busy = true
+        defer { busy = false }
         guard let service = service(for: request.clusterID), serviceCredentials[request.clusterID] != nil else {
             throw RuruBackup.Failure("This service no longer exists or its credential is unavailable.")
         }
+        guard await pairing.pendingRequests().contains(where: {
+            $0.id == request.id && $0.clusterID == request.clusterID && $0.nodeID == request.nodeID
+                && $0.transferKey == request.transferKey && $0.proposedService == request.proposedService
+        }) else { throw ServiceControlError.stale }
+        let control = await store?.serviceControls()[service.clusterID]
+        if request.transferKey != nil, control == nil && request.proposedService == nil {
+            throw RuruBackup.Failure("Enable Ruru selection before adding a managed backup to an existing service.")
+        }
+        if control != nil && service.kind == .swiftBot && request.transferKey == nil {
+            throw RuruBackup.Failure("This SwiftBot service requires pairing with encrypted sync.")
+        }
+        if let existing = pairedNode(replacedBy: request), !replacing {
+            throw RuruBackup.Failure("\(existing.name ?? existing.nodeID) is already paired with this node ID. Approving would revoke its token; choose Replace to do that deliberately.")
+        }
         // Each server gets its own token, bound to the node ID it paired with, so
         // it can be revoked alone. Persist and admit it before releasing it.
-        var nodes = pairedNodes
+        let original = pairedNodes
+        var nodes = original
         var forService = (nodes[service.clusterID] ?? []).filter { $0.nodeID != request.nodeID }
         guard forService.count < WitnessServiceCredential.maxNodeTokens else {
             throw RuruBackup.Failure("This service already has \(WitnessServiceCredential.maxNodeTokens) paired servers. Revoke one first.")
         }
         let nodeToken = try WitnessKeychain.randomToken()
-        forService.append(WitnessNodeToken(nodeID: request.nodeID, token: nodeToken, name: request.nodeName))
+        forService.append(WitnessNodeToken(nodeID: request.nodeID, token: nodeToken, name: request.nodeName, transferKey: request.transferKey))
         nodes[service.clusterID] = forService
+        if request.transferKey != nil, (!service.requireLeaseSessions || service.allowsSharedToken) {
+            throw RuruBackup.Failure("Encrypted sync requires individual pairing and lease sessions. Disable the shared token first.")
+        }
+        if let key = request.transferKey, forService.contains(where: { $0.nodeID != request.nodeID && $0.transferKey == key }) {
+            throw RuruBackup.Failure("This transfer identity is already paired.")
+        }
         try await applyNodeTokens(nodes)
         do {
+            if request.transferKey != nil {
+                guard let store else { throw ServiceControlError.invalid }
+                var intent = control ?? ServiceControl(priority: [], automaticFailover: true)
+                if !intent.priority.contains(request.nodeID) { intent.priority.append(request.nodeID) }
+                serviceControls[service.clusterID] = try await store.setControl(intent, for: service.clusterID, operationID: UUID())
+            }
             try await pairing.approve(request.id, with: .init(clusterID: service.clusterID, token: nodeToken,
                                                              leaseSeconds: Double(service.leaseSeconds)))
         } catch {
-            var undone = nodes
-            undone[service.clusterID] = (pairedNodes[service.clusterID] ?? []).filter { $0.token != nodeToken }
-            try? await applyNodeTokens(undone)
+            // No credential was delivered. Preserve any existing pairing on
+            // an expired replacement request, including its transfer key.
+            try await applyNodeTokens(original)
             throw error
         }
         pairedServers[request.clusterID, default: []].append(request.nodeName ?? request.nodeID)
         pairingRequests = await pairing.pendingRequests()
+        console.recordLocal("Approved pairing", target: service.id)
     }
 
     // MARK: Credential rotation
@@ -1965,12 +2272,13 @@ final class WitnessAppModel: ObservableObject {
     static let nodeRotationGraceSeconds: Double = 900
     static let minimumNodeRotationInterval: Double = 60
     static let serviceRotationGraceOptions: [(label: String, seconds: Double)] =
-        [("15 minutes", 900), ("1 hour", 3_600), ("24 hours", 86_400)]
+        [("15 minutes", 900), ("1 hour", 3_600), ("24 hours", 86_400), ("No grace (key leaked)", 0)]
 
     /// Replaces a service's shared token. The old one keeps working for `graceSeconds` and, during
     /// that time, its holder can call `/v1/credential/rotate` to collect the new one. Nothing else
     /// about the service, its lease or its paired servers changes.
-    func rotateServiceKey(clusterID: String, graceSeconds: Double) async throws {
+    @discardableResult
+    func rotateServiceKey(clusterID: String, graceSeconds: Double) async throws -> String {
         guard !busy, !internetBusy, !savingConfiguration, !shuttingDown, !rotationInFlight,
               Self.serviceRotationGraceOptions.contains(where: { $0.seconds == graceSeconds }),
               service(for: clusterID) != nil, let old = serviceCredentials[clusterID], let service = service(for: clusterID) else {
@@ -1979,15 +2287,17 @@ final class WitnessAppModel: ObservableObject {
         rotationInFlight = true
         defer { rotationInFlight = false }
         let fresh = try WitnessKeychain.randomToken()
-        let previous = PreviousServiceToken(token: old, expires: Date().addingTimeInterval(graceSeconds))
+        // With no grace the old key, and any older one still in grace, stops
+        // working at once and cannot collect the new key (SEC-N-02).
         var allPrevious = previousServiceTokens
-        allPrevious[clusterID] = previous
+        allPrevious[clusterID] = graceSeconds > 0
+            ? PreviousServiceToken(token: old, expires: Date().addingTimeInterval(graceSeconds)) : nil
         var tokens = serviceCredentials
         tokens[clusterID] = fresh
         let priorPrevious = previousServiceTokens
         if !preview {
             // The old token is recorded before it is replaced, so a crash never loses it.
-            try Self.savePreviousServiceTokens(allPrevious)
+            try savePreviousServiceTokens(allPrevious)
             do {
                 try WitnessKeychain.save(fresh, account: service.keychainAccount)
                 previousServiceTokens = allPrevious
@@ -1995,7 +2305,7 @@ final class WitnessAppModel: ObservableObject {
                 if let server { try await server.configureServices(accessCredentials()) }
             } catch {
                 try? WitnessKeychain.save(old, account: service.keychainAccount)
-                try? Self.savePreviousServiceTokens(priorPrevious)
+                try? savePreviousServiceTokens(priorPrevious)
                 serviceCredentials[clusterID] = old
                 previousServiceTokens = priorPrevious
                 if let server, let access = try? accessCredentials() { try? await server.configureServices(access) }
@@ -2005,6 +2315,8 @@ final class WitnessAppModel: ObservableObject {
             previousServiceTokens = allPrevious
             serviceCredentials = tokens
         }
+        console.recordLocal("Rotated service key", target: service.id)
+        return fresh
     }
 
     /// Ends a service-key grace period early. Holders of the old token must re-pair or be given the new one.
@@ -2013,7 +2325,8 @@ final class WitnessAppModel: ObservableObject {
         var remaining = previousServiceTokens
         remaining[clusterID] = nil
         previousServiceTokens = remaining
-        if !preview { try? Self.savePreviousServiceTokens(remaining) }
+        console.recordLocal("Ended service key grace period", target: service(for: clusterID)?.id)
+        if !preview { try? savePreviousServiceTokens(remaining) }
         if !preview, let server, let access = try? accessCredentials() { try? await server.configureServices(access) }
     }
 
@@ -2042,7 +2355,7 @@ final class WitnessAppModel: ObservableObject {
             var nodes = pairedNodes
             nodes[clusterID] = (nodes[clusterID] ?? []).map {
                 $0.nodeID == nodeID
-                    ? WitnessNodeToken(nodeID: nodeID, token: fresh, name: $0.name, previousToken: $0.token, previousExpires: expires)
+                    ? WitnessNodeToken(nodeID: nodeID, token: fresh, name: $0.name, previousToken: $0.token, previousExpires: expires, transferKey: $0.transferKey)
                     : $0
             }
             // Persisted and admitted before it is released, like every other grant.
@@ -2063,7 +2376,7 @@ final class WitnessAppModel: ObservableObject {
         if expiredService {
             let kept = previousServiceTokens.filter { $0.value.expires > now }
             previousServiceTokens = kept
-            try? Self.savePreviousServiceTokens(kept)
+            try? savePreviousServiceTokens(kept)
         }
         if expiredNode { try? await applyNodeTokens(Self.liveNodeTokens(pairedNodes, now: now)) }
         else if let server, let access = try? accessCredentials() { try? await server.configureServices(access) }
@@ -2074,7 +2387,7 @@ final class WitnessAppModel: ObservableObject {
             tokens.map { node in
                 guard let previous = node.previousToken else { return node }
                 if let expires = node.previousExpires, expires > now, previous != node.token { return node }
-                return WitnessNodeToken(nodeID: node.nodeID, token: node.token, name: node.name)
+                return WitnessNodeToken(nodeID: node.nodeID, token: node.token, name: node.name, transferKey: node.transferKey)
             }
         }
     }
@@ -2084,22 +2397,28 @@ final class WitnessAppModel: ObservableObject {
     }
 
     private static let previousServiceTokenAccount = "service-previous-tokens"
-    private static func loadPreviousServiceTokens() throws -> [String: PreviousServiceToken] {
-        guard let text = try WitnessKeychain.read(previousServiceTokenAccount) else { return [:] }
-        return try JSONDecoder().decode([String: PreviousServiceToken].self, from: Data(text.utf8))
+    private func loadPreviousServiceTokens() throws -> [String: PreviousServiceToken] {
+        try ServiceTokenIndex<PreviousServiceToken>.load(WitnessKeychain.read(Self.previousServiceTokenAccount), services: configuration.guardedServices) {
+            try WitnessKeychain.save($0, account: Self.previousServiceTokenAccount)
+        }
     }
-    private static func savePreviousServiceTokens(_ tokens: [String: PreviousServiceToken]) throws {
-        let data = try JSONEncoder().encode(tokens)
-        try WitnessKeychain.save(String(decoding: data, as: UTF8.self), account: previousServiceTokenAccount)
+
+    private func savePreviousServiceTokens(_ tokens: [String: PreviousServiceToken]) throws {
+        let index = ServiceTokenIndex(tokens, services: configuration.guardedServices)
+        try WitnessKeychain.save(index.encoded(), account: Self.previousServiceTokenAccount)
     }
 
     /// Stops one server's credential working immediately. Other servers, and the
     /// service's shared token, are untouched.
     func revokeNode(clusterID: String, nodeID: String) async throws {
+        guard !busy, !shuttingDown else { throw ServiceControlError.stale }
+        busy = true
+        defer { busy = false }
         var nodes = pairedNodes
         nodes[clusterID] = (nodes[clusterID] ?? []).filter { $0.nodeID != nodeID }
         if nodes[clusterID]?.isEmpty == true { nodes[clusterID] = nil }
         try await applyNodeTokens(nodes)
+        console.recordLocal("Revoked paired key", target: nodeID)
     }
 
     private func applyNodeTokens(_ nodes: [String: [WitnessNodeToken]]) async throws {
@@ -2107,31 +2426,39 @@ final class WitnessAppModel: ObservableObject {
         let kept = nodes.filter { live.contains($0.key) }
         let previous = pairedNodes
         // Keychain first: a restart must never forget a credential already admitted.
-        try Self.saveNodeTokens(kept)
+        try saveNodeTokens(kept)
         pairedNodes = kept
         if let server {
             do { try await server.configureServices(accessCredentials()) }
             catch {
                 pairedNodes = previous
-                try? Self.saveNodeTokens(previous)
+                try? saveNodeTokens(previous)
                 throw error
+            }
+        }
+        for (cluster, old) in previous {
+            for entry in old where kept[cluster]?.contains(where: { $0.nodeID == entry.nodeID && ($0.token == entry.token || $0.previousToken == entry.token) }) != true {
+                await store?.forgetCandidate(cluster: cluster, node: entry.nodeID)
             }
         }
     }
 
     private static let nodeTokenAccount = "node-tokens"
-    private static func loadNodeTokens() throws -> [String: [WitnessNodeToken]] {
-        guard let text = try WitnessKeychain.read(nodeTokenAccount) else { return [:] }
-        return try JSONDecoder().decode([String: [WitnessNodeToken]].self, from: Data(text.utf8))
+    private func loadNodeTokens() throws -> [String: [WitnessNodeToken]] {
+        try ServiceTokenIndex<[WitnessNodeToken]>.load(WitnessKeychain.read(Self.nodeTokenAccount), services: configuration.guardedServices) {
+            try WitnessKeychain.save($0, account: Self.nodeTokenAccount)
+        }
     }
-    private static func saveNodeTokens(_ nodes: [String: [WitnessNodeToken]]) throws {
-        let data = try JSONEncoder().encode(nodes)
-        try WitnessKeychain.save(String(decoding: data, as: UTF8.self), account: nodeTokenAccount)
+
+    private func saveNodeTokens(_ tokens: [String: [WitnessNodeToken]]) throws {
+        let index = ServiceTokenIndex(tokens, services: configuration.guardedServices)
+        try WitnessKeychain.save(index.encoded(), account: Self.nodeTokenAccount)
     }
 
     func rejectPairing(_ request: PairingDesk.Request) async {
         await pairing.reject(request.id)
         pairingRequests = await pairing.pendingRequests()
+        console.recordLocal("Rejected pairing", target: request.id)
     }
 
     func pairingRequests(for clusterID: String) -> [PairingDesk.Request] {
@@ -2143,33 +2470,51 @@ final class WitnessAppModel: ObservableObject {
     private func evaluateAlerts() async {
         guard !preview, !shuttingDown, alertEngineReady else { return }
         let leases = snapshot?.leases ?? []
+        let monitored = configuration.services.filter { !recovering($0.clusterID) && serviceControls[$0.clusterID]?.running != false }
+        let monitoredIDs = Set(monitored.map(\.clusterID))
         let observation = RuruAlertMonitor.Observation(
-            serviceRunning: state == .running, recovering: isRecovering,
+            serviceRunning: state == .running, recovering: false,
             serviceFailure: state == .failed ? (error ?? "The service is unavailable.") : nil,
             tunnelError: internetStatus.state == .error ? internetStatus.detail : nil,
             snapshotError: snapshotError,
-            owners: Dictionary(leases.filter { $0.remainingSeconds > 0 && !$0.ownerNodeID.isEmpty }.map {
+            owners: Dictionary(leases.filter { monitoredIDs.contains($0.clusterID) && $0.remainingSeconds > 0 && !$0.ownerNodeID.isEmpty }.map {
                 let contact = participant(for: $0.ownerNodeID, clusterID: $0.clusterID)
                 return ($0.clusterID, RuruAlertMonitor.Owner(nodeID: $0.ownerNodeID,
                     name: nodeDisplayName(for: $0.ownerNodeID, reportedName: $0.ownerNodeName, clusterID: $0.clusterID),
                     webUIURL: contact?.fresh == true ? contact?.webUIURL : nil))
             }, uniquingKeysWith: { first, _ in first }),
-            services: Dictionary(configuration.services.map { ($0.clusterID, $0.name) }, uniquingKeysWith: { first, _ in first }),
-            releases: Set((snapshot?.events ?? []).filter { $0.action == "Released" }.map { "\($0.clusterID)|\($0.id)" }))
+            services: Dictionary(monitored.map { ($0.clusterID, $0.name) }, uniquingKeysWith: { first, _ in first }),
+            releases: Set((snapshot?.events ?? []).filter { $0.action == "Released" }.map { "\($0.clusterID)|\($0.id)" }),
+            managed: Set(serviceControls.keys))
         let now = Date()
         var alerts = alertMonitor.observe(observation, at: now)
+        let transfers = ownershipTransferMonitor.observe(owners: observation.owners, serving: alertMonitor.serving, services: monitoredIDs)
+        for move in transfers {
+            let planned = console.moves[move.clusterID].map {
+                $0.start.duration(to: .now) < .seconds(180) && $0.node == observation.owners[move.clusterID]?.nodeID
+            } == true
+            let failedOver = alerts.contains { $0.kind == .failover && $0.key == "failover|" + move.clusterID }
+            let detail = planned ? "Requested handover observed" : failedOver ? "Failover observed" : "Ownership changed"
+            console.journal.record("Ruru · " + detail + " · target " + ConsoleAudit.reference(service(for: move.clusterID)?.id ?? move.clusterID))
+        }
         let participantTransitions = participantAlertMonitor.observe(
             participantObservations,
-            serviceNames: Dictionary(configuration.guardedServices.map { ($0.clusterID, $0.name) },
+            serviceNames: Dictionary(monitored.map { ($0.clusterID, $0.name) },
                                      uniquingKeysWith: { first, _ in first }),
             at: now)
         alerts.append(contentsOf: participantTransitions.alerts)
+        let eligibleStandbys = serviceControls.reduce(into: [String: Set<String>]()) { result, item in
+            let (service, control) = item
+            result[service] = Set(control.priority.filter { node in
+                !control.maintenance.contains(node) && candidateStatus[service]?[node] == true
+            })
+        }
         let operationalTransitions = operationalAlertMonitor.observe(
             operationalObservations, participants: participantObservations,
-            owners: Set(leases.filter { $0.remainingSeconds > 0 && !$0.ownerNodeID.isEmpty }.map(\.clusterID)),
-            serviceNames: Dictionary(configuration.guardedServices.map { ($0.clusterID, $0.name) },
+            owners: observation.serviceRunning ? observation.owners.mapValues(\.nodeID) : [:],
+            serviceNames: Dictionary(monitored.map { ($0.clusterID, $0.name) },
                                      uniquingKeysWith: { first, _ in first }),
-            at: now)
+            at: now, eligibleStandbys: eligibleStandbys)
         alerts.append(contentsOf: operationalTransitions.alerts)
         for transition in participantTransitions.events + operationalTransitions.events {
             guard let store else { continue }
@@ -2187,10 +2532,10 @@ final class WitnessAppModel: ObservableObject {
         for request in pairingRequests where !announcedPairings.contains(request.id) {
             announcedPairings.insert(request.id)
             let server = request.nodeName ?? request.nodeID
-            let service = serviceName(for: request.clusterID)
+            let service = request.proposedService ?? serviceName(for: request.clusterID)
             alerts.append(RuruAlert(kind: .pairingRequest, key: "pair|" + request.id,
                                     title: "\(server) wants to pair with \(service)",
-                                    detail: "Approve or reject it in Ruru → Guarding → \(service).",
+                                    detail: "Approve or reject it in Ruru → Services → \(service).",
                                     context: .init(service: service, server: server)))
         }
         announcedPairings.formIntersection(pairingRequests.map(\.id))
@@ -2203,13 +2548,28 @@ final class WitnessAppModel: ObservableObject {
         // Ruru's own built-in notices (pairing requests) bypass the rules.
         let subjects = RuruAlertSubjects(services: configuration.guardedServices)
         var signals = alertMonitor.conditionSignals(subjects: subjects, at: now)
+        if observation.serviceRunning, let store {
+            let failures = await store.failedTransfers()
+            for (id, subject) in subjects.services where monitoredIDs.contains(id) && serviceControls[id] != nil {
+                if let node = failures[id] {
+                    let name = nodeDisplayName(for: node, reportedName: reportedName(for: node, clusterID: id), clusterID: id)
+                    signals.append(AlertSignal(trigger: .handoverFailed, subject: subject,
+                        shape: .condition(.active(.init(since: nil, confirmed: true, maxGap: 30))),
+                        title: "\(subject.name) could not switch to \(name)",
+                        detail: "Check sync and readiness, then retry the switch. Current owner: \(guardOwner(for: id)).",
+                        basis: .authoritativeLease, observedAt: now))
+                } else if observation.owners[id] != nil {
+                    signals.append(AlertSignal(trigger: .handoverFailed, subject: subject, shape: .condition(.clear),
+                        title: "\(subject.name) has an owner", detail: guardOwner(for: id),
+                        basis: .authoritativeLease, observedAt: now))
+                }
+            }
+        }
         signals += operationalAlertMonitor.conditionSignals(subjects: subjects, at: now)
         signals += participantAlertMonitor.conditionSignals(subjects: subjects, at: now)
         signals += alerts.compactMap { RuruAlertSignals.failover($0, subjects: subjects, at: now) }
         signals += RuruAlertSignals.participantEvents(participantTransitions.events, subjects: subjects, at: now)
-        signals += RuruAlertSignals.ownership(
-            ownershipTransferMonitor.observe(owners: observation.owners, serving: alertMonitor.serving,
-                                             services: Set(subjects.services.keys)), subjects: subjects, at: now)
+        signals += RuruAlertSignals.ownership(transfers, subjects: subjects, at: now)
         await alertService.ingest(signals)
         enqueueLegacyDelivery(alerts.filter { $0.kind == .pairingRequest })
     }
@@ -2226,7 +2586,7 @@ final class WitnessAppModel: ObservableObject {
                 self.pendingLegacyAlerts = []
                 if let failure = await self.alertDelivery.deliver(
                     batch, preferences: self.configuration.alerts, webhook: self.discordWebhook,
-                    notifyID: self.configuration.notifyID, notifyToken: self.notifyToken) {
+                    ntfy: self.ntfyDestination) {
                     self.alertDeliveryError = failure
                 }
             }
@@ -2247,6 +2607,7 @@ final class WitnessAppModel: ObservableObject {
         var draft = configuration
         draft.alerts.discord = true
         try await saveConfiguration(draft)
+        console.recordLocal("Saved Discord destination")
     }
 
     func removeDiscordWebhook() async throws {
@@ -2258,46 +2619,69 @@ final class WitnessAppModel: ObservableObject {
         var draft = configuration
         draft.alerts.discord = false
         try await saveConfiguration(draft)
+        console.recordLocal("Removed Discord destination")
     }
 
-    /// Verifies the Notify! destination before storing its token in Keychain.
-    func setNotifyDestination(id: String, token: String) async throws {
-        guard !preview else { throw WitnessStorage.ConfigurationError.invalid }
-        guard let identifier = RuruNotify.validID(id), let secret = RuruNotify.validToken(token) else {
-            throw RuruBackup.Failure("Enter a valid Notify! device/group ID and token.")
+    func setNtfyDestination(_ value: RuruNtfy?) async throws {
+        guard !preview, !busy, !internetBusy, !savingConfiguration else { throw WitnessStorage.ConfigurationError.invalid }
+        let previous = ntfyDestination
+        func store(_ item: RuruNtfy?) throws {
+            if let item {
+                try WitnessKeychain.save(String(decoding: JSONEncoder().encode(item), as: UTF8.self),
+                                         account: RuruNtfy.keychainAccount)
+            } else {
+                try WitnessKeychain.delete(RuruNtfy.keychainAccount)
+            }
         }
-        try await RuruNotify.validate(id: identifier, token: secret)
-        try WitnessKeychain.save(secret, account: RuruNotify.keychainAccount)
-        notifyToken = secret
-        notifyConfigured = true
-        alertDeliveryError = nil
+        try store(value)
         var draft = configuration
-        draft.notifyID = identifier
-        draft.alerts.notify = true
-        try await saveConfiguration(draft)
-    }
-
-    func removeNotifyDestination() async throws {
-        guard !preview else { return }
-        try WitnessKeychain.delete(RuruNotify.keychainAccount)
-        notifyToken = nil
-        notifyConfigured = false
+        draft.alerts.ntfy = value != nil
+        do { try await saveConfiguration(draft) }
+        catch { try store(previous); throw error }
+        ntfyDestination = value
+        console.recordLocal(value == nil ? "Removed ntfy destination" : "Saved ntfy destination")
         alertDeliveryError = nil
-        var draft = configuration
-        draft.notifyID = ""
-        draft.alerts.notify = false
-        try await saveConfiguration(draft)
     }
 
     /// Sends one test alert to every configured destination.
+    func notifyConsoleReset() {
+        guard !preview else { return }
+        enqueueLegacyDelivery([RuruAlert(kind: .authorityProblem, key: "management-reset",
+            title: "Ruru browser access reset", detail: "The host revoked all browser passkeys for this address. Review Remote Access if this was unexpected.")])
+    }
+
     func sendTestAlert() async {
         guard !preview else { return }
         let alert = RuruAlert(kind: .test, key: "test", title: "Ruru alerts are working",
                               detail: "You'll be told here when a service goes down or fails over.")
         var preferences = configuration.alerts
         preferences.discord = discordWebhook != nil
-        preferences.notify = notifyConfigured
+        preferences.ntfy = ntfyConfigured
         alertDeliveryError = await alertDelivery.deliver([alert], preferences: preferences, webhook: discordWebhook,
-                                                        notifyID: configuration.notifyID, notifyToken: notifyToken)
+                                                        ntfy: ntfyDestination)
     }
 }
+
+#if CONSOLE_TESTS
+extension WitnessAppModel {
+    // Unit-test target only. No Keychain, startup, host control or real listeners.
+    func supplyConsoleSample(store: LeaseStore, service: GuardedService, snapshot: WitnessSnapshot,
+                              nodes: [WitnessNodeToken], reports: [OperationalStatusObservation]) async {
+        precondition(preview)
+        self.store = store
+        configuration.services = [service]
+        state = .running
+        pairedNodes = [service.clusterID: nodes]
+        participantObservations = nodes.map { node in
+            ParticipantObservation(clusterID: service.clusterID, nodeID: node.nodeID, nodeName: node.name,
+                                   role: snapshot.leases.first?.ownerNodeID == node.nodeID ? .active : .standby,
+                                   ageSeconds: 8, fresh: true)
+        }
+        operationalObservations = reports
+        serviceControls = await store.serviceControls()
+        candidateStatus = await store.candidateStatus()
+        publishAuthoritySnapshot(snapshot)
+        consoleSample = .now
+    }
+}
+#endif

@@ -96,15 +96,153 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
         leaseSeconds = service.leaseSeconds
         self.recoverySeconds = recoverySeconds
         capabilities = [
+            "encryptedRelay": .init(version: 1, enabled: true),
+            "serviceControl": .init(version: 1, enabled: true),
             "lease": .init(version: 1, enabled: true),
             "primaryPreference": .init(version: 1, enabled: true),
             "participantPresence": .init(version: 1, enabled: true),
             "ownerLocation": .init(version: 1, enabled: true),
             "operationalStatus": .init(version: 1, enabled: true),
-            "coordination": .init(version: 1, enabled: service.coordinationPolicy.enabled)
+            "coordination": .init(version: 1, enabled: service.coordinationPolicy.enabled),
+            "leaseSessions": .init(version: 1, enabled: true),
+            "leaseSessionsRequired": .init(version: 1, enabled: service.requireLeaseSessions)
         ]
         self.lease = lease.map {
             Lease(ownerNodeID: $0.ownerNodeID.isEmpty ? nil : $0.ownerNodeID, term: $0.term, remainingSeconds: $0.remainingSeconds)
         }
+    }
+}
+
+/// Native operator intent for one cluster. Absence preserves v1 election behaviour.
+/// Revision and operation identity prevent an old Start from undoing a later Stop.
+public struct ServiceControl: Codable, Equatable, Sendable {
+    public var running: Bool
+    public var priority: [String]
+    public var maintenance: Set<String>
+    public var automaticFailover: Bool
+    public var automaticFailback: Bool
+    public internal(set) var revision: Int64 = 0
+    public internal(set) var operationID: UUID?
+    public internal(set) var stoppedThroughTerm: Int64 = 0
+
+    public init(running: Bool = true, priority: [String] = [], maintenance: Set<String> = [],
+                automaticFailover: Bool = true, automaticFailback: Bool = false) {
+        self.running = running
+        self.priority = priority
+        self.maintenance = maintenance
+        self.automaticFailover = automaticFailover
+        self.automaticFailback = automaticFailback
+    }
+
+    var valid: Bool {
+        revision >= 0 && revision < Int64.max && stoppedThroughTerm >= 0 &&
+        priority.count <= WitnessServiceCredential.maxNodeTokens &&
+        Set(priority).count == priority.count && priority.allSatisfy(WitnessPrimaryPreference.validNodeID) &&
+        maintenance.isSubset(of: Set(priority))
+    }
+}
+
+public enum ServiceControlError: LocalizedError {
+    case stale, invalid
+    public var errorDescription: String? {
+        switch self {
+        case .stale: "Service settings changed. Reload before trying again."
+        case .invalid: "Choose valid paired instances for this service."
+        }
+    }
+}
+
+public struct ServiceDecision: Codable, Equatable, Sendable {
+    public let running: Bool
+    public let revision: Int64
+    public let selectedNodeID: String?
+    public let transferTo: String?
+    public let automaticFailback: Bool
+}
+
+/// All readiness evidence is local to this process and uses monotonic time.
+struct CandidateReports {
+    struct Report {
+        var instance: String
+        var received: Double
+        var readySince: Double
+    }
+    var lastContact = [String: Double]()
+    var reports = [String: Report]()
+    var offer: (node: String, since: Double, rotated: Bool)?
+    var requested: (node: String, until: Double)?
+    var failedTarget: String?
+    var retryAfter: Double = 0
+
+    mutating func expireRequest(now: Double) {
+        if let request = requested, request.until <= now {
+            failedTarget = request.node
+            retryAfter = now + 600
+            requested = nil
+        }
+    }
+    var lastGrant: Double?
+    static let freshness: Double = 45
+
+    mutating func update(node: String, instance: String, ready: Bool, now: Double) {
+        lastContact[node] = now
+        guard ready else { reports[node] = nil; return }
+        let prior = reports[node]
+        let continued = prior.map { $0.instance == instance && now - $0.received < Self.freshness } ?? false
+        reports[node] = Report(instance: instance, received: now, readySince: continued ? prior!.readySince : now)
+    }
+
+    mutating func select(_ policy: ServiceControl, owner: String?, now: Double) -> ServiceDecision {
+        let eligible = policy.priority.filter { node in
+            guard !policy.maintenance.contains(node), let report = reports[node] else { return false }
+            return now - report.received < Self.freshness
+        }
+        var selected: String?
+        var transfer: String?
+        expireRequest(now: now)
+        // The recipient may withdraw readiness while installing the final
+        // checkpoint. Keep a live owner's reservation until the target confirms
+        // again, disconnects, is excluded or the original window expires.
+        if let request = requested, !eligible.contains(request.node),
+           owner == nil || policy.maintenance.contains(request.node) || !policy.priority.contains(request.node)
+            || lastContact[request.node].map({ now - $0 >= Self.freshness }) != false {
+            failedTarget = request.node
+            retryAfter = now + 600
+            requested = nil
+        }
+        if policy.running {
+            if let owner {
+                offer = nil
+                selected = owner
+                if let target = requested?.node, target != owner {
+                    transfer = eligible.contains(target) ? target : nil
+                } else if policy.maintenance.contains(owner) {
+                    transfer = eligible.first
+                } else if policy.automaticFailback, now >= retryAfter, let first = policy.priority.first, first != owner,
+                          eligible.contains(first), let ready = reports[first]?.readySince,
+                          now - ready >= 60, now - (lastGrant ?? ready) >= 600 {
+                    transfer = first
+                }
+                if let transfer, requested == nil { requested = (transfer, now + 60) }
+            } else if let requested {
+                selected = requested.node
+            } else if policy.automaticFailover, !eligible.isEmpty {
+                // Avoid waiting indefinitely on a ready client that never acquires.
+                if let current = offer, let index = eligible.firstIndex(of: current.node),
+                   now - current.since >= 20, eligible.count > 1 {
+                    let next = eligible[(index + 1) % eligible.count]
+                    offer = (next, now, next != eligible.first)
+                } else if let current = offer, current.rotated, eligible.contains(current.node) {
+                    // Give the fallback its full turn even if the preferred Mac keeps reporting.
+                } else if offer?.node != eligible.first {
+                    offer = (eligible[0], now, false)
+                }
+                selected = offer?.node
+            } else if let first = policy.priority.first, eligible.contains(first) {
+                selected = first
+            }
+        }
+        return ServiceDecision(running: policy.running, revision: policy.revision, selectedNodeID: selected,
+                               transferTo: transfer, automaticFailback: policy.automaticFailback)
     }
 }

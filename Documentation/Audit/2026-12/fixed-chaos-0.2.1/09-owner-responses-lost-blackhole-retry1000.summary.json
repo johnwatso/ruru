@@ -1,0 +1,66 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 2,
+  "durationS" : 74.552667249999999,
+  "effects" : 1161,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 1161,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 28,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 4.4497100410000003,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 4.4497100410000003,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 1,
+  "participantIntervals" : 2,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "maxms" : 110.40154200000001,
+    "n" : 25,
+    "p50ms" : 60.342500000000001,
+    "p95ms" : 104.83933399999999,
+    "p99ms" : 110.40154200000001
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "maxms" : 109.75775,
+    "n" : 26,
+    "p50ms" : 59.551791000000001,
+    "p95ms" : 103.906417,
+    "p99ms" : 109.75775
+  },
+  "renewTotal" : 26,
+  "safetyHolds" : true,
+  "scenario" : "09-owner-responses-lost-blackhole-retry1000",
+  "seed" : 1,
+  "statusCounts" : {
+    "acquire:200" : 2,
+    "acquire:409" : 28,
+    "renew:200" : 26
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 69.749502000999996
+}

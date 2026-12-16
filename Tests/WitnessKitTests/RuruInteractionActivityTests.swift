@@ -80,8 +80,8 @@ final class RuruInteractionActivityTests: XCTestCase {
         XCTAssertEqual(state(30, recovering: true), .recovering)
         XCTAssertEqual(WitnessLeasePresentation(lease: nil, leaseSeconds: 30, recovering: false), .unowned)
         XCTAssertEqual(state(28).symbolName, "arrow.trianglehead.2.clockwise.rotate.90.circle.fill")
-        XCTAssertEqual(state(28).idleCaption, "In Sync")
+        XCTAssertEqual(state(28).idleCaption, "Renewing")
         XCTAssertNotEqual(state(4).symbolName, state(28).symbolName)
-        XCTAssertNotEqual(state(0).idleCaption, "In Sync")
+        XCTAssertNotEqual(state(0).idleCaption, "Renewing")
     }
 }

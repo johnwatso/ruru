@@ -82,6 +82,25 @@ final class PairingTests: XCTestCase {
         do { _ = try await desk.createCode(for: "bot"); XCTFail("Unbounded codes") } catch {}
     }
 
+    func testCreationInvitationsCannotJoinAndJoinCodesCannotCreate() async throws {
+        let desk = PairingDesk()
+        let join = try await desk.createCode(for: "existing")
+        let misuse = await desk.claim(code: join.code, nodeID: "a", nodeName: nil, proposedService: "New")
+        XCTAssertEqual(misuse, .invalid)
+        let create = try await desk.createServiceInvitation()
+        XCTAssertTrue(create.createsService)
+        let attempt = await desk.claim(code: create.code, nodeID: "a", nodeName: nil)
+        XCTAssertEqual(attempt, .invalid)
+        let valid = try await desk.createServiceInvitation()
+        guard case .accepted(let id) = await desk.claim(code: valid.code, nodeID: "a", nodeName: nil, proposedService: "Bot") else { return XCTFail() }
+        let pending = await desk.pendingRequests()
+        XCTAssertEqual(pending.first?.proposedService, "Bot")
+        XCTAssertEqual(pending.first?.verification.count, 8)
+        let reuse = await desk.claim(code: valid.code, nodeID: "b", nodeName: nil, proposedService: "Bot")
+        XCTAssertEqual(reuse, .invalid)
+        do { try await desk.approve(id, with: credential); XCTFail("wrong service") } catch {}
+    }
+
     func testRuruClientPairsWithTheRealServerAndCanThenLease() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RuruPairing-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -95,9 +114,17 @@ final class PairingTests: XCTestCase {
         let desk = server.pairing
 
         let code = try await desk.createCode(for: "bot")
+        actor Verification {
+            var value: String?
+            func record(_ value: String) { self.value = value }
+        }
+        let verification = Verification()
+        let key = try RuruTransferIdentity(seed: Data(repeating: 7, count: 32)).publicKey
         let pairing = Task {
-            try await RuruPairing.pair(endpoint: endpoint, code: code.code, nodeID: "studio", nodeName: "Studio Mac",
-                                       timeout: .seconds(20), session: URLSession(configuration: .ephemeral))
+            try await RuruPairing.request(endpoint: endpoint, code: code.code, nodeID: "studio", nodeName: "Studio Mac",
+                                          transferKey: key, timeout: .seconds(20), session: URLSession(configuration: .ephemeral)) {
+                await verification.record($0)
+            }
         }
         var request: PairingDesk.Request?
         for _ in 0..<100 where request == nil {
@@ -108,6 +135,9 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(pending.nodeName, "Studio Mac")
         try await desk.approve(pending.id, with: .init(clusterID: "bot", token: credential.token, leaseSeconds: 20))
         let configuration = try await pairing.value
+        let fingerprint = await verification.value
+        XCTAssertEqual(pending.transferKey, key)
+        XCTAssertEqual(fingerprint, pending.verification)
         XCTAssertEqual(configuration.clusterID, "bot")
         XCTAssertEqual(configuration.token, credential.token)
 

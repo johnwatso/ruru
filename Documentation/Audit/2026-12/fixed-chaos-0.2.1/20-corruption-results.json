@@ -1,0 +1,264 @@
+[
+  {
+    "acknowledgedTerm" : 9,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 10,
+    "opened" : true,
+    "recoverySeconds" : 9.9631835410000011,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=9"
+    ],
+    "termRegressed" : false,
+    "variant" : "intact"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-db-truncated-half-03294062\/db\/leases.duckdb.wal\\\": Could not read enough bytes from file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-db-truncated-half-03294062\/db\/leases.duckdb\\\": attempted to read 262144 bytes from location 1585152\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-truncated-half"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-db-zero-length-D4BB64CC\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-zero-length"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-db-header-flip-906A2E83\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-header-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 10,
+    "opened" : true,
+    "recoverySeconds" : 9.9667915830000009,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=9"
+    ],
+    "termRegressed" : false,
+    "variant" : "db-middle-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-db-tail-flip-B9FFB928\/db\/leases.duckdb.wal\\\": Corrupt database file: computed checksum 3015937269083427333 does not match stored checksum 1215820901224813829 in block at location 1585152\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-tail-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "Ownership database: Previously initialized DuckDB storage is missing or damaged. It will not be reset.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-deleted-marker-kept"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "Ownership database: An unmarked DuckDB database exists. It will not be replaced or adopted.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "marker-deleted"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "The ownership high-water record is missing. Restore Ruru from a backup; it will not be recreated.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "highwater-deleted"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "The ownership high-water record is damaged. Restore Ruru from a backup; it will not be reset.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "highwater-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "The ownership high-water record is older than the database. Restore Ruru from a backup.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "highwater-rolled-back"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "Ownership database: Previously initialized DuckDB storage is missing or damaged. It will not be reset.",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "db-and-wal-deleted-markers-kept"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 10,
+    "opened" : true,
+    "recoverySeconds" : 9.9679551249999996,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=4"
+    ],
+    "termRegressed" : false,
+    "variant" : "wal-deleted"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 10,
+    "opened" : true,
+    "recoverySeconds" : 9.9649471670000001,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=6"
+    ],
+    "termRegressed" : false,
+    "variant" : "wal-truncated-half"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 10,
+    "opened" : true,
+    "recoverySeconds" : 9.9642947500000005,
+    "stop" : "sigkill",
+    "storedTerms" : [
+      "bot=8"
+    ],
+    "termRegressed" : false,
+    "variant" : "wal-truncated-last-64B"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-wal-middle-flip-BDF1EF0A\/db\/leases.duckdb.wal\\\": Corrupt WAL file: entry at byte position 5115 computed checksum 14073874347275678978 does not match stored checksum 11423787441544852738\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "wal-middle-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: Failure while replaying WAL file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-sigkill-wal-tail-flip-5213EB79\/db\/leases.duckdb.wal\\\": Corrupt WAL file: entry at byte position 10161 computed checksum 11923705307119039294 does not match stored checksum 16682508785240467321\"))",
+    "opened" : false,
+    "stop" : "sigkill",
+    "variant" : "wal-tail-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "nextAcquireStatus" : 200,
+    "nextTerm" : 10,
+    "opened" : true,
+    "recoverySeconds" : 9.9655687079999993,
+    "stop" : "clean",
+    "storedTerms" : [
+      "bot=9"
+    ],
+    "termRegressed" : false,
+    "variant" : "intact"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "connectionQueryError(reason: Optional(\"IO Error: Could not read enough bytes from file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-clean-db-truncated-half-30AD1E02\/db\/leases.duckdb\\\": attempted to read 262144 bytes from location 1585152\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-truncated-half"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-clean-db-zero-length-4A9BA412\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-zero-length"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "databaseFailedToInitialize(reason: Optional(\"IO Error: The file \\\"\/private\/tmp\/claude-501\/s\/774050869265\/scratchpad\/chaos-final\/work\/20-corruption-clean-db-header-flip-6575F092\/db\/leases.duckdb\\\" exists, but it is not a valid DuckDB database file!\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-header-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "connectionQueryError(reason: Optional(\"IO Error: Corrupt database file: computed checksum 10086233267567512443 does not match stored checksum 1876350828777950075 in block at location 798720\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-middle-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "connectionQueryError(reason: Optional(\"IO Error: Corrupt database file: computed checksum 1910897232418460165 does not match stored checksum 2558443384649815301 in block at location 2371584\"))",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-tail-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "Ownership database: Previously initialized DuckDB storage is missing or damaged. It will not be reset.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-deleted-marker-kept"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "Ownership database: An unmarked DuckDB database exists. It will not be replaced or adopted.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "marker-deleted"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "The ownership high-water record is missing. Restore Ruru from a backup; it will not be recreated.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "highwater-deleted"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "The ownership high-water record is damaged. Restore Ruru from a backup; it will not be reset.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "highwater-flip"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "The ownership high-water record is older than the database. Restore Ruru from a backup.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "highwater-rolled-back"
+  },
+  {
+    "acknowledgedTerm" : 9,
+    "dbPreserved" : true,
+    "error" : "Ownership database: Previously initialized DuckDB storage is missing or damaged. It will not be reset.",
+    "opened" : false,
+    "stop" : "clean",
+    "variant" : "db-and-wal-deleted-markers-kept"
+  }
+]

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -18,6 +19,7 @@ public actor PairingDesk {
         public let code: String
         public let clusterID: String
         public let expiresIn: Double
+        public var createsService = false
     }
 
     public struct Request: Sendable, Equatable, Identifiable {
@@ -26,6 +28,11 @@ public actor PairingDesk {
         public let nodeID: String
         public let nodeName: String?
         public let age: Double
+        public var transferKey: Data?
+        public var proposedService: String?
+        public var verification: String {
+            SHA256.hash(data: Data(id.utf8) + (transferKey ?? Data())).prefix(4).map { String(format: "%02X", $0) }.joined()
+        }
     }
 
     public struct Credential: Codable, Sendable, Equatable {
@@ -41,9 +48,11 @@ public actor PairingDesk {
         case pending, approved(Credential), rejected, expired
     }
 
-    private struct ActiveCode { let clusterID: String; let expires: Double }
+    private struct ActiveCode { let clusterID: String; let expires: Double; let createsService: Bool }
     private struct Pending {
         let clusterID: String, nodeID: String, nodeName: String?, created: Double
+        var transferKey: Data?
+        var proposedService: String?
         var decision: Decision = .waiting
         enum Decision { case waiting, approved(Credential), rejected }
     }
@@ -65,18 +74,26 @@ public actor PairingDesk {
 
     /// Creates a code for `clusterID`. Throws when too many are already live.
     public func createCode(for clusterID: String) throws -> Code {
+        try issue(clusterID, createsService: false)
+    }
+
+    public func createServiceInvitation() throws -> Code {
+        try issue(UUID().uuidString.lowercased(), createsService: true)
+    }
+
+    private func issue(_ clusterID: String, createsService: Bool) throws -> Code {
         prune()
         guard codes.count < Self.maxCodes else { throw WitnessError.invalidConfiguration }
         var code: String
         repeat { code = try Self.randomCode() } while codes[code] != nil
-        codes[code] = ActiveCode(clusterID: clusterID, expires: clock() + Self.codeLifetime)
-        return Code(code: Self.display(code), clusterID: clusterID, expiresIn: Self.codeLifetime)
+        codes[code] = ActiveCode(clusterID: clusterID, expires: clock() + Self.codeLifetime, createsService: createsService)
+        return Code(code: Self.display(code), clusterID: clusterID, expiresIn: Self.codeLifetime, createsService: createsService)
     }
 
     public func activeCodes() -> [Code] {
         prune()
         let now = clock()
-        return codes.map { Code(code: Self.display($0.key), clusterID: $0.value.clusterID, expiresIn: $0.value.expires - now) }
+        return codes.map { Code(code: Self.display($0.key), clusterID: $0.value.clusterID, expiresIn: $0.value.expires - now, createsService: $0.value.createsService) }
             .sorted { $0.expiresIn > $1.expiresIn }
     }
 
@@ -91,7 +108,7 @@ public actor PairingDesk {
         return requests.compactMap { id, request in
             guard case .waiting = request.decision else { return nil }
             return Request(id: id, clusterID: request.clusterID, nodeID: request.nodeID,
-                           nodeName: request.nodeName, age: now - request.created)
+                           nodeName: request.nodeName, age: now - request.created, transferKey: request.transferKey, proposedService: request.proposedService)
         }.sorted { $0.age > $1.age }
     }
 
@@ -119,7 +136,7 @@ public actor PairingDesk {
     enum ClaimResult: Equatable { case accepted(String), invalid, throttled, full }
 
     /// Exchanges a code for a pending request ID. The code is used up either way.
-    func claim(code: String, nodeID: String, nodeName: String?) -> ClaimResult {
+    func claim(code: String, nodeID: String, nodeName: String?, proposedService: String? = nil, transferKey: Data? = nil) -> ClaimResult {
         prune()
         let now = clock()
         guard failures.count < Self.maxFailuresPerMinute else { return .throttled }
@@ -128,8 +145,13 @@ public actor PairingDesk {
             failures.append(now)
             return .invalid
         }
+        guard transferKey == nil || transferKey?.count == 32 else { return .invalid }
+        guard active.createsService == (proposedService != nil) else { return .invalid }
+        if let proposedService {
+            guard WitnessNodeName.normalized(proposedService) == proposedService, proposedService.utf8.count <= 64 else { return .invalid }
+        }
         guard let id = try? Self.randomID() else { return .full }
-        requests[id] = Pending(clusterID: active.clusterID, nodeID: nodeID, nodeName: nodeName, created: now)
+        requests[id] = Pending(clusterID: active.clusterID, nodeID: nodeID, nodeName: nodeName, created: now, transferKey: transferKey, proposedService: proposedService)
         return .accepted(id)
     }
 

@@ -18,7 +18,8 @@ public enum LegacyAuthorityReplacement {
         let nativeLock = try DatabaseInstanceLock(url: databaseURL.appendingPathExtension("lock"))
         // Never move lock files: another process must contend on the same inode.
         return try withExtendedLifetime((legacyLock, nativeLock)) {
-            for path in [databaseURL, databaseURL.appendingPathExtension("initialized"), databaseURL.appendingPathExtension("wal")] {
+            let highWater = LeaseHighWaterFile(databaseURL: databaseURL)
+            for path in [databaseURL, databaseURL.appendingPathExtension("initialized"), databaseURL.appendingPathExtension("wal"), highWater.url] {
                 guard !files.fileExists(atPath: path.path) else {
                     throw WitnessError.database("DuckDB storage already exists. Legacy setup cannot replace or repair it.")
                 }
@@ -64,7 +65,9 @@ public enum LegacyAuthorityReplacement {
             try LeaseDatabaseSetup.synchronizeDirectory(archive.deletingLastPathComponent())
             try LeaseDatabaseSetup.synchronizeDirectory(databaseURL.deletingLastPathComponent())
             // The marker and schema creation remain crash-safe and fail closed.
-            _ = try LeaseDatabaseSetup.createFreshDatabase(url: databaseURL, legacyURL: legacyURL)
+            let record = LeaseHighWater.fresh()
+            try highWater.write(record)
+            _ = try LeaseDatabaseSetup.createFreshDatabase(url: databaseURL, legacyURL: legacyURL, lineage: record.lineage)
             return archive
         }
     }

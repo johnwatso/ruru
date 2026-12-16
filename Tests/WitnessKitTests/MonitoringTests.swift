@@ -7,6 +7,21 @@ final class MonitoringTests: XCTestCase {
         MonitorResult(time: Date(timeIntervalSince1970: at), ok: ok, latencyMilliseconds: ok ? 5 : nil, detail: ok ? "OK" : "Down")
     }
 
+    func testLocationAndCertificateChecks() throws {
+        var target = MonitorTarget(name: "Public", kind: .http, url: "https://example.com", location: "AKL", purpose: .certificate)
+        XCTAssertTrue(target.isValid)
+        XCTAssertEqual(try JSONDecoder().decode(MonitorTarget.self, from: JSONEncoder().encode(target)), target)
+        let now = Date()
+        XCTAssertTrue(MonitorProbe.certificateResult(expiry: now + 14 * 86400, now: now).ok)
+        XCTAssertTrue(MonitorProbe.certificateResult(expiry: now + 13 * 86400, now: now).isFailure)
+        XCTAssertTrue(MonitorProbe.certificateResult(expiry: nil, now: now).inconclusive)
+        target.url = "http://example.com"
+        XCTAssertFalse(target.isValid)
+        target.location = "Bad\nSite"
+        target.purpose = .advanced
+        XCTAssertFalse(target.isValid)
+    }
+
     func testTargetValidation() {
         XCTAssertTrue(MonitorTarget(name: "NAS", kind: .tcp, host: "192.168.1.20", port: 445).isValid)
         XCTAssertTrue(MonitorTarget(name: "Site", kind: .http, url: "https://example.com/health").isValid)

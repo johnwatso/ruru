@@ -10,7 +10,7 @@
             "scale": 1.16,
             "translation-in-points": [
               0,
-              0
+              -48
             ]
           },
           "fill-specializations": [
@@ -29,7 +29,7 @@
             "scale": 1.16,
             "translation-in-points": [
               0,
-              0
+              -48
             ]
           },
           "fill-specializations": [
@@ -48,7 +48,7 @@
             "scale": 1.16,
             "translation-in-points": [
               0,
-              0
+              -48
             ]
           },
           "fill-specializations": [
@@ -63,35 +63,17 @@
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.35
+        "opacity": 0.08
       },
       "translucency": {
         "enabled": false,
         "value": 0.5
-      }
+      },
+      "specular": false
     },
     {
-      "name": "Face and Wing",
+      "name": "Face",
       "layers": [
-        {
-          "image-name": "wing.svg",
-          "name": "Wing",
-          "position": {
-            "scale": 1.16,
-            "translation-in-points": [
-              0,
-              0
-            ]
-          },
-          "fill-specializations": [
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.90196,0.85490,0.94902,1.00000"
-              }
-            }
-          ]
-        },
         {
           "image-name": "mask.svg",
           "name": "Facial Mask",
@@ -99,7 +81,7 @@
             "scale": 1.16,
             "translation-in-points": [
               0,
-              0
+              -48
             ]
           },
           "fill-specializations": [
@@ -114,13 +96,47 @@
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.35
+        "opacity": 0.22
       },
       "translucency": {
         "enabled": true,
-        "value": 0.6
+        "value": 0.42
       },
-      "blur-material": 0.8
+      "specular": false
+    },
+    {
+      "name": "Wing",
+      "layers": [
+        {
+          "image-name": "wing.svg",
+          "name": "Wing",
+          "position": {
+            "scale": 1.16,
+            "translation-in-points": [
+              0,
+              -48
+            ]
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.90196,0.85490,0.94902,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.22
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.42
+      },
+      "blur-material": 0.8,
+      "specular": false
     },
     {
       "name": "Body",
@@ -132,7 +148,7 @@
             "scale": 1.16,
             "translation-in-points": [
               0,
-              0
+              -48
             ]
           },
           "fill-specializations": [
@@ -147,13 +163,13 @@
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.5
+        "opacity": 0.25
       },
       "translucency": {
         "enabled": true,
-        "value": 0.85
+        "value": 0.62
       },
-      "blur-material": 0.8
+      "specular": false
     },
     {
       "name": "Background",
@@ -161,6 +177,7 @@
         {
           "image-name": "background.svg",
           "name": "Gradient",
+          "hidden": true,
           "hidden-specializations": [
             {
               "appearance": "dark",
@@ -188,8 +205,8 @@
     {
       "value": {
         "linear-gradient": [
-          "display-p3:0.70588,0.33333,0.94902,1.00000",
-          "display-p3:0.25000,0.78431,1.00000,1.00000"
+          "srgb:0.506,0.373,0.980,1.00000",
+          "srgb:0.298,0.235,0.875,1.00000"
         ]
       }
     },
@@ -197,8 +214,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "display-p3:0.10588,0.12941,0.30196,1.00000",
-          "display-p3:0.00784,0.00784,0.03137,1.00000"
+          "srgb:0.224,0.192,0.392,1.00000",
+          "srgb:0.078,0.086,0.133,1.00000"
         ]
       }
     }

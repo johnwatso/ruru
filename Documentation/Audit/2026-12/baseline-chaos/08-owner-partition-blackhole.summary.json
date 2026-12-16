@@ -1,0 +1,68 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "distinctTerms" : 2,
+  "durationS" : 31.572643541000001,
+  "effects" : 462,
+  "effectsAfterDeadline" : 0,
+  "failoverS" : 9.2493440420000006,
+  "fencedAccepted" : 462,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 10,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 1.883542375,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 1.883542375,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 1,
+  "participantIntervals" : 2,
+  "renewClientLatency" : {
+    "maxms" : 58.624583000000001,
+    "n" : 8,
+    "p50ms" : 56.861708999999998,
+    "p95ms" : 58.624583000000001,
+    "p99ms" : 58.624583000000001
+  },
+  "renewFailures" : 1,
+  "renewServerLatency" : {
+    "maxms" : 57.856541999999997,
+    "n" : 8,
+    "p50ms" : 56.196083999999999,
+    "p95ms" : 57.856541999999997,
+    "p99ms" : 57.856541999999997
+  },
+  "renewTotal" : 9,
+  "safetyHolds" : true,
+  "scenario" : "08-owner-partition-blackhole",
+  "seed" : 1,
+  "statusCounts" : {
+    "acquire:200" : 2,
+    "acquire:409" : 20,
+    "acquire:request_blackhole" : 1,
+    "renew:200" : 8,
+    "renew:request_blackhole" : 1
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 29.479969166
+}

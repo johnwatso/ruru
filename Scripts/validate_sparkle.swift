@@ -78,7 +78,19 @@ do {
             require(info[plistKey] as? String == String(yaml[valueRange]), "Built \(plistKey) differs from project.yml.")
         } else { failures.append("Missing \(setting) in project.yml.") }
     }
+    require(info["SUVerifyUpdateBeforeExtraction"] as? Bool == true,
+            "SUVerifyUpdateBeforeExtraction must be on, so archives are verified before they are extracted.")
     require(FileManager.default.fileExists(atPath: appURL.appendingPathComponent("Contents/Frameworks/Sparkle.framework/Sparkle").path), "Sparkle framework is not embedded.")
+    // Sparkle 2.9.6 fixes GHSA-3x7w-j75x-ppq5 and GHSA-4v99-qgq9-6pxp.
+    let minimumSparkle = "2.9.6"
+    let sparkleInfo = appURL.appendingPathComponent("Contents/Frameworks/Sparkle.framework/Resources/Info.plist")
+    if let plist = try? Data(contentsOf: sparkleInfo),
+       let values = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
+       let embedded = values["CFBundleShortVersionString"] as? String {
+        require(embedded.compare(minimumSparkle, options: .numeric) != .orderedAscending,
+                "Embedded Sparkle \(embedded) is below the minimum \(minimumSparkle).")
+        print("Embedded Sparkle \(embedded).")
+    } else { failures.append("Cannot read the embedded Sparkle version.") }
     for path in ["docs/appcast.xml", "docs/beta/appcast.xml"] {
         let parser = XMLParser(data: try Data(contentsOf: root.appendingPathComponent(path)))
         let validator = FeedValidator()

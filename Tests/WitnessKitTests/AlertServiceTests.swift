@@ -142,6 +142,29 @@ final class AlertServiceTests: XCTestCase {
 
     // MARK: End to end
 
+    func testLegacyAndDefaultSubscriptionsShareDeliveryOnlyForTheSameSubject() async throws {
+        let transport = FakeTransport(), clock = AlertTestClock(start)
+        let service = makeService(transport: transport, clock: clock)
+        _ = await service.start(capabilities: .init(monitoring: true), legacy: .defaults)
+        let rules = await service.snapshot().rules
+        let rule = try XCTUnwrap(rules.first { $0.trigger == .monitorUnavailable })
+        var copy = try await service.duplicateRule(rule.id)
+        copy.delivery = DeliveryChoice(useAllEnabled: false, destinations: [.macOS])
+        _ = try await service.saveRule(copy)
+        let first = down(start)
+        let otherSite = SubjectRef(source: .monitoring, kind: "monitor", id: "other", name: "Website")
+        let another = AlertSignal(trigger: first.trigger, subject: otherSite, shape: first.shape, title: first.title,
+                                  detail: first.detail, basis: first.basis, observedAt: start)
+        await service.ingest([first, another])
+        await eventually { transport.sent.count >= 4 }
+        await service.ingest([up(start)])
+        await eventually { transport.sent.filter { $0.kind == .recovered }.count >= 2 }
+        XCTAssertEqual(transport.sent.filter { $0.kind == .opened }.count, 4)
+        XCTAssertEqual(transport.sent.filter { $0.kind == .opened && $0.destination == .macOS }.count, 2)
+        let history = await service.snapshot().history
+        XCTAssertEqual(history.filter { $0.kind == .opened }.count, 4)
+    }
+
     func testOutageDeliversOnceAndRecoveryOnceAndRecordsHistory() async throws {
         let transport = FakeTransport(), clock = AlertTestClock(start)
         let service = makeService(transport: transport, clock: clock)
@@ -425,7 +448,7 @@ final class AlertDispatcherTests: XCTestCase {
         let flaky = Flaky()
         let results = ResultBox()
         let dispatcher = AlertDispatcher(transport: flaky, queueLimit: 3, retryDelay: .milliseconds(20)) { _, outcome in await results.add(outcome) }
-        await dispatcher.enqueue(note("first"), to: [.notify])
+        await dispatcher.enqueue(note("first"), to: [.ntfy])
         let began = Date()
         while await results.outcomes.isEmpty, Date().timeIntervalSince(began) < 2 { try await Task.sleep(for: .milliseconds(10)) }
         let first = await results.outcomes.first
@@ -485,7 +508,7 @@ final class AlertLeaseIsolationTests: XCTestCase {
         let leases = try LeaseStore(databaseURL: folder.appendingPathComponent("leases.duckdb"))
         let service = AlertService(.init(rulesURL: folder.appendingPathComponent("alert-rules.json"),
                                          databaseURL: folder.appendingPathComponent("alerts.duckdb"),
-                                         transport: HangingTransport(), enabledDestinations: { [.macOS, .discord, .notify] }))
+                                         transport: HangingTransport(), enabledDestinations: { [.macOS, .discord, .ntfy] }))
         _ = await service.start(capabilities: .init(monitoring: true), legacy: .defaults)
         let first = await leases.apply(.acquire, request: LeaseRequest(clusterID: "bot", nodeID: "primary", term: 0))
         XCTAssertEqual(first.status, 200)

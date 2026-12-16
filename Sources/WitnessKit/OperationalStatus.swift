@@ -98,11 +98,13 @@ public actor OperationalStatusRegistry {
               report.version == 1, report.clusterID == cluster,
               WitnessPrimaryPreference.validNodeID(report.nodeID),
               report.nodeName == nil || WitnessNodeName.normalized(report.nodeName) != nil,
-              identity.permits(nodeID: report.nodeID),
               report.components.count <= Self.maxComponents,
               isValid(report.components) else {
             return .error("invalid_request", status: 400)
         }
+        // A node token, or the shared token for a paired node, may not report
+        // for another node (SEC-N-10).
+        guard identity.permits(nodeID: report.nodeID) else { return .error("forbidden_node", status: 403) }
         let now = clock()
         prune(at: now)
         guard entries[cluster]?[report.nodeID] != nil || (entries[cluster]?.count ?? 0) < Self.maxNodesPerService else {

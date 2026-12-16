@@ -21,9 +21,13 @@ settings:
     Release:
       ONLY_ACTIVE_ARCH: NO
 packages:
+  WebAuthn:
+    url: https://github.com/brokenhandsio/swift-webauthn.git
+    revision: 2b6b4d4cfe9a3d65955ba94dbc09425637952dae
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.9.5
+    # 2.9.6+ fixes GHSA-3x7w-j75x-ppq5 and GHSA-4v99-qgq9-6pxp (SEC-A-01).
+    exactVersion: 2.10.1
   DuckDB:
     url: https://github.com/duckdb/duckdb-swift
     exactVersion: 1.1.3
@@ -57,10 +61,6 @@ targets:
     platform: macOS
     sources:
       - path: Sources/Ruru
-        excludes:
-          # Shelved until Ruru is active and in use; see Documentation/WEB_UI.md.
-          - RuruWebUI.swift
-          - RuruWebAssets.swift
       - path: ruru.icon
         type: file
         buildPhase: resources
@@ -71,6 +71,8 @@ targets:
     dependencies:
       - target: WitnessKit
       - target: RuruAlerting
+      - package: WebAuthn
+        product: WebAuthn
       # Both frameworks use DuckDB; the app must embed Xcode's shared package product.
       - package: DuckDB
         product: DuckDB
@@ -93,12 +95,15 @@ targets:
     info:
       path: Configuration/Ruru-Info.plist
       properties:
+        NSLocalNetworkUsageDescription: Ruru discovers local services when you choose Discover and checks devices you select.
+        NSBonjourServices: ["_http._tcp", "_https._tcp", "_ssh._tcp", "_smb._tcp"]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SUFeedURL: $(SPARKLE_FEED_URL)
         SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
         SUEnableAutomaticChecks: true
         SUAutomaticallyUpdate: false
+        SUVerifyUpdateBeforeExtraction: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.ruruapp.ruru
@@ -123,6 +128,14 @@ targets:
     platform: macOS
     sources:
       - Tests/WitnessKitTests
+      - Sources/Ruru/Management
+      - Sources/Ruru/WitnessAppModel.swift
+      - Sources/Ruru/LocalSuggestions.swift
+      - Sources/Ruru/WitnessPage.swift
+      - Sources/Ruru/WitnessConsoleStyle.swift
+      - Sources/Ruru/WitnessKeychain.swift
+      - Sources/Ruru/AppUpdater.swift
+      - Sources/Ruru/UpToDateUserDriver.swift
       - Sources/Ruru/WitnessConfiguration.swift
       - Sources/Ruru/RuruUpdateConfiguration.swift
       - Sources/Ruru/RuruBackup.swift
@@ -136,11 +149,15 @@ targets:
     dependencies:
       - target: WitnessKit
       - target: RuruAlerting
+      - package: WebAuthn
+        product: WebAuthn
+      - package: Sparkle
       # Conformance tests run the public client against the real server.
       - package: RuruClient
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.ruruapp.ruru.tests
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CONSOLE_TESTS"
   RuruClientTests:
     type: bundle.unit-test
     platform: macOS
@@ -162,7 +179,53 @@ targets:
       base:
         SKIP_INSTALL: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path"
+  # Pre-release fault-injection suite (Scripts/Chaos/run_chaos.sh). Not part
+  # of the Ruru scheme's tests: it spawns processes and runs for minutes.
+  ChaosAuthority:
+    type: tool
+    platform: macOS
+    sources: [Tests/Chaos/Authority, Tests/Chaos/Common]
+    dependencies:
+      - target: WitnessKit
+    settings:
+      base:
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path"
+  ChaosParticipant:
+    type: tool
+    platform: macOS
+    sources: [Tests/Chaos/Participant, Tests/Chaos/Common]
+    dependencies:
+      - package: RuruClient
+    settings:
+      base:
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+  ChaosTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/ChaosTests, Tests/Chaos/Common]
+    dependencies:
+      - target: WitnessKit
+      - package: RuruClient
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ruruapp.ruru.chaos-tests
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
 schemes:
+  RuruChaos:
+    build:
+      targets:
+        ChaosTests: [test]
+        ChaosAuthority: [test]
+        ChaosParticipant: [test]
+    test:
+      targets: [ChaosTests]
+      parallelizable: false
   Ruru:
     build:
       targets:

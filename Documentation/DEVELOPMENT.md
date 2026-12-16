@@ -27,12 +27,32 @@ framework used by both WitnessKit and RuruAlerting. Keep this dependency even
 though the app's SwiftUI code does not import DuckDB. A successful link alone
 does not prove that the distributed bundle can find all its libraries.
 
-## Shelved Web UI
+## Browser management
 
-The browser console prototype is excluded from both Debug and Release builds,
-with no WebAuthn package dependency or runtime handler. All Web UI development,
-design and validation tasks are deferred until Ruru is active and in use; see
-[Web UI status](WEB_UI.md). Do not re-enable it as part of deployment validation.
+Browser code lives in `Sources/Ruru/Management`. The app target and isolated
+WitnessKitTests share the Core directory. Server-rendered HTML, styles and
+the browser bridge ship as Swift resources. The approved design references
+in `Documentation/Design/WebUI` stay outside the application bundle. Keep
+management off the client port and update both the [operator guide](REMOTE_ACCESS.md)
+and [acceptance record](WEB_UI_ACCEPTANCE.md) as capabilities change.
+
+The optional ManagementTests browser fixture requires a private empty
+scratch directory. With TEST_RUNNER_RURU_FIXTURE set to its path, run
+`xcodebuild -project Ruru.xcodeproj -scheme Ruru -only-testing:WitnessKitTests/ManagementTests/testBrowserFixture test`.
+Only the unit test target accepts localhost for WebAuthn. The fixture writes
+a ready file with an ephemeral port and disposable invitation. Visit
+http://localhost on that port in a fresh browser profile with a virtual
+user-verifying CTAP2 authenticator. Register, write the matching digits
+without a newline to the approve file, wait for approved, sign in and
+open Services. Check that the AKL owner and IVC standby appear. Take the
+browser offline for 16 seconds. The protection badge should disappear and
+Stop should become unavailable. Reconnect, select Services, confirm Stop
+Service and complete a fresh passkey check. Verify Stopping, download a disposable backup in Settings → Storage,
+then sign out. The fixture reports before and during renewal latency
+and counts verified transfers for a separate loopback service. Create the done file to check renewal refusal.
+The fixture closes after 90 seconds. Keep its directory out of source
+control and remove it after use. Routine test runs use synthetic signed
+assertions and require no hardware key, app launch or real Keychain.
 
 ## Tests and preview
 

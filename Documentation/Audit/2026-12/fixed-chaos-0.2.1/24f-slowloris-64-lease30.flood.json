@@ -1,0 +1,78 @@
+{
+  "anyOwnerValidPctDuringFlood" : 100,
+  "authorityResources" : {
+    "cpuMaxPct" : 135,
+    "cpuMeanPct" : 118.78547008547017,
+    "rssMaxMB" : 150.546875,
+    "rssMinMB" : 50.015625,
+    "samples" : 117
+  },
+  "baseline" : {
+    "failureKinds" : {
+
+    },
+    "renewClient" : {
+      "maxms" : 47.178167000000002,
+      "n" : 1,
+      "p50ms" : 47.178167000000002,
+      "p95ms" : 47.178167000000002,
+      "p99ms" : 47.178167000000002
+    },
+    "renewFailures" : 0,
+    "renewServer" : {
+      "maxms" : 46.583750000000002,
+      "n" : 1,
+      "p50ms" : 46.583750000000002,
+      "p95ms" : 46.583750000000002,
+      "p99ms" : 46.583750000000002
+    },
+    "renewTotal" : 1
+  },
+  "duringFlood" : {
+    "failureKinds" : {
+
+    },
+    "renewClient" : {
+      "maxms" : 149.16429199999999,
+      "n" : 7,
+      "p50ms" : 87.605417000000003,
+      "p95ms" : 149.16429199999999,
+      "p99ms" : 149.16429199999999
+    },
+    "renewFailures" : 0,
+    "renewServer" : {
+      "maxms" : 148.00512499999999,
+      "n" : 7,
+      "p50ms" : 87.339875000000006,
+      "p95ms" : 148.00512499999999,
+      "p99ms" : 148.00512499999999
+    },
+    "renewTotal" : 7
+  },
+  "flood" : [
+    {
+      "completedOrOpened" : 57615,
+      "connectFailures" : 0,
+      "emptyOrReset" : 0,
+      "label" : "slowloris",
+      "statuses" : {
+
+      },
+      "threads" : 64
+    }
+  ],
+  "floodSeconds" : 60,
+  "leaseSeconds" : 30,
+  "maxNoOwnerGapS" : 0,
+  "originalOwnerValidPctDuringFlood" : 100,
+  "ownershipLosses" : 0,
+  "recoveryAfterFloodS" : 0.001404792,
+  "testProcessResources" : {
+    "cpuMaxPct" : 6.7999999999999998,
+    "cpuMeanPct" : 1.7418803418803417,
+    "rssMaxMB" : 42.96875,
+    "rssMinMB" : 41.265625,
+    "samples" : 117
+  },
+  "transitions" : 0
+}

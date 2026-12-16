@@ -59,3 +59,16 @@ Copyright Cloudflare, Inc. Licensed under the Apache License, Version 2.0.
 The upstream license is reproduced in cloudflared-LICENSE.txt beside this notice.
 The app does not modify the connector's code; its slices are combined and signed
 for local development. The vendoring script records the archive SHA-256 digests.
+
+## Management console
+
+The owner console uses Swift WebAuthn (https://github.com/brokenhandsio/swift-webauthn),
+Swift Crypto, Swift ASN.1 and Swift Log under Apache 2.0. See the bundled
+swift-webauthn-LICENSE.txt, swift-crypto-LICENSE.txt, swift-asn1-LICENSE.txt
+and swift-log-LICENSE.txt. SwiftCBOR is distributed under the Unlicense.
+See SwiftCBOR-LICENSE.txt. ManagementSwiftBot.png uses the SwiftBot artwork
+covered by the SwiftBot notice above.
+
+The passkey fingerprint uses the Lucide 0.469.0 fingerprint paths from
+SwiftBot’s bundled icon set (https://github.com/lucide-icons/lucide).
+See Lucide-LICENSE.txt for the ISC notice.

@@ -52,13 +52,17 @@ public enum AlertSeverity: String, Codable, CaseIterable, Comparable, Sendable {
 }
 
 public enum AlertDestination: String, Codable, CaseIterable, Sendable {
-    case macOS, discord, notify
+    case macOS, discord, ntfy
+    // Retain old rules and delivery history without redirecting them to another provider.
+    case retiredNotify = "notify"
+    public static let allCases: [Self] = [.macOS, .discord, .ntfy]
 
     public var title: String {
         switch self {
         case .macOS: "macOS notifications"
         case .discord: "Discord"
-        case .notify: "Notify!"
+        case .ntfy: "ntfy"
+        case .retiredNotify: "Retired destination"
         }
     }
 }
@@ -193,6 +197,7 @@ public extension TriggerID {
     static let monitorUnavailable: TriggerID = "monitor.unavailable"
     static let monitorSlow: TriggerID = "monitor.slowResponse"
     static let primaryUnreachable: TriggerID = "guarding.primaryUnreachable"
+    static let handoverFailed: TriggerID = "guarding.handoverFailed"
     static let failoverCompleted: TriggerID = "guarding.failoverCompleted"
     static let ownershipTransferred: TriggerID = "guarding.ownershipTransferred"
     static let nodeDegraded: TriggerID = "operational.nodeDegraded"
@@ -230,6 +235,12 @@ public enum TriggerCatalogue {
               defaultSeverity: .critical, basis: .authoritativeLease,
               sampleTitle: "SwiftBot is down", sampleDetail: "Home Mac stopped renewing and no other server has taken over.",
               sampleRecoveryTitle: "SwiftBot is back"),
+        .init(id: .handoverFailed, source: .guarding, lifecycle: .condition,
+              title: "Handover failed", summary: "A requested switch did not complete.",
+              symbol: "arrow.triangle.swap", subjectNoun: "service",
+              thresholds: [.immediately], defaultThreshold: .immediately, defaultSeverity: .warning, basis: .authoritativeLease,
+              sampleTitle: "SwiftBot could not switch", sampleDetail: "Check readiness and sync on the selected Mac.",
+              sampleRecoveryTitle: "Handover completed"),
         .init(id: .failoverCompleted, source: .guarding, lifecycle: .event,
               title: "Failover completed", summary: "Another server took over a guarded service after its owner stopped renewing.",
               symbol: "arrow.triangle.swap", subjectNoun: "service",
@@ -564,6 +575,7 @@ public struct AlertIncident: Codable, Identifiable, Equatable, Sendable {
     public var flapCount: Int
     public var flapping: Bool
     /// A down notice was delivered and no recovery notice has followed.
+    public var acknowledgedAt: Date? = nil
     public var noticeOutstanding: Bool
     /// The open notice was held back (cooldown or quiet hours) and is still owed.
     public var needsOpenNotice: Bool
@@ -654,6 +666,9 @@ public struct OutgoingNotification: Sendable, Equatable {
     public var basis: AlertBasis
     public var subjectName: String
     public var groupName: String?
+    /// Stable local identity for merging overlapping subscriptions. It is
+    /// deliberately absent from destination payloads.
+    var subjectKey: String? = nil
     public var choice: DeliveryChoice
 }
 
@@ -691,4 +706,3 @@ public struct RollupSample: Sendable, Equatable {
         self.inconclusive = inconclusive; self.latencyMilliseconds = latencyMilliseconds
     }
 }
-

@@ -27,8 +27,8 @@ struct RuruIncidentGuidance {
             destination = .service(incident.subject.groupID ?? incident.subject.id)
         case .authority:
             if incident.trigger == .internetAccessDown {
-                detail = prefix + "Check this Mac's network and the connector in Internet Access. Restoring the route does not bypass lease recovery or change ownership."
-                action = "Review Internet Access"
+                detail = prefix + "Check this Mac's network and the connector in Remote Access. Restoring the route does not bypass lease recovery or change ownership."
+                action = "Review Remote Access"
                 destination = .internet
             } else {
                 detail = prefix + (incident.trigger == .snapshotFailed
@@ -46,7 +46,7 @@ struct RuruIncidentGuidance {
 struct RuruAlertPreferences: Codable, Equatable {
     var notifications = true
     var discord = false
-    var notify = false
+    var ntfy = false
     var serviceDown = true
     var failover = true
     var authorityProblems = true
@@ -60,7 +60,7 @@ struct RuruAlertPreferences: Codable, Equatable {
         let defaults = Self()
         notifications = try values.decodeIfPresent(Bool.self, forKey: .notifications) ?? defaults.notifications
         discord = try values.decodeIfPresent(Bool.self, forKey: .discord) ?? defaults.discord
-        notify = try values.decodeIfPresent(Bool.self, forKey: .notify) ?? defaults.notify
+        ntfy = try values.decodeIfPresent(Bool.self, forKey: .ntfy) ?? defaults.ntfy
         serviceDown = try values.decodeIfPresent(Bool.self, forKey: .serviceDown) ?? defaults.serviceDown
         failover = try values.decodeIfPresent(Bool.self, forKey: .failover) ?? defaults.failover
         authorityProblems = try values.decodeIfPresent(Bool.self, forKey: .authorityProblems) ?? defaults.authorityProblems
@@ -70,65 +70,56 @@ struct RuruAlertPreferences: Codable, Equatable {
     }
 }
 
-/// Notify! push API. The endpoint is fixed to the official service; tokens are
-/// never persisted in configuration or included in errors/logs.
-enum RuruNotify {
-    static let keychainAccount = "notify-token"
-    private static let baseURL = URL(string: "https://push.getnotifyapp.com")!
+/// Both the topic (a capability on open servers) and the optional access token
+/// live in a single Keychain record, never in preferences, backups or history.
+struct RuruNtfy: Codable, Sendable, Equatable {
+    static let keychainAccount = "ntfy-destination-v1"
+    static let hosted = "https://ntfy.sh"
+    let server: String
+    let topic: String
+    let token: String
 
-    static func validID(_ text: String) -> String? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (6...32).contains(value.utf8.count),
-              value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
-        return value
+    init?(server: String = hosted, topic: String, token: String = "") {
+        let address = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topic = topic.trimmingCharacters(in: .whitespaces)
+        guard let url = URLComponents(string: address), url.scheme == "https",
+              url.host?.isEmpty == false, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, url.path.isEmpty || url.path == "/",
+              (1...65535).contains(url.port ?? 443), url.url != nil,
+              (1...64).contains(topic.utf8.count),
+              topic.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
+                  || (48...57).contains($0) || $0 == 45 || $0 == 95 }),
+              token.utf8.count <= 512, token.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        self.server = address
+        self.topic = topic
+        self.token = token
     }
 
-    static func validToken(_ text: String) -> String? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (8...256).contains(value.utf8.count),
-              value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        return value
+    func payload(for alert: RuruAlert, management: RuruAlertLink? = nil) throws -> Data {
+        var message: [String: Any] = [
+            "topic": topic, "title": String(alert.title.prefix(160)),
+            "message": String(decoding: alert.detail.utf8.prefix(3996), as: UTF8.self),
+            "priority": alert.severity == .critical ? 5 : (alert.severity == .warning ? 4 : 3)
+        ]
+        if let management { message["click"] = management.address }
+        return try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
-    static func validate(id: String, token: String, using session: URLSession = .shared) async throws {
-        guard let identifier = validID(id), let secret = validToken(token),
-              var components = URLComponents(url: baseURL.appendingPathComponent("link"), resolvingAgainstBaseURL: false) else {
-            throw RuruBackup.Failure("Enter a valid Notify! device or group ID and token.")
+    func confirms(_ data: Data) -> Bool {
+        struct Receipt: Decodable { let event: String; let topic: String }
+        guard data.count <= 32_768, let receipt = try? JSONDecoder().decode(Receipt.self, from: data) else { return false }
+        return receipt.event == "message" && receipt.topic == topic
+    }
+
+    func request(for alert: RuruAlert, management: RuruAlertLink? = nil) throws -> URLRequest {
+        guard Self(server: server, topic: topic, token: token) == self, let url = URL(string: server) else {
+            throw RuruBackup.Failure("Check your ntfy server, topic and access token.")
         }
-        components.queryItems = [URLQueryItem(name: "id", value: identifier), URLQueryItem(name: "token", value: secret)]
-        guard let url = components.url else { throw RuruBackup.Failure("Notify! setup could not be validated.") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 10
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              body["success"] as? Bool == true else {
-            throw RuruBackup.Failure("Notify! could not verify that ID and token. Check them and try again.")
-        }
-    }
-
-    static func payload(for alert: RuruAlert) throws -> Data {
-        try JSONSerialization.data(withJSONObject: [
-            "title": String(alert.title.prefix(256)),
-            "text": String(alert.detail.prefix(4_000)),
-            "groupType": "ruru"
-        ], options: [.sortedKeys])
-    }
-
-    static func request(for alert: RuruAlert, id: String, token: String) throws -> URLRequest {
-        guard let identifier = validID(id), let secret = validToken(token),
-              var components = URLComponents(url: baseURL.appendingPathComponent("notify-json").appendingPathComponent(identifier),
-                                             resolvingAgainstBaseURL: false) else {
-            throw RuruBackup.Failure("Notify! is not configured with a valid ID and token.")
-        }
-        components.queryItems = [URLQueryItem(name: "token", value: secret)]
-        guard let url = components.url else { throw RuruBackup.Failure("Notify! could not prepare the alert.") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Ruru", forHTTPHeaderField: "User-Agent")
-        request.httpBody = try payload(for: alert)
+        if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        request.httpBody = try payload(for: alert, management: management)
         return request
     }
 }
@@ -297,10 +288,24 @@ struct OperationalAlertMonitor {
         }
     }
 
+    private struct NodeKey: Hashable, Comparable {
+        let clusterID: String
+        let nodeID: String
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.clusterID, lhs.nodeID) < (rhs.clusterID, rhs.nodeID)
+        }
+    }
+
+    private enum ProtectionReading {
+        case protected
+        case impaired(since: Date)
+    }
+
     private struct State {
         var condition: Condition
         var nodeName: String
-        var standby = false
+        var wasReadyStandby = false
         var wasReady = false
         var changedAt = Date.distantPast
         var unavailableSince: TimeInterval?
@@ -309,28 +314,39 @@ struct OperationalAlertMonitor {
 
     /// Notification debounce only; raw report freshness and node activity stay immediate.
     private static let staleAlertGrace: TimeInterval = 60
-    private var alertConditions: [String: Condition] = [:]
-    private var states: [String: State] = [:]
+    private var alertConditions: [NodeKey: Condition] = [:]
+    private var states: [NodeKey: State] = [:]
+    // Missing evidence leaves an open incident intact across inconclusive polls.
+    private var protectionReadings: [String: ProtectionReading] = [:]
     private var protectionImpaired: [String: Date] = [:]
 
     mutating func observe(_ observations: [OperationalStatusObservation], participants: [ParticipantObservation],
-                          owners: Set<String>, serviceNames: [String: String], at now: Date,
-                          uptime: TimeInterval = ProcessInfo.processInfo.systemUptime)
+                          owners: [String: String], serviceNames: [String: String], at now: Date,
+                          uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                          eligibleStandbys: [String: Set<String>] = [:])
         -> (alerts: [RuruAlert], events: [ParticipantActivityTransition]) {
         let roles = Dictionary(uniqueKeysWithValues: participants.filter(\.fresh).map {
-            ("\($0.clusterID)|\($0.nodeID)", $0.role)
+            (NodeKey(clusterID: $0.clusterID, nodeID: $0.nodeID), $0.role)
         })
-        let latest = Dictionary(uniqueKeysWithValues: observations.map { ("\($0.clusterID)|\($0.nodeID)", $0) })
+        let latest = Dictionary(uniqueKeysWithValues: observations.map {
+            (NodeKey(clusterID: $0.clusterID, nodeID: $0.nodeID), $0)
+        })
+        var protectedServices = Set<String>()
+        var lostStandby = Set<String>()
         var alerts: [RuruAlert] = []
         var events: [ParticipantActivityTransition] = []
 
         for (key, observation) in latest.sorted(by: { $0.key < $1.key }) {
             let condition = Condition(observation: observation)
             let nodeName = observation.nodeName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? observation.nodeID
-            let standby = roles[key] == .standby
+            let otherOwner = owners[key.clusterID].map { !$0.isEmpty && $0 != key.nodeID } ?? false
+            let eligible = eligibleStandbys[key.clusterID]?.contains(key.nodeID) ?? true
+            let readyStandby = otherOwner && eligible && condition == .ready && roles[key] == .standby
+            if readyStandby { protectedServices.insert(key.clusterID) }
             let prior = states[key]
             let unavailableSince = condition == .unavailable ? (prior?.unavailableSince ?? uptime) : nil
-            states[key] = State(condition: condition, nodeName: nodeName, standby: standby || prior?.standby == true,
+            states[key] = State(condition: condition, nodeName: nodeName,
+                                wasReadyStandby: readyStandby || prior?.wasReadyStandby == true,
                                 wasReady: condition == .ready || prior?.wasReady == true,
                                 changedAt: prior?.condition == condition ? prior!.changedAt : now,
                                 unavailableSince: unavailableSince,
@@ -343,15 +359,12 @@ struct OperationalAlertMonitor {
         // A retained report that stops refreshing becomes a Ruru-observed
         // unavailable condition; it is deliberately distinct from a client
         // claiming that it is degraded.
-        for (key, prior) in Array(states) where latest[key] == nil && serviceNames[key.split(separator: "|", maxSplits: 1).first.map(String.init) ?? ""] != nil {
+        for (key, prior) in Array(states) where latest[key] == nil && serviceNames[key.clusterID] != nil {
             guard prior.condition != .unavailable else { continue }
-            let pieces = key.split(separator: "|", maxSplits: 1).map(String.init)
-            guard pieces.count == 2 else { continue }
-            let clusterID = pieces[0], nodeID = pieces[1]
-            states[key] = State(condition: .unavailable, nodeName: prior.nodeName, standby: prior.standby,
+            states[key] = State(condition: .unavailable, nodeName: prior.nodeName, wasReadyStandby: prior.wasReadyStandby,
                                 wasReady: prior.wasReady, changedAt: now, unavailableSince: uptime,
                                 awaitingStaleConfirmation: true)
-            events.append(.init(clusterID: clusterID, nodeID: nodeID, nodeName: prior.nodeName, date: now,
+            events.append(.init(clusterID: key.clusterID, nodeID: key.nodeID, nodeName: prior.nodeName, date: now,
                                 kind: .operationalUnavailable, detail: Condition.unavailable.detail))
         }
 
@@ -360,37 +373,47 @@ struct OperationalAlertMonitor {
                 state.awaitingStaleConfirmation = uptime - since < Self.staleAlertGrace
                 states[key] = state
             }
+            // History can establish loss, never current protection. A ready node
+            // with a stale or unknown role gives no evidence either way.
+            let changedRole = owners[key.clusterID] == key.nodeID || roles[key] == .active || roles[key] == .worker
+                || eligibleStandbys[key.clusterID]?.contains(key.nodeID) == false
+            if state.wasReadyStandby, state.condition != .ready || changedRole,
+               !state.awaitingStaleConfirmation || protectionImpaired[key.clusterID] != nil {
+                lostStandby.insert(key.clusterID)
+            }
             guard !state.awaitingStaleConfirmation else { continue }
             let prior = alertConditions.updateValue(state.condition, forKey: key)
-            let clusterID = String(key.split(separator: "|", maxSplits: 1)[0])
-            guard let service = serviceNames[clusterID] else { continue }
+            guard let service = serviceNames[key.clusterID] else { continue }
             if prior == .ready, state.condition != .ready {
-                alerts.append(.init(kind: .operationalDegraded, key: "operational|\(key)",
+                alerts.append(.init(kind: .operationalDegraded, key: "operational|\(key.clusterID)|\(key.nodeID)",
                                     title: "\(state.nodeName) needs attention", detail: "\(service) · \(state.condition.detail)",
                                     context: .init(service: service, server: state.nodeName)))
             } else if let prior, prior != .ready, state.condition == .ready {
-                alerts.append(.init(kind: .operationalRecovered, key: "operational|\(key)",
+                alerts.append(.init(kind: .operationalRecovered, key: "operational|\(key.clusterID)|\(key.nodeID)",
                                     title: "\(state.nodeName) is operationally ready",
                                     detail: "\(service) · \(state.condition.detail)",
                                     context: .init(service: service, server: state.nodeName)))
             }
         }
 
+        protectionReadings.removeAll(keepingCapacity: true)
         for (clusterID, service) in serviceNames.sorted(by: { $0.key < $1.key }) {
-            let standbys = states.filter { key, state in key.hasPrefix(clusterID + "|") && state.standby && state.wasReady }
-            let protected = !standbys.isEmpty && standbys.contains { $0.value.condition == .ready }
-            let impaired = owners.contains(clusterID) && !standbys.isEmpty && !protected
-                && (protectionImpaired[clusterID] != nil || standbys.contains { !$0.value.awaitingStaleConfirmation })
-            if impaired, protectionImpaired[clusterID] == nil {
+            guard let owner = owners[clusterID], !owner.isEmpty else { continue }
+            if !protectedServices.contains(clusterID) {
+                guard lostStandby.contains(clusterID) else { continue }
+                protectionReadings[clusterID] = .impaired(since: protectionImpaired[clusterID] ?? now)
+                guard protectionImpaired[clusterID] == nil else { continue }
                 protectionImpaired[clusterID] = now
                 events.append(.init(clusterID: clusterID, nodeID: "ruru", nodeName: "Ruru", date: now,
                                     kind: .failoverProtectionImpaired,
-                                    detail: "Ruru observed no previously-ready standby that is operationally ready."))
+                                    detail: "Ruru can no longer confirm a ready standby."))
                 alerts.append(.init(kind: .failoverProtectionImpaired, key: "protection|\(clusterID)",
                                     title: "\(service) failover protection is impaired",
-                                    detail: "The Primary still owns the service, but no previously-ready standby is operationally ready.",
+                                    detail: "The service has an owner, but Ruru can no longer confirm a ready standby.",
                                     context: .init(service: service)))
-            } else if !impaired, protectionImpaired.removeValue(forKey: clusterID) != nil {
+            } else {
+                protectionReadings[clusterID] = .protected
+                guard protectionImpaired.removeValue(forKey: clusterID) != nil else { continue }
                 events.append(.init(clusterID: clusterID, nodeID: "ruru", nodeName: "Ruru", date: now,
                                     kind: .failoverProtectionRestored,
                                     detail: "Ruru observed an operationally ready standby."))
@@ -400,7 +423,7 @@ struct OperationalAlertMonitor {
                                     context: .init(service: service)))
             }
         }
-        states = states.filter { key, _ in serviceNames[key.split(separator: "|", maxSplits: 1).first.map(String.init) ?? ""] != nil }
+        states = states.filter { key, _ in serviceNames[key.clusterID] != nil }
         alertConditions = alertConditions.filter { states[$0.key] != nil }
         protectionImpaired = protectionImpaired.filter { serviceNames[$0.key] != nil }
         return (alerts, events)
@@ -414,9 +437,8 @@ struct OperationalAlertMonitor {
     func conditionSignals(subjects: RuruAlertSubjects, at now: Date) -> [AlertSignal] {
         var signals: [AlertSignal] = []
         for (key, state) in states.sorted(by: { $0.key < $1.key }) {
-            let pieces = key.split(separator: "|", maxSplits: 1).map(String.init)
-            guard pieces.count == 2, let subject = subjects.node(clusterID: pieces[0], nodeID: pieces[1], name: state.nodeName) else { continue }
-            let service = subject.groupName ?? pieces[0]
+            guard let subject = subjects.node(clusterID: key.clusterID, nodeID: key.nodeID, name: state.nodeName) else { continue }
+            let service = subject.groupName ?? key.clusterID
             if state.condition == .ready {
                 signals.append(AlertSignal(
                     trigger: .nodeDegraded, subject: subject, shape: .condition(.clear),
@@ -437,23 +459,24 @@ struct OperationalAlertMonitor {
             }
         }
         for (clusterID, subject) in subjects.services.sorted(by: { $0.key < $1.key }) {
-            if let since = protectionImpaired[clusterID] {
+            switch protectionReadings[clusterID] {
+            case .impaired(let since):
                 signals.append(AlertSignal(
                     trigger: .protectionImpaired, subject: subject,
                     shape: .condition(.active(.init(since: since, confirmed: true, maxGap: 30))),
                     title: "\(subject.name) failover protection is impaired",
-                    detail: "The Primary still owns the service, but no previously-ready standby is operationally ready.",
+                    detail: "The service has an owner, but Ruru can no longer confirm a ready standby.",
                     basis: .ruruObserved, observedAt: now))
-            } else {
-                let pending = states.contains { key, state in
-                    key.hasPrefix(clusterID + "|") && state.standby && state.wasReady && state.awaitingStaleConfirmation
-                } && !states.contains { key, state in
-                    key.hasPrefix(clusterID + "|") && state.standby && state.wasReady && state.condition == .ready
-                }
+            case .protected:
                 signals.append(AlertSignal(
-                    trigger: .protectionImpaired, subject: subject, shape: pending ? .condition(.inconclusive) : .condition(.clear),
+                    trigger: .protectionImpaired, subject: subject, shape: .condition(.clear),
                     title: "\(subject.name) failover protection is restored",
                     detail: "Ruru observed an operationally ready standby again.", basis: .ruruObserved, observedAt: now))
+            case nil:
+                signals.append(AlertSignal(
+                    trigger: .protectionImpaired, subject: subject, shape: .condition(.inconclusive),
+                    title: "\(subject.name) failover protection is unverified",
+                    detail: "Ruru needs a current owner and fresh standby evidence.", basis: .ruruObserved, observedAt: now))
             }
         }
         return signals
@@ -696,12 +719,14 @@ struct RuruAlertMonitor {
         var services: [String: String]
         /// IDs of release events, so planned hand-offs never alert.
         var releases: Set<String>
+        var managed: Set<String> = []
     }
 
     /// An owner that disappears without releasing is "down" if nobody takes
     /// over within this time; a takeover inside it is reported as a failover.
     var takeoverGrace: TimeInterval = 15
 
+    private var waitingSince = [String: Date]()
     private var owners: [String: Owner] = [:]
     private var lost: [String: (owner: Owner, since: Date)] = [:]
     private var down: [String: (owner: Owner, since: Date)] = [:]
@@ -717,7 +742,7 @@ struct RuruAlertMonitor {
         // Ownership is only meaningful while serving and out of restart
         // quarantine; a stop or restart must not look like services failing.
         guard observation.serviceRunning, !observation.recovering else {
-            owners = [:]; lost = [:]; down = [:]
+            owners = [:]; lost = [:]; down = [:]; waitingSince = [:]
             seenReleases = observation.releases
             return alerts
         }
@@ -732,7 +757,7 @@ struct RuruAlertMonitor {
                 else { lost[cluster] = (previous, now) }
             }
             if let current {
-                if let loss = lost.removeValue(forKey: cluster), loss.owner.nodeID != current.nodeID, observation.services[cluster] != nil {
+                if let loss = lost.removeValue(forKey: cluster) ?? down[cluster], loss.owner.nodeID != current.nodeID, observation.services[cluster] != nil {
                     alerts.append(RuruAlert(kind: .failover, key: "failover|" + cluster, title: "\(name) failed over",
                                             detail: "Ownership moved from \(loss.owner.name) to \(current.name).",
                                             context: .init(service: name, previousOwner: loss.owner.name, currentOwner: current.name,
@@ -757,6 +782,8 @@ struct RuruAlertMonitor {
                                         context: .init(service: name, previousOwner: loss.owner.name)))
             }
         }
+        let waiting = observation.managed.filter { observation.services[$0] != nil && observation.owners[$0] == nil }
+        waitingSince = Dictionary(uniqueKeysWithValues: waiting.map { ($0, waitingSince[$0] ?? now) })
         owners = observation.owners.filter { observation.services[$0.key] != nil }
         lost = lost.filter { observation.services[$0.key] != nil }
         down = down.filter { observation.services[$0.key] != nil }
@@ -803,6 +830,14 @@ struct RuruAlertMonitor {
                 detail = "\(owner.name) now owns \(subject.name)."
                 shape = .condition(.clear)
             } else {
+                if let since = waitingSince[clusterID], now.timeIntervalSince(since) >= 45 {
+                    signals.append(AlertSignal(trigger: .primaryUnreachable, subject: subject,
+                        shape: .condition(.active(.init(since: since, confirmed: true, maxGap: 30))),
+                        title: "\(subject.name) is waiting for an owner",
+                        detail: "Check that a paired instance is running, synchronised and out of maintenance.",
+                        basis: .authoritativeLease, observedAt: now))
+                    continue
+                }
                 // No owner and no observed loss (for example right after a restart
                 // quarantine) says nothing about recovery; only a live owner clears.
                 shape = .condition(.inconclusive)
@@ -854,7 +889,7 @@ enum RuruDiscordWebhook {
         return url
     }
 
-    static func payload(for alert: RuruAlert, at date: Date) throws -> Data {
+    static func payload(for alert: RuruAlert, at date: Date, management: RuruAlertLink? = nil) throws -> Data {
         let color: Int = switch alert.severity {
         case .critical: 0xE5484D
         case .warning: 0xF5A524
@@ -890,7 +925,7 @@ enum RuruDiscordWebhook {
             case .failover: ParticipantWebUI.normalizedURL(alert.context?.webUIURL) != nil
                 ? "Another server has taken over ownership. Use the Web UI below to connect to the new owner."
                 : "Another server has taken over ownership."
-            case .pairingRequest: "Approve or reject this request in Ruru → Guarding."
+            case .pairingRequest: "Approve or reject this request in Ruru → Services."
             default: alert.detail
             }
         } else {
@@ -903,6 +938,7 @@ enum RuruDiscordWebhook {
             "footer": ["text": presentation.footer],
             "timestamp": ISO8601DateFormatter().string(from: date)
         ]
+        if let management { embed["url"] = management.address }
         if let context = alert.context {
             var fields: [[String: Any]] = []
             func addField(_ name: String, _ value: String?, inline: Bool) {
@@ -953,5 +989,16 @@ enum RuruDiscordWebhook {
             length += count
         }
         return result + "…"
+    }
+}
+
+/// Only the configured origin and a fixed local destination are shared.
+struct RuruAlertLink: Sendable {
+    let address: String
+    init?(host: String) {
+        guard host.utf8.count <= 253, host.contains("."),
+              host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }),
+              CoordinationPolicy.normalizedOrigin("https://" + host) == "https://" + host else { return nil }
+        address = "https://" + host + "/#Incidents"
     }
 }

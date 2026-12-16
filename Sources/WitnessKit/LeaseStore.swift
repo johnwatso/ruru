@@ -1,11 +1,59 @@
 import DuckDB
 import Foundation
 
+/// Readiness that `/health` can read without the store actor or DuckDB, so a
+/// flood of health checks never competes with lease renewals.
+public final class LeaseStoreHealth: @unchecked Sendable {
+    /// A storage confirmation (commit or probe) older than this is not "ready".
+    static let confirmationFreshness: Double = 60
+    private let lock = NSLock()
+    private let clock: @Sendable () -> Double
+    private let files: [URL]
+    private var recovering: [String: Double]
+    private var writeHealthy = true
+    private var lastConfirmed: Double
+
+    init(clock: @escaping @Sendable () -> Double, files: [URL], recovering: [String: Double]) {
+        self.clock = clock; self.files = files; self.recovering = recovering
+        lastConfirmed = clock()
+    }
+
+    private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
+
+    func recoveryDeadline(_ clusterID: String) -> Double { locked { recovering[clusterID] ?? 0 } }
+    public func recoverySeconds(_ clusterID: String) -> Double { max(0, recoveryDeadline(clusterID) - clock()) }
+    func maxRecoverySeconds() -> Double {
+        let now = clock()
+        return locked { recovering.values.map { max(0, $0 - now) }.max() ?? 0 }
+    }
+    func endRecovery(_ clusterID: String) { locked { _ = recovering.removeValue(forKey: clusterID) } }
+    func confirmed(write: Bool) { let now = clock(); locked { lastConfirmed = now; if write { writeHealthy = true } } }
+    func failed() { locked { writeHealthy = false } }
+
+    /// True only when storage is present and recently confirmed, the last
+    /// durable write succeeded, and none of `clusterIDs` is in restart quarantine.
+    public func isReady(clusterIDs: [String]) -> Bool {
+        guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else { return false }
+        let now = clock()
+        return locked {
+            writeHealthy && now - lastConfirmed < Self.confirmationFreshness &&
+                !clusterIDs.contains { (recovering[$0] ?? 0) > now }
+        }
+    }
+}
+
 /// A serialized, durable authority. All live deadlines use one monotonic epoch.
+///
+/// Safety across restarts comes from the high-water record (`LeaseHighWater`),
+/// not from DuckDB rows: terms never decrease and quarantine covers every grant
+/// that may still be outstanding, even if the database loses committed rows.
 public actor LeaseStore {
     /// Default grant length. Each service may choose its own within `leaseDurationRange`.
     public static let leaseDuration: Double = 30
     public static let leaseDurationRange: ClosedRange<Double> = 10...300
+    /// Added to every term of a 0.2.0 database the first time 0.2.1 opens it:
+    /// 0.2.0 could lose acknowledged grants on power loss, and had no record.
+    public static let migrationTermMargin: Int64 = 1_000_000
     /// Per-service ownership history kept on disk, and the newest shown per service.
     static let eventsKeptPerService = 256
     static let eventsShownPerService = 64
@@ -15,8 +63,31 @@ public actor LeaseStore {
     private let instanceLock: DatabaseInstanceLock
     private let legacyLock: DatabaseInstanceLock
     private let clock: @Sendable () -> Double
-    private let recoveringUntil: Double
+    private let highWaterFile: LeaseHighWaterFile
+    /// The last record durably written. Never ahead of what is on disk.
+    private var candidates: [String: CandidateReports] = [:]
+    private var highWater: LeaseHighWater
+    public nonisolated let health: LeaseStoreHealth
     private var currentClusters: Set<String> = []
+    /// Authority expiry of the current process's session per service.
+    private var epochExpiry: [String: Double] = [:]
+    private var reportedDuplicates: Set<String> = []
+    /// Lease protocol each node last used in this process (true = session),
+    /// so an operator can see when every server is ready for required sessions.
+    /// Bounded: only authenticated, validated requests are recorded.
+    private var protocols: [String: [String: Bool]] = [:]
+    /// Recently ended sessions (hash of the secret) per service. A session gets
+    /// one grant: once released, expired or replaced it never acquires again.
+    /// Bounded and in memory only; after a restart the quarantine covers them.
+    private var endedSessions: [String: [String]] = [:]
+    static let endedSessionsKept = 128
+
+    private func endSession(_ cluster: String, _ leaseHash: String) {
+        guard !leaseHash.isEmpty, endedSessions[cluster]?.contains(leaseHash) != true,
+              endedSessions[cluster] != nil || endedSessions.count < 256 else { return }
+        endedSessions[cluster, default: []].append(leaseHash)
+        if endedSessions[cluster]!.count > Self.endedSessionsKept { endedSessions[cluster]!.removeFirst() }
+    }
 
     public init(databaseURL: URL, clock: (@Sendable () -> Double)? = nil) throws {
         guard databaseURL.pathExtension == "duckdb" else { throw WitnessError.invalidConfiguration }
@@ -28,121 +99,516 @@ public actor LeaseStore {
         // cannot run concurrently while we set up or serve the new authority.
         let legacyLock = try DatabaseInstanceLock(url: legacyURL.appendingPathExtension("lock"))
         let instanceLock = try DatabaseInstanceLock(url: databaseURL.appendingPathExtension("lock"))
-        let database = try LeaseDatabaseSetup.prepare(url: databaseURL, legacyURL: legacyURL)
+        let highWaterFile = LeaseHighWaterFile(databaseURL: databaseURL)
+        let (database, created, existing) = try LeaseDatabaseSetup.prepare(url: databaseURL, legacyURL: legacyURL,
+                                                                           highWater: highWaterFile)
         let origin = ContinuousClock.now
         let monotonic = clock ?? {
             let elapsed = origin.duration(to: ContinuousClock.now).components
             return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         }
-        let quarantine = try database.open { connection in
-            // Additive, non-authoritative activity history migration. It must
-            // never change lease rows, terms, or restart quarantine.
-            try database.execute(connection, "CREATE TABLE IF NOT EXISTS participant_events (id BIGINT PRIMARY KEY, time DOUBLE NOT NULL, kind VARCHAR NOT NULL, cluster VARCHAR NOT NULL, node VARCHAR NOT NULL, node_name VARCHAR NOT NULL, detail VARCHAR NOT NULL)")
-            // Databases created before per-service lease lengths granted 30 seconds.
-            try database.execute(connection, "ALTER TABLE leases ADD COLUMN IF NOT EXISTS duration DOUBLE DEFAULT 30")
-            let leases = try connection.query("SELECT cluster, owner, term, expires, duration FROM leases")
-            var longest: Double = 0
+        let record: LeaseHighWater = try database.open { connection in
+            // Until every fail-closed check below has passed, leave the files
+            // exactly as found: no schema change and no shutdown checkpoint.
+            try database.execute(connection, "PRAGMA disable_checkpoint_on_shutdown")
+            let leases = try connection.query("SELECT cluster, term, expires FROM leases")
+            var storedTerms: [String: Int64] = [:]
             for row in 0..<leases.rowCount {
-                let term = try leases.integer(2, row: row), expiry = try leases.number(3, row: row)
-                let duration = try leases.number(4, row: row)
-                guard LeaseDatabaseSetup.validTerm(term), expiry >= 0,
-                      Self.leaseDurationRange.contains(duration) else { throw Self.damagedLease() }
-                // Released leases store expiry 0. A non-zero expiry is a live or
-                // restored lease (restores are ownerless); wait out the longest.
-                if expiry > 0 { longest = max(longest, duration) }
+                let term = try leases.integer(1, row: row), expiry = try leases.number(2, row: row)
+                guard LeaseDatabaseSetup.validTerm(term), expiry >= 0 else { throw Self.damagedLease() }
+                storedTerms[try leases.string(0, row: row)] = term
+            }
+            let metaTables = try connection.query("SELECT count(*) FROM duckdb_tables() WHERE table_name='authority_meta'")
+            var storedLineage: String?
+            if try metaTables.integer(0) > 0 {
+                let lineageRows = try connection.query("SELECT value FROM authority_meta WHERE key='highwater_lineage'")
+                storedLineage = lineageRows.rowCount > 0 ? try lineageRows.string(0) : nil
+            }
+
+            var record: LeaseHighWater
+            var stamp = false
+            if let created {
+                record = created
+            } else if let loaded = existing {
+                if let storedLineage {
+                    guard storedLineage == loaded.lineage else { throw LeaseHighWaterError.lineageMismatch }
+                } else {
+                    // Only a 0.2.0 migration can leave a record before the database
+                    // is stamped (interrupted between the two). Finish it.
+                    guard loaded.origin == .migration else { throw LeaseHighWaterError.lineageMismatch }
+                    stamp = true
+                }
+                record = loaded
+            } else {
+                guard storedLineage == nil else { throw LeaseHighWaterError.missing }
+                // First start of 0.2.1 on a 0.2.0 database: it had no record and
+                // could have lost acknowledged grants, so raise every term and
+                // treat every service as possibly owned for the longest lease.
+                record = .fresh(origin: .migration)
+                record.sequence = 1
+                for (cluster, term) in storedTerms {
+                    guard term < (1 << 62) - Self.migrationTermMargin - 2 else { throw LeaseHighWaterError.damaged }
+                    record.clusters[cluster] = .init(term: term + Self.migrationTermMargin, outstanding: true,
+                                                     maxExpiresIn: Self.leaseDurationRange.upperBound, session: nil)
+                }
+                stamp = true
+            }
+            // A database ahead of its record means the record was rolled back.
+            for (cluster, term) in storedTerms where term > 0 {
+                guard let known = record.clusters[cluster], term <= known.term else { throw LeaseHighWaterError.rolledBack }
             }
             // Missing tables also fail startup. Ordinary startup never creates
             // empty replacements for missing durable state.
             _ = try connection.query("SELECT id, time, action, cluster, node, term FROM events LIMIT 0")
             _ = try connection.query("SELECT cluster, node, name FROM node_names LIMIT 0")
+            if created == nil, existing == nil { try highWaterFile.write(record) }
+            try database.execute(connection, "PRAGMA enable_checkpoint_on_shutdown")
+            // Additive, non-authoritative migrations, only after the checks.
+            // They never change lease rows, terms, or restart quarantine.
+            try database.execute(connection, "CREATE TABLE IF NOT EXISTS participant_events (id BIGINT PRIMARY KEY, time DOUBLE NOT NULL, kind VARCHAR NOT NULL, cluster VARCHAR NOT NULL, node VARCHAR NOT NULL, node_name VARCHAR NOT NULL, detail VARCHAR NOT NULL)")
+            // Databases created before per-service lease lengths granted 30 seconds.
+            try database.execute(connection, "ALTER TABLE leases ADD COLUMN IF NOT EXISTS duration DOUBLE DEFAULT 30")
+            try database.execute(connection, "ALTER TABLE leases ADD COLUMN IF NOT EXISTS instance VARCHAR DEFAULT ''")
+            try database.execute(connection, "ALTER TABLE leases ADD COLUMN IF NOT EXISTS lease_hash VARCHAR DEFAULT ''")
+            try database.execute(connection, "CREATE TABLE IF NOT EXISTS authority_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+            let durations = try connection.query("SELECT duration FROM leases")
+            for row in 0..<durations.rowCount where !Self.leaseDurationRange.contains(try durations.number(0, row: row)) {
+                throw Self.damagedLease()
+            }
             _ = try connection.query("SELECT id, time, kind, cluster, node, node_name, detail FROM participant_events LIMIT 0")
-            return longest
+            if stamp {
+                _ = try database.query(connection, "INSERT INTO authority_meta VALUES ('highwater_lineage', ?) ON CONFLICT (key) DO UPDATE SET value=excluded.value") {
+                    try $0.bind(record.lineage, at: 1)
+                }
+                try database.execute(connection, "CHECKPOINT")
+                try LeaseDatabaseSetup.fullSync(databaseURL)
+            }
+            return record
         }
         self.database = database
         self.instanceLock = instanceLock
         self.legacyLock = legacyLock
         self.clock = monotonic
-        // Never clear the durable expiry on restart: a repeated crash must wait
-        // the full lease again. Prior-process leases are never marked current.
-        recoveringUntil = quarantine > 0 ? monotonic() + quarantine : 0
+        self.highWaterFile = highWaterFile
+        self.highWater = record
+        // Never clear quarantine on restart: a repeated crash must wait again.
+        // Prior-process leases are never marked current. Only services whose
+        // record says a grant may be outstanding wait, for the longest such grant.
+        let start = monotonic()
+        var recovering: [String: Double] = [:]
+        for (cluster, value) in record.clusters where value.outstanding && value.maxExpiresIn > 0 {
+            recovering[cluster] = start + value.maxExpiresIn
+        }
+        health = LeaseStoreHealth(clock: monotonic, files: [databaseURL, highWaterFile.url], recovering: recovering)
+    }
+
+    public func serviceControls() -> [String: ServiceControl] { highWater.controls ?? [:] }
+
+    @discardableResult
+    public func setControl(_ control: ServiceControl, for cluster: String, operationID: UUID) throws -> ServiceControl {
+        let previous = highWater.controls?[cluster]
+        if let previous, previous.operationID == operationID { return previous }
+        guard control.revision == (previous?.revision ?? 0) else { throw ServiceControlError.stale }
+        guard control.valid, !cluster.isEmpty, cluster.utf8.count <= 128 else { throw ServiceControlError.invalid }
+        var saved = control
+        saved.revision += 1
+        saved.operationID = operationID
+        saved.stoppedThroughTerm = previous?.stoppedThroughTerm ?? 0
+        if !saved.running {
+            saved.stoppedThroughTerm = max(saved.stoppedThroughTerm, highWater.clusters[cluster]?.term ?? 0)
+        }
+        var next = highWater
+        next.sequence += 1
+        if next.controls == nil { next.controls = [:] }
+        next.controls?[cluster] = saved
+        try highWaterFile.write(next)
+        highWater = next
+        candidates[cluster]?.requested = nil
+        candidates[cluster]?.failedTarget = nil
+        candidates[cluster]?.offer = nil
+        if var evidence = candidates[cluster] {
+            evidence.reports = evidence.reports.filter { saved.priority.contains($0.key) }
+            candidates[cluster] = evidence
+        }
+        return saved
+    }
+
+    func planDeparture(cluster: String, owner: String, leaseID: String) -> String? {
+        guard let policy = highWater.controls?[cluster], policy.running,
+              relayOwner(cluster: cluster, node: owner, leaseID: leaseID)?.node == owner else { return nil }
+        let now = clock()
+        let target = policy.priority.first { node in
+            guard node != owner, !policy.maintenance.contains(node),
+                  let report = candidates[cluster]?.reports[node] else { return false }
+            return now - report.received < CandidateReports.freshness
+        }
+        if let target { candidates[cluster]?.requested = (target, now + 60) }
+        return target
+    }
+
+    public func failedTransfers() -> [String: String] {
+        let now = clock()
+        for key in Array(candidates.keys) { candidates[key]?.expireRequest(now: now) }
+        return candidates.compactMapValues { $0.failedTarget }
+    }
+
+    public func requestTransfer(cluster: String, to node: String, revision: Int64, operationID: UUID = UUID()) throws {
+        guard let policy = highWater.controls?[cluster] else { throw ServiceControlError.invalid }
+        if operationID == policy.operationID { return }
+        guard policy.revision == revision else { throw ServiceControlError.stale }
+        let now = clock()
+        guard policy.running, currentOwner(cluster, now: now) != node, policy.priority.contains(node), !policy.maintenance.contains(node),
+              let report = candidates[cluster]?.reports[node], now - report.received < CandidateReports.freshness else {
+            throw ServiceControlError.invalid
+        }
+        try setControl(policy, for: cluster, operationID: operationID)
+        candidates[cluster, default: .init()].requested = (node, now + 60)
+    }
+
+    func relayOwner(cluster: String, node: String, leaseID: String?) -> (node: String, term: Int64)? {
+        let now = clock()
+        guard let owner = currentOwner(cluster, now: now), let record = highWater.clusters[cluster],
+              let session = record.session, session.instance != nil, health.recoveryDeadline(cluster) <= now,
+              highWater.controls?[cluster]?.running != false, record.term > (highWater.controls?[cluster]?.stoppedThroughTerm ?? 0)
+        else { return nil }
+        if owner == node {
+            guard let leaseID, session.leaseHash == LeaseHighWater.hash(leaseID) else { return nil }
+        }
+        return (owner, record.term)
+    }
+
+    private func currentOwner(_ cluster: String, now: Double) -> String? {
+        guard (epochExpiry[cluster] ?? 0) > now, let known = highWater.clusters[cluster], known.outstanding else { return nil }
+        return known.session?.owner
+    }
+
+    public func candidateStatus() -> [String: [String: Bool]] {
+        let now = clock()
+        return candidates.mapValues { evidence in
+            var items = [String: Bool]()
+            for (node, time) in evidence.lastContact where now - time < CandidateReports.freshness {
+                items[node] = evidence.reports[node].map { now - $0.received < CandidateReports.freshness } ?? false
+            }
+            return items
+        }
+    }
+
+    public func forgetCandidate(cluster: String, node: String) {
+        candidates[cluster]?.reports[node] = nil
+        candidates[cluster]?.lastContact[node] = nil
+        if candidates[cluster]?.requested?.node == node {
+            candidates[cluster]?.failedTarget = node
+            candidates[cluster]?.requested = nil
+        }
+    }
+
+    func reportCandidate(cluster: String, node: String, instance: String, ready: Bool) -> ServiceDecision? {
+        let now = clock()
+        let policy = highWater.controls?[cluster]
+        let limit = WitnessServiceCredential.maxNodeTokens
+        if candidates[cluster] != nil || candidates.count < 256,
+           candidates[cluster]?.lastContact[node] != nil || (candidates[cluster]?.lastContact.count ?? 0) < limit {
+            candidates[cluster, default: .init()].update(node: node, instance: instance, ready: ready, now: now)
+        }
+        guard let policy else { return nil }
+        return candidates[cluster, default: .init()].select(policy, owner: currentOwner(cluster, now: now), now: now)
+    }
+
+    public func leaseProtocols() -> [String: [String: Bool]] { protocols }
+
+    private func recordProtocol(_ request: LeaseRequest) {
+        let nodes = protocols[request.clusterID]
+        guard nodes != nil || protocols.count < 256 else { return }
+        guard nodes?[request.nodeID] != nil || (nodes?.count ?? 0) < 256 else { return }
+        protocols[request.clusterID, default: [:]][request.nodeID] = request.usesSession
     }
 
     public func apply(_ action: LeaseAction, request: LeaseRequest,
-                      leaseDuration duration: Double = LeaseStore.leaseDuration) -> LeaseReply {
+                      leaseDuration duration: Double = LeaseStore.leaseDuration,
+                      requireSessions: Bool = false, paired: Bool = false) -> LeaseReply {
         guard Self.leaseDurationRange.contains(duration), !request.clusterID.isEmpty, request.clusterID.utf8.count <= 128,
               !request.nodeID.isEmpty, request.nodeID.utf8.count <= 128,
-              request.term >= 0, request.term < (1 << 62) else {
+              request.term >= 0, request.term < (1 << 62),
+              !request.usesSession || request.hasValidSession else {
             return .error("invalid_request", status: 400)
         }
+        // Checked before any lease state is read, so a legacy request can
+        // neither observe, create, extend nor release any session.
+        recordProtocol(request)
+        if requireSessions, !request.usesSession { return .error("lease_session_required", status: 403) }
+        // A request whose connection already closed must not change ownership.
+        guard !Task.isCancelled else { return .error("request_cancelled", status: 503) }
         let now = clock()
-        guard now >= recoveringUntil else { return .error("authority_recovering", status: 503) }
+        let cluster = request.clusterID
+        if let policy = highWater.controls?[cluster], action != .release {
+            guard policy.running else { return .error("service_stopped", status: 403) }
+            guard paired, request.usesSession, policy.priority.contains(request.nodeID),
+                  !policy.maintenance.contains(request.nodeID) else { return .error("ineligible_instance", status: 403) }
+            if action == .renew {
+                guard request.term > policy.stoppedThroughTerm else { return .error("ownership_expired_or_changed", status: 409) }
+            } else {
+                let owner = currentOwner(cluster, now: now)
+                let choice = candidates[cluster, default: .init()].select(policy, owner: owner, now: now)
+                guard choice.selectedNodeID == request.nodeID,
+                      candidates[cluster]?.reports[request.nodeID]?.instance == request.instanceID,
+                      owner == nil || (highWater.clusters[cluster]?.term ?? 0) > policy.stoppedThroughTerm else {
+                    return .error("ownership_held", status: 409)
+                }
+            }
+        }
+        let leaseHash = request.leaseID.map(LeaseHighWater.hash)
+        if health.recoveryDeadline(cluster) > now {
+            return resume(action, request: request, leaseHash: leaseHash, duration: duration, now: now)
+        }
         do {
             return try database.open { connection in
                 try database.execute(connection, "BEGIN TRANSACTION")
                 do {
-                    let previous = try readLease(connection, clusterID: request.clusterID)
-                    let live = previous.map { $0.epochIsCurrent && $0.expiry > now } ?? false
+                    let previous = try readLease(connection, clusterID: cluster)
+                    let live = previous.map { $0.epochIsCurrent && $0.expiry > now && !$0.owner.isEmpty } ?? false
+                    let same = previous.map { Self.sameSession($0, request, leaseHash) } ?? false
+                    let floor = max(previous?.term ?? 0, highWater.clusters[cluster]?.term ?? 0)
                     let reply: LeaseReply
+                    let committedExpiry: Double
+                    var endingLeaseHash: String?
                     switch action {
                     case .acquire:
                         if live, let previous {
-                            guard previous.owner == request.nodeID, request.term <= previous.term else {
+                            guard same, request.usesSession || request.term <= previous.term else {
                                 try database.execute(connection, "ROLLBACK")
+                                if previous.owner == request.nodeID { recordDuplicate(request, holder: previous) }
                                 return .error("ownership_held", status: 409)
                             }
+                            // A retry from the holder of this session (its response was lost).
+                            committedExpiry = previous.expiry
                             reply = try .grant(LeaseGrant(ownerNodeID: previous.owner, term: previous.term,
-                                                        expiresInSeconds: previous.expiry - now))
+                                                        expiresInSeconds: previous.expiry - now,
+                                                        leaseSessions: request.usesSession ? true : nil))
+                        } else if request.usesSession, same || leaseHash.map({ endedSessions[cluster]?.contains($0) == true }) == true {
+                            // A session gets one grant. Once it expired or was released,
+                            // its secret never acquires again: a node whose responses
+                            // are lost cannot keep recapturing each expiry (CH-01), and a
+                            // delayed acquire cannot revive a released session.
+                            try database.execute(connection, "ROLLBACK")
+                            return .error("lease_session_ended", status: 409)
                         } else {
-                            let previousTerm = previous?.term ?? 0
                             // Prevent a single compromised or buggy node from jumping the fencing
                             // term near (1 << 62) and permanently exhausting the cluster's term space.
-                            guard request.term <= previousTerm + 100 else {
+                            guard request.term <= floor + 100 else {
                                 try database.execute(connection, "ROLLBACK")
                                 return .error("invalid_request", status: 400)
                             }
-                            guard max(previousTerm, request.term) < (1 << 62) - 1 else {
+                            guard max(floor, request.term) < (1 << 62) - 1 else {
                                 try database.execute(connection, "ROLLBACK")
                                 return .error("authority_term_exhausted", status: 503)
                             }
-                            let term = max(previousTerm, request.term) + 1
-                            try writeLease(connection, clusterID: request.clusterID, owner: request.nodeID,
-                                           term: term, expiry: now + duration, duration: duration)
+                            let term = max(floor, request.term) + 1
+                            // Durable before acknowledgement, and before DuckDB: the
+                            // record alone decides terms and quarantine after a restart.
+                            let session = LeaseHighWater.Session(owner: request.nodeID, instance: request.instanceID,
+                                                                 leaseHash: leaseHash)
+                            guard writeHighWater(cluster, .init(term: term, outstanding: true, maxExpiresIn: duration,
+                                                                session: session), now: now) else {
+                                try database.execute(connection, "ROLLBACK")
+                                return .error("authority_unavailable", status: 503)
+                            }
+                            try writeLease(connection, clusterID: cluster, owner: request.nodeID, term: term,
+                                           expiry: now + duration, duration: duration,
+                                           instance: request.instanceID ?? "", leaseHash: leaseHash ?? "")
                             try log(connection, action: "Acquired", request: request, term: term)
-                            reply = try .grant(LeaseGrant(ownerNodeID: request.nodeID, term: term,
-                                                        expiresInSeconds: duration))
+                            endingLeaseHash = previous?.leaseHash
+                            committedExpiry = now + duration
+                            reply = try .grant(LeaseGrant(ownerNodeID: request.nodeID, term: term, expiresInSeconds: duration,
+                                                        leaseSessions: request.usesSession ? true : nil))
                         }
                     case .renew, .release:
-                        guard live, let previous, previous.owner == request.nodeID, previous.term == request.term else {
+                        guard live, let previous, same, previous.term == request.term else {
                             try database.execute(connection, "ROLLBACK")
                             return .error("ownership_expired_or_changed", status: 409)
                         }
                         if action == .release {
-                            try writeLease(connection, clusterID: request.clusterID, owner: "", term: request.term,
-                                           expiry: 0, duration: duration)
+                            try writeLease(connection, clusterID: cluster, owner: "", term: request.term,
+                                           expiry: 0, duration: duration, instance: "", leaseHash: "")
                             try log(connection, action: "Released", request: request, term: request.term)
+                            endingLeaseHash = leaseHash
+                            committedExpiry = 0
                             reply = .released
                         } else {
                             // A lost renewal response leaves the owner trusting its
                             // earlier grant. Never shorten that outstanding permission
                             // when the operator reduces the configured lease length.
                             let remaining = max(duration, previous.expiry - now)
-                            try writeLease(connection, clusterID: request.clusterID, owner: request.nodeID,
-                                           term: request.term, expiry: now + remaining, duration: remaining)
+                            if let known = highWater.clusters[cluster], remaining > known.maxExpiresIn {
+                                var raised = known
+                                raised.maxExpiresIn = remaining
+                                guard writeHighWater(cluster, raised, now: now) else {
+                                    try database.execute(connection, "ROLLBACK")
+                                    return .error("authority_unavailable", status: 503)
+                                }
+                            }
+                            try writeLease(connection, clusterID: cluster, owner: request.nodeID, term: request.term,
+                                           expiry: now + remaining, duration: remaining,
+                                           instance: previous.instance, leaseHash: previous.leaseHash)
+                            committedExpiry = now + remaining
                             reply = try .grant(LeaseGrant(ownerNodeID: request.nodeID, term: request.term,
-                                                        expiresInSeconds: remaining))
+                                                        expiresInSeconds: remaining,
+                                                        leaseSessions: request.usesSession ? true : nil))
                         }
                     }
                     try writeNodeName(connection, request: request)
                     try database.execute(connection, "COMMIT")
-                    // Nothing becomes live in this epoch until durable COMMIT.
-                    currentClusters.insert(request.clusterID)
+                    // Other services use epochExpiry to retire outstanding grants.
+                    // A rolled-back release must leave the original grant intact.
+                    currentClusters.insert(cluster)
+                    if action == .acquire, !live, highWater.controls?[cluster] != nil {
+                        if let target = candidates[cluster]?.requested?.node, target != request.nodeID {
+                            candidates[cluster]?.failedTarget = target
+                        } else if candidates[cluster]?.failedTarget == request.nodeID {
+                            candidates[cluster]?.failedTarget = nil
+                        }
+                        candidates[cluster]?.requested = nil
+                        candidates[cluster]?.offer = nil
+                        candidates[cluster]?.lastGrant = now
+                    }
+                    epochExpiry[cluster] = committedExpiry
+                    if let endingLeaseHash { endSession(cluster, endingLeaseHash) }
+                    health.confirmed(write: true)
+                    if action == .release { recordQuiescent(cluster, term: request.term, now: now) }
                     return reply
                 } catch {
                     try? database.execute(connection, "ROLLBACK")
                     throw error
                 }
             }
-        } catch { return .error("authority_unavailable", status: 503) }
+        } catch {
+            health.failed()
+            return .error("authority_unavailable", status: 503)
+        }
+    }
+
+    /// During restart quarantine, only the one session that may still be
+    /// outstanding (the last granted, identified by its secret) may continue,
+    /// as a renew, or end it, as a release. Anything else waits.
+    private func resume(_ action: LeaseAction, request: LeaseRequest, leaseHash: String?,
+                        duration: Double, now: Double) -> LeaseReply {
+        let cluster = request.clusterID
+        guard action != .acquire, request.usesSession, let known = highWater.clusters[cluster], known.outstanding,
+              let session = known.session, session.owner == request.nodeID, session.instance == request.instanceID,
+              let leaseHash, session.leaseHash == leaseHash, known.term == request.term else {
+            return .error("authority_recovering", status: 503)
+        }
+        // Never shorter than any permission this session may already hold.
+        let expiresIn = max(duration, known.maxExpiresIn)
+        if expiresIn > known.maxExpiresIn {
+            var raised = known
+            raised.maxExpiresIn = expiresIn
+            guard writeHighWater(cluster, raised, now: now) else { return .error("authority_unavailable", status: 503) }
+        }
+        do {
+            try database.open { connection in
+                try database.execute(connection, "BEGIN TRANSACTION")
+                do {
+                    if action == .renew {
+                        try writeLease(connection, clusterID: cluster, owner: request.nodeID, term: request.term,
+                                       expiry: now + expiresIn, duration: expiresIn,
+                                       instance: request.instanceID ?? "", leaseHash: leaseHash)
+                        try log(connection, action: "Resumed", request: request, term: request.term)
+                    } else {
+                        try writeLease(connection, clusterID: cluster, owner: "", term: request.term,
+                                       expiry: 0, duration: duration, instance: "", leaseHash: "")
+                        try log(connection, action: "Released", request: request, term: request.term)
+                    }
+                    try writeNodeName(connection, request: request)
+                    try database.execute(connection, "COMMIT")
+                } catch {
+                    try? database.execute(connection, "ROLLBACK")
+                    throw error
+                }
+            }
+        } catch {
+            health.failed()
+            return .error("authority_unavailable", status: 503)
+        }
+        currentClusters.insert(cluster)
+        health.confirmed(write: true)
+        // The only grant that could be outstanding is now this epoch's, or released.
+        health.endRecovery(cluster)
+        if action == .release {
+            endSession(cluster, leaseHash)
+            epochExpiry[cluster] = 0
+            recordQuiescent(cluster, term: request.term, now: now)
+            return .released
+        }
+        epochExpiry[cluster] = now + expiresIn
+        return (try? .grant(LeaseGrant(ownerNodeID: request.nodeID, term: request.term,
+                                       expiresInSeconds: expiresIn, leaseSessions: true)))
+            ?? .error("authority_unavailable", status: 503)
+    }
+
+    /// A request belongs to the stored session only if it uses the same
+    /// protocol: legacy requests never match a session-protocol lease.
+    private static func sameSession(_ stored: StoredLease, _ request: LeaseRequest, _ leaseHash: String?) -> Bool {
+        guard stored.owner == request.nodeID else { return false }
+        if request.usesSession {
+            return !stored.leaseHash.isEmpty && stored.instance == request.instanceID && stored.leaseHash == leaseHash
+        }
+        return stored.leaseHash.isEmpty
+    }
+
+    /// Writes the record with `cluster` set to `value`. Services whose possible
+    /// grants have all ended are marked not outstanding, so a later restart does
+    /// not quarantine them. Returns false (and nothing changes) if the write fails.
+    private func writeHighWater(_ cluster: String, _ value: LeaseHighWater.Cluster, now: Double) -> Bool {
+        var next = highWater
+        next.sequence += 1
+        for (other, var known) in next.clusters where other != cluster && known.outstanding {
+            if health.recoveryDeadline(other) <= now, (epochExpiry[other] ?? 0) <= now {
+                known.outstanding = false
+                known.session = nil
+                next.clusters[other] = known
+            }
+        }
+        next.clusters[cluster] = value
+        do {
+            try highWaterFile.write(next)
+            highWater = next
+            return true
+        } catch {
+            health.failed()
+            return false
+        }
+    }
+
+    /// After a durable release by the session holder, nothing is outstanding.
+    /// If this write fails the record still says outstanding, which only costs a
+    /// quarantine after the next restart.
+    private func recordQuiescent(_ cluster: String, term: Int64, now: Double) {
+        guard var known = highWater.clusters[cluster], known.term == term else { return }
+        known.outstanding = false
+        known.session = nil
+        _ = writeHighWater(cluster, known, now: now)
+    }
+
+    /// One history entry per (service, node, instance) per process when another
+    /// process claims a node that is already live: a duplicate installation, a
+    /// cloned Mac, or a restart while the earlier process may still be running.
+    private func recordDuplicate(_ request: LeaseRequest, holder: StoredLease) {
+        let key = request.clusterID + "\u{1F}" + request.nodeID + "\u{1F}" + (request.instanceID ?? "legacy")
+        guard holder.instance != (request.instanceID ?? ""), reportedDuplicates.count < 1024,
+              reportedDuplicates.insert(key).inserted else { return }
+        try? database.open { connection in
+            try log(connection, action: "DuplicateInstance", request: request, term: holder.term)
+        }
+    }
+
+    /// A bounded read that keeps `/health` truthful while no lease traffic is
+    /// writing. It never clears a write failure; only a later commit does.
+    public func probeStorage() {
+        do {
+            _ = try database.open { try $0.query("SELECT count(*) FROM leases") }
+            guard highWaterFile.exists else { health.failed(); return }
+            health.confirmed(write: false)
+        } catch { health.failed() }
     }
 
     public func snapshot() throws -> WitnessSnapshot {
@@ -176,7 +642,7 @@ public actor LeaseStore {
                     time: Date(timeIntervalSince1970: try participantRows.number(1, row: row)),
                     kind: try participantRows.string(2, row: row), detail: try participantRows.string(6, row: row)))
             }
-            return WitnessSnapshot(recoverySeconds: max(0, recoveringUntil - now), leases: leases,
+            return WitnessSnapshot(recoverySeconds: health.maxRecoverySeconds(), leases: leases,
                                    events: events, participantActivity: participantActivity)
         }
     }
@@ -218,8 +684,14 @@ public actor LeaseStore {
     public func status(for clusterID: String) throws -> (lease: LeaseStatus?, recoverySeconds: Double) {
         let now = clock()
         return try database.open { connection in
-            let recovery = max(0, recoveringUntil - now)
-            guard let stored = try readLease(connection, clusterID: clusterID) else { return (nil, recovery) }
+            let recovery = health.recoverySeconds(clusterID)
+            let known = highWater.clusters[clusterID]?.term ?? 0
+            // A restored database may omit a later grant. A managed client
+            // must never interpret this as an unused service and bootstrap.
+            guard let stored = try readLease(connection, clusterID: clusterID), stored.term >= known else {
+                guard known > 0 else { return (nil, recovery) }
+                return (LeaseStatus(clusterID: clusterID, ownerNodeID: "", term: known, remainingSeconds: 0), recovery)
+            }
             let live = stored.epochIsCurrent && stored.expiry > now && !stored.owner.isEmpty
             return (LeaseStatus(clusterID: clusterID, ownerNodeID: live ? stored.owner : "", term: stored.term,
                                 remainingSeconds: live ? stored.expiry - now : 0), recovery)
@@ -229,14 +701,21 @@ public actor LeaseStore {
     /// A consistent, secret-free copy of terms, history and reported names.
     public func makeSnapshot() throws -> LeaseSnapshot {
         try database.open { connection in
-            let leaseRows = try connection.query("SELECT cluster, owner, term, expires FROM leases ORDER BY cluster")
+            let leaseRows = try connection.query("SELECT cluster, owner, term, expires FROM leases")
             var leases: [LeaseSnapshot.Lease] = []
             for row in 0..<leaseRows.rowCount {
-                let term = try leaseRows.integer(2, row: row)
+                let term = try leaseRows.integer(2, row: row), cluster = try leaseRows.string(0, row: row)
                 try validateStoredTerm(term, expiry: try leaseRows.number(3, row: row))
-                leases.append(.init(clusterID: try leaseRows.string(0, row: row),
-                                    ownerNodeID: try leaseRows.string(1, row: row), term: term))
+                // A backup must never carry a term below one already granted.
+                leases.append(.init(clusterID: cluster, ownerNodeID: try leaseRows.string(1, row: row),
+                                    term: max(term, highWater.clusters[cluster]?.term ?? 0)))
             }
+            // A portable restore has no local high-water record to fill in missing rows.
+            let storedClusters = Set(leases.map(\.clusterID))
+            for (cluster, known) in highWater.clusters where !storedClusters.contains(cluster) {
+                leases.append(.init(clusterID: cluster, ownerNodeID: "", term: known.term))
+            }
+            leases.sort { $0.clusterID < $1.clusterID }
             let eventRows = try connection.query("SELECT id, time, action, cluster, node, term FROM events ORDER BY id")
             var events: [LeaseSnapshot.Event] = []
             for row in 0..<eventRows.rowCount {
@@ -261,7 +740,7 @@ public actor LeaseStore {
                     detail: try participantRows.string(6, row: row)))
             }
             let snapshot = LeaseSnapshot(createdAt: Date(), leases: leases, events: events, nodeNames: names,
-                                         participantEvents: participantEvents)
+                                         participantEvents: participantEvents, controls: highWater.controls)
             try snapshot.validate()
             return snapshot
         }
@@ -279,6 +758,7 @@ public actor LeaseStore {
                 guard LeaseDatabaseSetup.validTerm(term) else { throw Self.damagedLease() }
                 terms[try result.string(0, row: row)] = term
             }
+            for (cluster, known) in highWater.clusters { terms[cluster] = max(terms[cluster] ?? 0, known.term) }
             return terms
         }
     }
@@ -296,17 +776,20 @@ public actor LeaseStore {
         let term: Int64
         let expiry: Double
         let epochIsCurrent: Bool
+        let instance: String
+        let leaseHash: String
     }
 
     private func readLease(_ connection: Connection, clusterID: String) throws -> StoredLease? {
-        let result = try database.query(connection, "SELECT owner, term, expires FROM leases WHERE cluster=?") {
+        let result = try database.query(connection, "SELECT owner, term, expires, COALESCE(instance, ''), COALESCE(lease_hash, '') FROM leases WHERE cluster=?") {
             try $0.bind(clusterID, at: 1)
         }
         guard result.rowCount > 0 else { return nil }
         let term = try result.integer(1), expiry = try result.number(2)
         try validateStoredTerm(term, expiry: expiry)
         return StoredLease(owner: try result.string(0), term: term, expiry: expiry,
-                           epochIsCurrent: currentClusters.contains(clusterID))
+                           epochIsCurrent: currentClusters.contains(clusterID),
+                           instance: try result.string(3), leaseHash: try result.string(4))
     }
 
     private func validateStoredTerm(_ term: Int64, expiry: Double) throws {
@@ -318,10 +801,11 @@ public actor LeaseStore {
     }
 
     private func writeLease(_ connection: Connection, clusterID: String, owner: String, term: Int64,
-                            expiry: Double, duration: Double) throws {
-        _ = try database.query(connection, "INSERT INTO leases (cluster, owner, term, expires, duration) VALUES (?, ?, ?, ?, ?) ON CONFLICT (cluster) DO UPDATE SET owner=excluded.owner, term=excluded.term, expires=excluded.expires, duration=excluded.duration") {
+                            expiry: Double, duration: Double, instance: String, leaseHash: String) throws {
+        _ = try database.query(connection, "INSERT INTO leases (cluster, owner, term, expires, duration, instance, lease_hash) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cluster) DO UPDATE SET owner=excluded.owner, term=excluded.term, expires=excluded.expires, duration=excluded.duration, instance=excluded.instance, lease_hash=excluded.lease_hash") {
             try $0.bind(clusterID, at: 1); try $0.bind(owner, at: 2)
             try $0.bind(term, at: 3); try $0.bind(expiry, at: 4); try $0.bind(duration, at: 5)
+            try $0.bind(instance, at: 6); try $0.bind(leaseHash, at: 7)
         }
     }
 

@@ -28,7 +28,7 @@ compatibility from versioned capabilities, not the app release. `Clients/RuruCli
 reference Swift client; its conformance tests run against the real server.
 Alerts (`RuruAlerts.swift`) watch each poll for services whose owner stops
 renewing, failovers and authority problems, and deliver them to macOS
-notifications and an optional Discord webhook kept in Keychain.
+notifications, Discord and ntfy. Keychain holds the webhook and the full ntfy destination.
 Failover/recovery embeds can link to the current owner's self-reported HTTPS
 Web UI origin from a fresh participant report. Matching uses service and stable
 node ID; display names never determine alert ownership. Addresses are ephemeral,
@@ -43,8 +43,12 @@ Ruru records only readiness-state edges in its separate bounded activity
 history: SwiftBot-reported ready/synchronising/outdated/degraded states are
 labelled separately from Ruru-observed stale reports and failover-protection
 changes. A previously ready standby becoming degraded or stale can alert the
-operator even while the current owner remains healthy; recovery produces a
-separate resolved alert. Stale/unavailable readiness reports must remain unavailable
+operator even while the current owner remains healthy. Ruru confirms protection
+only when a service has a current lease owner and a different node in that
+service has both a fresh standby role and a fresh ready report. A promoted
+standby cannot count itself. Losing the owner or starting without evidence
+leaves protection unverified and any open incident unresolved.
+Stale/unavailable readiness reports must remain unavailable
 for a further 60 seconds of monotonic time before readiness or related failover-
 protection notifications open. Fresh reports cancel this notification grace;
 application-reported faults remain immediate. Raw freshness and node activity
@@ -70,7 +74,7 @@ After a restart, open incidents return *unverified* and stay open until fresh
 evidence verifies or recovers them. Incidents closed without evidence (rule disabled or
 removed, target removed or paused) are archived, which is not recovery.
 Delivery uses a bounded per-destination dispatcher over the existing macOS, Discord and
-Notify! senders. Rules are `alert-rules.json`; incidents, history and monitoring
+ntfy senders. Rules are `alert-rules.json`; incidents, history and monitoring
 rollups are `Alerts/alerts.duckdb`, a separate bounded DuckDB file that is set aside, never
 deleted, if damaged. A failure in any of this cannot touch leases, terms, fencing or quarantine.
 
@@ -136,17 +140,35 @@ and a bounded long-running resource check. Features already implemented are not
 removed merely to make the source tree smaller; removal is justified only by a
 demonstrated safety, maintenance, or operator-cost problem.
 
-## Web UI shelved
+## Browser management
 
-All Web UI work is shelved until Ruru is active and in use, when its need and
-scope will be reassessed. The app does not install a browser handler or expose
-operator enrollment controls. The retained browser prototype is excluded from
-builds, and its WebAuthn dependency is no longer included. See
-[Web UI status](WEB_UI.md) for the deferred scope and reassessment criteria.
+[Remote Access](REMOTE_ACCESS.md) is an opt-in feature of the menu bar
+process. A separate Network.framework listener binds to 127.0.0.1 and
+requires a dedicated HTTPS origin. Pausing client renewals leaves this
+listener running. Management has no dispatch on the client port.
 
-Existing participant-reported Web UI origins and client contracts remain
-compatible; they are metadata for participating apps, not a Ruru browser console.
-The native console and service API remain the operational interfaces.
+ConsoleAuthority owns passkey ceremonies, browser sessions, step-up
+verification and upload staging. Only ConsoleHost can open first-owner
+enrolment or reset credentials. One owner and up to seven administrators
+can use independent WebAuthn handles on the same origin. Version 1 owner
+credentials retain their handle, counters and key references. A successful
+credential write upgrades the Keychain record to version 2. Each key must
+then reference exactly one known account. Invalid records lock access.
+Membership and address trials require the owner. The host sets a shared
+control ceiling. A new hostname has an independent enrolment and Keychain entry.
+
+The bounded ConsoleAudit journal shares 500 entries between the host and
+management listeners. It records account and operation references, selected
+local changes and observed ownership transfers. It lives in local preferences
+outside the lease transaction path. See [Remote Access](REMOTE_ACCESS.md)
+for enrolment, audit limits and notification migration.
+
+The server renders escaped HTML from native observations. A bundled
+browser bridge handles WebAuthn, form submission, download and refresh.
+The app model validates and invokes the same authority, pairing and
+monitoring operations used by SwiftUI. Browser requests never open DuckDB.
+Browser assets and commands are private to Ruru. Reported participant
+origins, RuruClient, and the lease and coordination protocols are unchanged.
 
 ## Wire compatibility
 
@@ -171,7 +193,7 @@ request/reply JSON is unchanged. See [the client contract](PRIMARY_PREFERENCE.md
 Bearer authorization uses a constant-time CryptoKit HMAC check. The listener admits only explicitly configured service clusters. Each service
 has a separate Keychain bearer token, scoped to that cluster. It never accepts
 arbitrary new clusters from requests. Participants within a service are trusted; this token is separate from mesh transport and
-Discord credentials. TLS is supplied by Cloudflare Tunnel when Internet Access is configured. An
+notification credentials. TLS is supplied by Cloudflare Tunnel when Internet Access is configured. An
 existing external HTTPS route can also be used.
 
 The TCP listener accepts at most 32 concurrent requests, at most 8 KiB of headers
@@ -313,22 +335,14 @@ mode never starts Sparkle, checks feeds or writes updater preferences.
 
 ## Native console
 
-The console combines SwiftBot's current Overview design with SwiftMiner's
-compact sidebar. It uses shared large page headers, quiet rounded surfaces,
-inset settings rows, status capsules and service cards. `WitnessConsoleStyle.swift`
-and `WitnessSidebar.swift` adapt those views locally; the witness has no
-build/source dependency on either app or a UI framework.
-
-Overview summarizes the authority and all guarded services. Guarding lists
-configured services and opens each service’s owner/term/countdown, known servers,
-connection details and scoped activity. Coordination starts with app/service
-cards; each opens its own feature settings, connection details, resource locations
-and fresh/stale reports. Service creation is shared with Guarding. Internet Access
-owns Cloudflare setup, public/local transport and
-pause/resume. Activity keeps its search/header above a scrolling ownership
-history. Settings is a separate SwiftUI Settings window with SwiftMiner-style top
-icon tabs for General and Updates. General groups app presence and startup;
-Internet Access owns the connection settings sheet. Preferences share the lifetime
+NavigationSplitView provides a native resizable sidebar and toolbar.
+Overview prioritises issues and service coverage. Services uses the same
+ConsoleService evidence as the WebUI and keeps pairing, failover, lease
+detail, resource sharing and activity scoped to the selected service.
+Monitors includes location and Internet filters. Incidents and Activity
+separate intervention from history. Remote Access separates client and
+WebUI connections. Settings has General, Notifications, Updates, Backup
+and WebUI panes. Preferences share the lifetime
 app model/updater and apply each change immediately; saves are serialised and
 failures restore the saved value. Each window saves only its own fields, preserving concurrent preference/connection edits. Settings → Backup
 owns snapshots, export and the explicit restore described in STORAGE.md. Ruru follows the
