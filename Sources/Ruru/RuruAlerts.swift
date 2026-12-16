@@ -16,9 +16,15 @@ struct RuruIncidentGuidance {
             ? "Awaiting fresh evidence after restart. " : ""
         switch incident.subject.source {
         case .monitoring:
-            detail = prefix + (incident.trigger == .monitorSlow
-                ? "Check this target's response time from the Ruru Mac, then use Check Now. A successful check at or below the rule's limit confirms recovery; a failed or inconclusive check does not."
-                : "Check this target from the Ruru Mac, then use Check Now. A successful check confirms recovery; an inconclusive check leaves the incident open.")
+            if incident.trigger == .monitorCellular {
+                detail = prefix + "Check the active WAN in UniFi. Ruru infers cellular use from the provider name. A fresh match for the primary ISP clears this warning."
+            } else if incident.basis == .applicationReported {
+                detail = prefix + "Check the gateway and recent WAN samples in UniFi Site Manager. Missing samples leave the incident open."
+            } else {
+                detail = prefix + (incident.trigger == .monitorSlow
+                    ? "Check this target's response time from the Ruru Mac, then use Check Now. A successful check at or below the rule's limit confirms recovery; a failed or inconclusive check does not."
+                    : "Check this target from the Ruru Mac, then use Check Now. A successful check confirms recovery; an inconclusive check leaves the incident open.")
+            }
             action = "Review Target"
             destination = .monitor(incident.subject.id)
         case .guarding, .coordination, .operationalStatus:
@@ -659,16 +665,33 @@ enum RuruAlertSignals {
     static func monitorLatency(_ observation: MonitorObservation, at now: Date) -> AlertSignal {
         let subject = RuruAlertSubjects().monitor(id: observation.targetID, name: observation.name)
         let result = observation.result
+        let site = observation.isUniFiSite
+        let basis: AlertBasis = site ? .applicationReported : .ruruObserved
         let maxGap = max(120, Double(observation.intervalSeconds * 3 + observation.timeoutSeconds))
         guard result.ok, let latency = result.latencyMilliseconds else {
             return AlertSignal(trigger: .monitorSlow, subject: subject, shape: .condition(.inconclusive), title: "", detail: "",
-                               basis: .ruruObserved, observedAt: now)
+                               basis: basis, observedAt: now)
         }
+        let detail = site ? "UniFi reports \(latency) ms average WAN latency" : "\(observation.address) responded in \(latency) ms"
         return AlertSignal(trigger: .monitorSlow, subject: subject, shape: .condition(.measurement(Double(latency), maxGap: maxGap)),
-                           title: "\(observation.name) is responding slowly",
-                           detail: "\(observation.address) responded in \(latency) ms", basis: .ruruObserved, observedAt: now,
-                           recoveryTitle: "\(observation.name) is responding normally",
-                           recoveryDetail: "\(observation.address) responded in \(latency) ms")
+                           title: site ? "High WAN latency at \(observation.name)" : "\(observation.name) is responding slowly",
+                           detail: detail, basis: basis, observedAt: now,
+                           recoveryTitle: site ? "WAN latency normal at \(observation.name)" : "\(observation.name) is responding normally",
+                           recoveryDetail: detail)
+    }
+
+    static func cellular(_ observation: MonitorObservation, at now: Date) -> AlertSignal? {
+        let result = observation.result
+        guard observation.isUniFiSite, result.ok, let uplink = result.uplink, uplink != .unidentified else { return nil }
+        // A removed provider mapping archives only this warning, even when the site stays monitored.
+        let subject = SubjectRef(source: .monitoring, kind: "monitor", id: observation.targetID,
+                                 name: observation.name, groupID: observation.targetID)
+        let gap = Double(observation.intervalSeconds * 3 + observation.timeoutSeconds)
+        let backup = uplink == .likelyCellular
+        return AlertSignal(trigger: .monitorCellular, subject: subject,
+                           shape: backup ? .condition(.active(.init(confirmed: true, maxGap: gap))) : .condition(.clear),
+                           title: backup ? "\(observation.name) is likely on cellular" : "\(observation.name) reports its primary ISP again",
+                           detail: result.detail, basis: .applicationReported, observedAt: now)
     }
 
     /// One check of a monitor. Failures and recoveries are readings of a condition:
@@ -690,8 +713,12 @@ enum RuruAlertSignals {
             shape = .condition(.active(.init(failures: observation.consecutiveFailures,
                                              confirmed: observation.status == .down, maxGap: maxGap)))
         }
+        if observation.isUniFiSite {
+            title = result.ok ? "UniFi reports \(observation.name) online again" : "UniFi reports a connection problem at \(observation.name)"
+            detail = result.detail
+        }
         return AlertSignal(trigger: .monitorUnavailable, subject: subject, shape: shape, title: title, detail: detail,
-                           basis: .ruruObserved, observedAt: now)
+                           basis: observation.isUniFiSite ? .applicationReported : .ruruObserved, observedAt: now)
     }
 }
 

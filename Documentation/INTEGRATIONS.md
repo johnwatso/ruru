@@ -228,13 +228,14 @@ Send JSON over HTTPS with `Authorization: Bearer <service token>`:
   rather than assuming an app or protocol version. It is also a safe status
   endpoint for monitoring tools, scoped to one service's token.
 - 503 `authority_recovering` means Ruru restarted (or was restored) and is
-  waiting out every lease it could have granted. Retry after a short delay.
+  quarantining this service. Retry after a short delay without extending
+  the local permission deadline.
 - 401 means a missing or wrong token; 403 means the token belongs to another
   service, or the cluster isn't configured.
 
 `nodeName` is optional display metadata. Node IDs must be stable across
 restarts and never derived from start order. Routine renewals are not logged.
-Any number of servers can compete; there is one owner per service.
+A service has one owner at a time and supports up to 32 individually paired nodes.
 
 ## Fencing: the rule that keeps leases safe
 
@@ -249,8 +250,15 @@ after its lease ended. The **term is a fencing token**:
    time plus `expiresInSeconds`, less a stopping/clock-rate margin, measured on
    a monotonic clock. A network timeout must never postpone this check.
 
-Neither check is enough alone. See [fencing references](LEASE_REFERENCES.md)
-and [storage limits](STORAGE.md), including the absence of exactly-once effects.
+An old write can reach a receiver after expiry but before the receiver sees
+a higher term. Where you control the receiver, check current permission at
+commit time as well. A sender's monotonic instant is local to that machine.
+For external services, bound each attempt, drain before release and treat
+an interrupted write as having an unknown outcome. Only retry if the action
+can safely be repeated or the receiver can deduplicate it.
+
+See the [suspension drill](Audit/2026-12/validation/README.md),
+[fencing references](LEASE_REFERENCES.md) and [storage limits](STORAGE.md).
 
 ## When Ruru can't be reached
 
@@ -261,8 +269,10 @@ unreachable:
 - No server gains ownership until Ruru is back. Exclusive work pauses rather
   than risking two owners. This is deliberate.
 - Never infer ownership from another server being unreachable.
-- After Ruru restarts it waits out the longest lease it granted (503
-  `authority_recovering`), then grants again with higher terms.
+- On restart a service with outstanding permission enters quarantine. The
+  [recorded session](LEASE_REFERENCES.md#lease-sessions) can prove ownership
+  and renew or release its term. Other clients must wait for release or the
+  full quarantine period before acquiring a higher term.
 
 Choose the lease length accordingly: shorter leases fail over faster after a
 crash but need more frequent renewals and stop sooner if Ruru is briefly

@@ -195,6 +195,7 @@ public struct TriggerDescriptor: Sendable, Identifiable {
 
 public extension TriggerID {
     static let monitorUnavailable: TriggerID = "monitor.unavailable"
+    static let monitorCellular: TriggerID = "monitor.cellular"
     static let monitorSlow: TriggerID = "monitor.slowResponse"
     static let primaryUnreachable: TriggerID = "guarding.primaryUnreachable"
     static let handoverFailed: TriggerID = "guarding.handoverFailed"
@@ -220,6 +221,13 @@ public enum TriggerCatalogue {
               defaultSeverity: .critical, basis: .ruruObserved,
               sampleTitle: "Company website is unreachable", sampleDetail: "https://example.com: HTTP 503",
               sampleRecoveryTitle: "Company website is reachable again"),
+        .init(id: .monitorCellular, source: .monitoring, lifecycle: .condition,
+              title: "Site likely on cellular", summary: "UniFi reports the site's configured cellular provider. A fresh primary provider match confirms recovery.",
+              symbol: "antenna.radiowaves.left.and.right", subjectNoun: "monitor",
+              thresholds: [.immediately, .afterSeconds], defaultThreshold: .immediately,
+              defaultSeverity: .warning, basis: .applicationReported,
+              sampleTitle: "Auckland is likely on cellular", sampleDetail: "UniFi reports the configured cellular provider.",
+              sampleRecoveryTitle: "Auckland reports its primary ISP again"),
         .init(id: .monitorSlow, source: .monitoring, lifecycle: .condition,
               title: "Monitor responds slowly", summary: "A monitor's response time stays above a limit you choose. Response time is how long the check took to connect or to receive headers, not an ICMP ping.",
               symbol: "gauge.with.dots.needle.67percent", subjectNoun: "monitor",

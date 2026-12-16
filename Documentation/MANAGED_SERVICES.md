@@ -100,7 +100,7 @@ peer election while any managed writer could still run.
 - **Monitors** works without a guarded service. Choose the check and location.
   Test reachable addresses from the Ruru Mac. A heartbeat uses a separate
   per-monitor check-in credential. Two missed intervals make it overdue.
-- **Discover** offers local Bonjour suggestions for web, SSH and SMB services.
+- **Discover → Find Devices** offers local Bonjour suggestions for web, SSH and SMB services.
   Only explicitly selected checks are saved. A location label never changes
   where a check runs.
 - For AKL without a VPN, use public checks, outbound SwiftBot reports or a
@@ -115,6 +115,44 @@ peer election while any managed writer could still run.
   items. Successful manual transfers belong in Activity. Existing custom
   subscriptions that match the same event in one batch share delivery per destination. Different triggers or later reminder cycles can still generate extra messages. Acknowledge an incident to
   silence reminders. A fresh healthy observation resolves it.
+
+### UniFi site health and cellular alerts
+
+[Internet view](Audit/2026-12/unifi/sites.png) and [site settings](Audit/2026-12/unifi/edit.png) show sample data from offscreen SwiftUI previews.
+
+1. In the Mac app, choose **Monitors → Discover → UniFi Site**. The Internet
+   view also has a **UniFi Site** button. Use a [Site Manager API key](https://unifi.ui.com/settings/api-keys)
+   with read access to the intended sites. Choose **List Sites** and select
+   one site. The menu shows short host and site ID suffixes for duplicate names.
+2. Set a location such as Auckland. If you know the two ISP names that UniFi
+   reports, turn on **Report likely cellular use and return to primary**.
+   Check the suggested primary ISP, especially if you're already on backup.
+   Enter the cellular ISP exactly as UniFi reports it. Matching ignores case.
+   Leave this option off if both connections have the same provider name.
+3. Choose **Monitor Site**. Repeat for other sites. Open a site and choose
+   **Edit** to change the provider mapping or replace its key. Each site
+   monitor has a separate Keychain item. After moving a backup to a different
+   Mac, reconnect each site here. The WebUI shows results and history.
+   Enable **Show site problems on Overview** to include outages and open
+   incidents for this site in the Overview attention list.
+
+Ruru reads [Site Manager sites](https://developer.ui.com/site-manager/v1.0.0/listsites)
+and [five-minute ISP metrics](https://developer.ui.com/site-manager/v1.0.0/getispmetrics)
+once a minute by default. A check may reuse a snapshot for 45 seconds. The
+time next to the ISP is UniFi’s sample time. Latency, loss and WAN uptime are
+provider reports when available. Ruru’s success rate counts conclusive checks.
+Three failed checks normally confirm a gateway or WAN outage. A missing site,
+loss of API access or missing WAN data leaves the result unknown unless UniFi
+explicitly reports all gateways offline.
+
+The **Cellular backup** rule follows the monitoring notification preference
+when first provisioned. A matching ISP produces a warning and orange history
+bars while the site stays up. A fresh match for the primary ISP clears it.
+Multiple WANs with uptime in the same interval, conflicting ISP names, unknown
+providers and samples older than 15 minutes cannot confirm either transition.
+The cloud API can lag, omit a backup link or miss a short switch. Check the
+active WAN in UniFi before relying on the label. Neither a provider change nor
+a site outage changes service ownership.
 
 [Record the two-site rehearsal](Audit/2026-12/managed-preview/README.md#two-site-acceptance-record) before moving a live service.
 

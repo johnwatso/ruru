@@ -49,6 +49,49 @@ func grantTerm(_ body: Data) -> Int64? {
 }
 
 final class ChaosScenarioTests: ChaosBase {
+    func testDecisionTimesResolveOnlyUniqueGrantPairs() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func line(_ fields: [String: Any]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: fields) + Data([10])
+        }
+        func proxy(_ node: String, _ term: Int, _ start: Int) throws -> Data {
+            let reply = try line(["ownerNodeID": node, "term": term, "expiresInSeconds": 10])
+            return try line(["ev": "req", "status": 200, "path": "/v1/lease/acquire",
+                             "tForward": start, "tUpstreamDone": start + 100,
+                             "reqBody": #"{"clusterID":"bot"}"#,
+                             "respBody": String(decoding: reply, as: UTF8.self)])
+        }
+        func decision(_ node: String, _ term: Int, _ start: Int) throws -> Data {
+            try line(["ev": "grant", "action": "acquire", "cluster": "bot", "node": node, "term": term,
+                      "decisionNs": start, "expiryNs": start + 10_000_000_000])
+        }
+        let expiry = 10_000_000_050
+        try (proxy("A", 1, 0) + proxy("B", 2, expiry - 50)).write(to: dir.appendingPathComponent("proxy-a.jsonl"))
+        let first = try decision("A", 1, 50)
+        let second = try decision("B", 2, expiry)
+        func analyse(_ data: Data) throws -> ChaosAnalysis {
+            try data.write(to: dir.appendingPathComponent("authority.jsonl"))
+            return ChaosAnalysis(logDir: dir, endNs: Int64(expiry + 200))
+        }
+        XCTAssertEqual(try analyse(first).authorityPossibleOverlaps.count, 1)
+        XCTAssertEqual(try analyse(first + second + second).authorityPossibleOverlaps.count, 1)
+        let safe = try analyse(first + second)
+        XCTAssertEqual(safe.disjointByAuthority, 1)
+        XCTAssertTrue(safe.authorityPossibleOverlaps.isEmpty)
+        let overlap = try analyse(first + decision("B", 2, expiry - 1))
+        XCTAssertEqual(overlap.authorityOverlaps.count, 1)
+        XCTAssertFalse(overlap.safetyHolds)
+
+        // The second HTTP request starts before the first one completes.
+        // Its serial authority decision must still expose an overlap.
+        try (proxy("A", 1, 0) + proxy("B", 2, 20)).write(to: dir.appendingPathComponent("proxy-a.jsonl"))
+        let concurrent = try analyse(first + decision("B", 2, 90))
+        XCTAssertEqual(concurrent.authorityOverlaps.count, 1)
+        XCTAssertFalse(concurrent.safetyHolds)
+    }
+
     func testExpiryWithoutANewerTermIsStillUnsafe() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -75,6 +118,9 @@ final class ChaosScenarioTests: ChaosBase {
         await env.sleep(3)
         let analysis = env.finish()
         XCTAssertGreaterThan(analysis.effects.count, 10)
+        #if DEBUG
+        XCTAssertGreaterThan(analysis.matchedGrants, 0)
+        #endif
         assertSafe(analysis)
     }
 

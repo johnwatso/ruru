@@ -22,7 +22,16 @@ final class ChaosAnalysis {
     struct Effect { let instance: String; let node: String; let term: Int64; let begin: Int64; let land: Int64; let deadline: Int64 }
     struct Grant {
         let proxy: String; let node: String; let term: Int64; let expires: Double; let forward: Int64; let done: Int64
-        let path: String; let duplicate: Bool
+        let path: String; let duplicate: Bool; let cluster: String?
+    }
+    private struct Decision {
+        let cluster: String, action: String, node: String
+        let term: Int64, start: Int64, expiry: Int64
+        func matches(_ g: Grant) -> Bool {
+            cluster == g.cluster && node == g.node && term == g.term && g.path == "/v1/lease/" + action
+                && g.forward <= start && start <= g.done && expiry > start
+                && abs(Double(expiry - start) - g.expires * 1e9) <= 1
+        }
     }
 
     let startNs: Int64
@@ -31,9 +40,9 @@ final class ChaosAnalysis {
     private(set) var ownerEvents: [(t: Int64, instance: String, node: String, term: Int64)] = []
     private(set) var effects: [Effect] = []
     private(set) var grants: [Grant] = []
-    private(set) var releases: [(node: String, term: Int64, forward: Int64, done: Int64)] = []
+    private(set) var releases: [(cluster: String?, node: String, term: Int64, forward: Int64, done: Int64)] = []
     /// The authority's own serial order of transitions ("Acquired", "Released",
-    /// "Resumed"), keyed by action, node and term.
+    /// "Resumed"), keyed by cluster, action, node and term.
     private(set) var transitionOrder: [String: Int64] = [:]
     private(set) var proxyRecords: [[String: Any]] = []
     private(set) var orchestrator: [[String: Any]] = []
@@ -44,6 +53,9 @@ final class ChaosAnalysis {
     var termViolations: [[String: Any]] = []
     var authorityOverlaps: [[String: Any]] = []
     var releasesOrderedByAuthority = 0
+    private var decisions: [Decision] = []
+    private(set) var matchedGrants = 0
+    private(set) var disjointByAuthority = 0
     var authorityPossibleOverlaps: [[String: Any]] = []
     var authorityTermReuse: [[String: Any]] = []
     var fencedAccepted = 0, fencedRejected = 0, fencedSameTermOtherInstance = 0
@@ -87,19 +99,30 @@ final class ChaosAnalysis {
                     if let request = (line["reqBody"] as? String)?.data(using: .utf8),
                        let r = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
                        let node = r["nodeID"] as? String, let term = i64(r["term"]) {
-                        releases.append((node, term, forward, done))
+                        releases.append((r["clusterID"] as? String, node, term, forward, done))
                     }
                 } else if let node = json["ownerNodeID"] as? String, let term = i64(json["term"]),
                           let expires = (json["expiresInSeconds"] as? NSNumber)?.doubleValue {
+                    let request = (line["reqBody"] as? String)?.data(using: .utf8)
+                    let fields = request.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                     grants.append(Grant(proxy: line["proxy"] as? String ?? "", node: node, term: term, expires: expires,
-                                        forward: forward, done: done, path: path, duplicate: line["dup"] as? Bool ?? false))
+                                        forward: forward, done: done, path: path, duplicate: line["dup"] as? Bool ?? false,
+                                        cluster: fields?["clusterID"] as? String))
                 }
             }
         }
-        for line in ChaosEnv.readJSONL(logDir.appendingPathComponent("authority.jsonl")) where line["ev"] as? String == "transition" {
+        for line in ChaosEnv.readJSONL(logDir.appendingPathComponent("authority.jsonl")) {
+            if line["ev"] as? String == "grant", let cluster = line["cluster"] as? String,
+               let node = line["node"] as? String, let action = line["action"] as? String,
+               let term = i64(line["term"]), let start = i64(line["decisionNs"]), let expiry = i64(line["expiryNs"]) {
+                decisions.append(Decision(cluster: cluster, action: action, node: node, term: term, start: start, expiry: expiry))
+                continue
+            }
+            guard line["ev"] as? String == "transition" else { continue }
             guard let action = line["action"] as? String, let node = line["node"] as? String,
                   let term = i64(line["term"]), let id = i64(line["id"]) else { continue }
-            let key = "\(action)/\(node)/\(term)"
+            let cluster = line["cluster"] as? String ?? ""
+            let key = "\(cluster)/\(action)/\(node)/\(term)"
             transitionOrder[key] = min(transitionOrder[key] ?? id, id)
         }
         checkParticipants()
@@ -233,32 +256,61 @@ final class ChaosAnalysis {
 
     private func checkAuthority() {
         let sorted = grants.sorted { $0.forward < $1.forward }
+        // Never infer a match from ordering alone. Concurrent retries can have
+        // identical identities, terms and lifetimes. Fall back to proxy bounds
+        // unless the correspondence is unique in both directions.
+        let exact: [Decision?] = sorted.map { grant in
+            let matches = decisions.filter { $0.matches(grant) }
+            guard matches.count == 1, let decision = matches.first,
+                  sorted.filter({ decision.matches($0) }).count == 1 else { return nil }
+            matchedGrants += 1
+            return decision
+        }
         for i in sorted.indices {
             let g1 = sorted[i]
             let lowerExpiry = g1.forward + Int64(g1.expires * 1e9)
             let upperExpiry = g1.done + Int64(g1.expires * 1e9)
             for j in sorted.indices where j != i {
                 let g2 = sorted[j]
-                guard g2.node != g1.node, g2.forward > g1.done, g2.forward < upperExpiry else { continue }
+                if let c1 = g1.cluster, let c2 = g2.cluster, c1 != c2 { continue }
+                guard g2.node != g1.node, g2.forward < upperExpiry else { continue }
+                if g2.forward <= g1.done {
+                    // Concurrent HTTP calls can commit in either order. Compare
+                    // them only when both decisions establish which came first.
+                    guard let first = exact[i], let second = exact[j], first.start < second.start else { continue }
+                }
                 if g2.term <= g1.term {
                     authorityTermReuse.append(["first": "\(g1.node)/\(g1.term)", "second": "\(g2.node)/\(g2.term)",
                                                "atS": Double(g2.forward - startNs) / 1e9])
                 }
-                let released = releases.contains { $0.node == g1.node && $0.term == g1.term && $0.done < g2.forward && $0.done > g1.forward }
+                let released = releases.contains { $0.cluster == g1.cluster && $0.node == g1.node && $0.term == g1.term && $0.done < g2.forward && $0.done > g1.forward }
                 if released { continue }
                 // A release still in flight when g2 was requested: the proxy
                 // timestamps cannot order them, so ask the authority's own log.
                 // Only a release it applied before granting g2 clears the pair.
-                let inFlight = releases.contains { $0.node == g1.node && $0.term == g1.term && $0.forward < g2.done && $0.done > g1.forward }
-                if inFlight, let releasedAt = transitionOrder["Released/\(g1.node)/\(g1.term)"],
-                   let grantedAt = transitionOrder["Acquired/\(g2.node)/\(g2.term)"], releasedAt < grantedAt {
+                let inFlight = releases.contains { $0.cluster == g1.cluster && $0.node == g1.node && $0.term == g1.term && $0.forward < g2.done && $0.done > g1.forward }
+                let cluster = g1.cluster ?? ""
+                if inFlight, let releasedAt = transitionOrder["\(cluster)/Released/\(g1.node)/\(g1.term)"],
+                   let grantedAt = transitionOrder["\(cluster)/Acquired/\(g2.node)/\(g2.term)"], releasedAt < grantedAt {
                     releasesOrderedByAuthority += 1
                     continue
                 }
                 let record: [String: Any] = ["first": "\(g1.node)/term\(g1.term)", "second": "\(g2.node)/term\(g2.term)",
                                              "atS": Double(g2.forward - startNs) / 1e9,
                                              "marginMs": Double(lowerExpiry - g2.done) / 1e6]
-                if g2.done < lowerExpiry { authorityOverlaps.append(record) } else { authorityPossibleOverlaps.append(record) }
+                if g2.done < lowerExpiry {
+                    authorityOverlaps.append(record)
+                } else if let first = exact[i], let second = exact[j] {
+                    if second.start < first.expiry {
+                        authorityOverlaps.append(record.merging([
+                            "decisionOverlapNs": first.expiry - second.start
+                        ]) { _, value in value })
+                    } else {
+                        disjointByAuthority += 1
+                    }
+                } else {
+                    authorityPossibleOverlaps.append(record)
+                }
             }
         }
     }
@@ -317,6 +369,8 @@ final class ChaosAnalysis {
             "maxOverlapMs": overlaps.compactMap { $0["overlapMs"] as? Double }.max() ?? 0,
             "termViolations": termViolations.count, "termViolationExamples": Array(termViolations.prefix(5)),
             "authorityDefiniteOverlaps": authorityOverlaps.count, "authorityOverlapExamples": Array(authorityOverlaps.prefix(5)),
+            "authorityMatchedGrants": matchedGrants,
+            "authorityDisjointByDecision": disjointByAuthority,
             "authorityPossibleOverlaps": authorityPossibleOverlaps.count,
             "releasesOrderedByAuthority": releasesOrderedByAuthority,
             "authorityPossibleExamples": Array(authorityPossibleOverlaps.prefix(3)),

@@ -1,7 +1,7 @@
 # Ruru architecture
 
-This repository is independent from SwiftBot. It has six Xcode targets,
-including a helper built only for storage tests:
+This repository is independent from SwiftBot. It has nine Xcode targets,
+including three isolated fault-testing targets.
 
 | Target | Responsibility |
 | --- | --- |
@@ -11,11 +11,17 @@ including a helper built only for storage tests:
 | `WitnessKitTests` | Unhosted XCTest tests; isolated temporary databases and loopback sockets, no real Keychain or login items. |
 | `RuruClientTests` | Isolated tests for the public Swift client package. |
 | `WitnessStorageProbe` | Test-only native process used to verify recovery after SIGKILL; never shipped inside the app. |
+| `ChaosAuthority` | Loopback authority process with a disposable database and Debug grant tracing. |
+| `ChaosParticipant` | Separate RuruClient process that records ownership and simulated effects. |
+| `ChaosTests` | Fault injection, storage tests, load generation and analysis in the RuruChaos scheme. |
 
 The application owns the lease store for its whole lifetime, independently of
 the status window. Listener pause/restart preserves the same authority epoch and
-leases. Process restart creates a new monotonic epoch, waits out the longest
-outstanding grant recorded in the database, and refuses earlier-epoch renewals.
+leases. Process restart creates a new monotonic epoch. Each service with
+an outstanding grant waits for its full recorded duration before another
+session can acquire it. During this wait only the exact session identified by
+the high-water record can renew or release its existing term. Legacy clients
+cannot resume. See [ownership and storage](STORAGE.md).
 
 Every service is an equal entry in the settings' `services` list, with its own
 cluster ID, Keychain token (`service-<id>`), lease length and display names.
@@ -62,6 +68,14 @@ Internet Access. Monitoring and Alerts work with no guarded service configured a
 are never a dependency of Guarding: they start independently of the lease
 authority, use their own storage, and are never awaited by lease code.
 
+Optional UniFi site checks use read-only Site Manager requests at fixed
+HTTPS endpoints. They share one snapshot per API key for 45 seconds, cap
+site discovery at five pages of 100 sites and limit each response to 512 KiB.
+Each monitor selects a host and site pair. Only the selected IDs, location
+and optional ISP names enter the configuration. Keys stay in Keychain.
+Gateway availability, WAN latency and likely cellular use feed separate
+conditions. See [site monitoring](MANAGED_SERVICES.md#unifi-site-health-and-cellular-alerts).
+
 Producers (the monitor engine, ownership, readiness, participant and authority
 detectors) publish application-neutral `AlertSignal`s: an *event* at a point in time, or the current
 *condition* (active, clear, or inconclusive) with the kind of evidence behind it — an authoritative lease
@@ -97,7 +111,8 @@ Paired clients can propose their own HTTPS origin through the generic enrollment
 route. Bounded ephemeral requests appear under their service; only local operator
 approval checkpoints and publishes an enabled allowlist. SwiftBot offers this
 sharing choice during failover pairing using the existing Ruru credentials.
-Managed work, replication and coordinator routing decisions remain future work.
+The catalogue does not replicate media or choose an owner. Managed services use
+[separate selection and transfer mechanisms](MANAGED_SERVICES.md).
 
 ## v1 scope and feature gate
 
@@ -214,10 +229,12 @@ requests, errors, release and other routes close after one response.
 ## Durability and fencing
 
 The DuckDB schema retains the original `leases` fields, with explicit BIGINT
-terms and DOUBLE expiry values. Transactions use `BEGIN TRANSACTION` and durable
-`COMMIT`; DuckDB's persistent write-ahead log supplies crash recovery. Audit events and
-the grant are committed in the same transaction. Current-epoch membership is
-updated only after commit; a failed write must never make an old lease live.
+terms and DOUBLE expiry values. Before granting a new term, the authority
+durably records its upper bound and outstanding session in the
+[high-water record](STORAGE.md). DuckDB commits the grant and its audit
+event together. The write-ahead log supports crash recovery. Lost database
+rows cannot lower the term floor. Current-epoch membership changes only
+after commit so a failed write cannot make an old lease live.
 The file lock is held even when the HTTP listener is stopped.
 An initialization marker prevents recreating a missing database on later process
 startup. Preserve it with the database; it is not a user-reset control.
@@ -342,6 +359,16 @@ mode never starts Sparkle, checks feeds or writes updater preferences.
 
 ## Native console
 
+The native and browser consoles share one main-actor `WitnessAppModel`.
+[`WitnessAppModel.swift`](../Sources/Ruru/WitnessAppModel.swift) owns the
+listener, lease store, polling tasks and shutdown and recovery order.
+The [AppModel directory](../Sources/Ruru/AppModel) groups operations by
+feature. The app and the isolated WitnessKitTests target compile this same
+directory. The credentials extension prepares listener and catalogue updates
+without passing raw shared tokens to service editors. The alert extension
+keeps delivery destinations and detector state local to each model.
+Preview fixtures build display data separately and skip live startup.
+
 NavigationSplitView provides a native resizable sidebar and toolbar.
 Overview prioritises issues and service coverage. Services uses the same
 ConsoleService evidence as the WebUI and keeps pairing, failover, lease
@@ -367,7 +394,7 @@ SwiftBot service rows and detail headers use locally bundled light/dark app
 logos; other application kinds retain a generic icon.
 
 Launch with `--preview-screenshots` for stable screenshot fixtures, including
-Home Mac/Backup Mac ownership history and `https://gaurd.ruruapp.dev`. This flag
+Home Mac/Backup Mac ownership history and `https://guard.ruruapp.dev`. This flag
 enables preview isolation for both the model and updater. Running/connected
 status is simulated without opening storage, loading credentials, starting a
 listener/connector, provisioning Cloudflare or registering login items.
@@ -387,10 +414,9 @@ default for every service.
 The current Primary can continue within its last confirmed lease while Ruru is
 unreachable. It stops guarded work when that permission expires; a Standby
 cannot acquire ownership while Ruru is unavailable. A longer lease also delays
-takeover after a Primary failure. After Ruru restarts, the full longest persisted
-lease quarantine starts at launch, so even a brief authority outage can cause a
-gap before grants resume. This choice does not introduce indefinite continuation
-past expiry.
+takeover after a Primary failure. After Ruru restarts, quarantine can delay a
+different owner for a full lease. A client that cannot confirm a renewal must
+still stop at its own deadline.
 
 ## Guarded services
 
@@ -422,8 +448,8 @@ stale until 600 seconds, then discarded; restart clears it. Current ownership is
 always derived from the lease, while reported roles remain self-reported. Old
 clients without reports show unknown presence. The capability shares the four
 metadata-request slots and preserves the lease schema, commit path and deadlines.
-See [participant presence](INTEGRATIONS.md#participant-presence-v1). Independent
-uptime probes and automatic application discovery remain future work.
+See [participant presence](INTEGRATIONS.md#participant-presence-v1). Configured
+monitor checks operate independently of participant reports.
 Other apps must implement the lease protocol and stop output before their local
 monotonic permission expires; see [integrations](INTEGRATIONS.md).
 

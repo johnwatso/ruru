@@ -240,8 +240,10 @@ final class FaultProxy: @unchecked Sendable {
         }
         let line = String(decoding: request.prefix(200), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
         record["line"] = line
-        record["path"] = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-        record["reqBody"] = String(decoding: Sock.body(of: request), as: UTF8.self)
+        let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+        let body = String(decoding: Sock.body(of: request), as: UTF8.self)
+        record["path"] = path
+        record["reqBody"] = body
         record["tRead"] = ChaosTime.nowNs()
 
         lock.lock()
@@ -271,8 +273,8 @@ final class FaultProxy: @unchecked Sendable {
             let copy = request
             let thread = Thread { [self] in
                 if duplicateDelay > 0 { usleep(useconds_t(duplicateDelay * 1e6)) }
-                var dup: [String: Any] = ["ev": "req", "proxy": name, "id": id, "dup": true, "path": record["path"] ?? "",
-                                          "reqBody": record["reqBody"] ?? "", "tAccept": ChaosTime.nowNs()]
+                var dup: [String: Any] = ["ev": "req", "proxy": name, "id": id, "dup": true, "path": path,
+                                          "reqBody": body, "tAccept": ChaosTime.nowNs()]
                 dup["tForward"] = ChaosTime.nowNs()
                 let upstreamFD = Sock.connectLoopback(upstream)
                 if upstreamFD >= 0 {

@@ -2,6 +2,7 @@
 
 Ruru is an independent native macOS ownership authority for SwiftBot and other participating services.
 
+- [0.3.0 validation and remaining release checks](Audit/2026-12/validation/README.md)
 - [Passkey-only WebUI plan](WEB_UI.md) and [remote management checklist](WEB_UI_ACCEPTANCE.md) — [setup and recovery for the opt-in development build](REMOTE_ACCESS.md)
 - [Managed services guide](MANAGED_SERVICES.md) — create or join a service, transfer ownership, diagnose sync and monitor across sites
 - [Ruru and SwiftBot implementation plan](RURU_SWIFTBOT_PLAN.md) — phased service management, WAN sync, monitoring, migration and validation

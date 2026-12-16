@@ -20,8 +20,13 @@ the implementation and its exit evidence both exist. Follow the
 | 3 | Recipient-encrypted relay, checkpoint validation, paged history, credential readback and receipts | Test WAN loss, large libraries and partial saves. The relay shares the listener. Durable transfer resume, bulk state and a transaction across stores remain open. |
 | 4 | Managed runtime bypasses peer election, checks selection before activation, requests a final sync on switch or Quit and supports automatic return | Run the two-site matrix and observe actual output. Legacy compatibility code remains for upgrades. Verify the no-successor Quit warning and failed transfer recovery interactively. |
 | 5 | Service controls, searchable Activity, acknowledged Incidents, notification preferences and native preview renders | Test keyboard, VoiceOver, dialogs, long names, concurrent incidents and real delivery destinations. Check overlapping subscriptions across separate delivery cycles. |
-| 6 | Guided checks, locations, Internet view, heartbeat, certificate checks, opt-in Bonjour and optional UniFi client presence | Live Bonjour and UniFi, gateway health, broader outage correlation, ICMP and persistent discovery exclusions remain open. |
+| 6 | Guided checks, locations, Internet view, heartbeat, certificate checks, opt-in Bonjour and optional UniFi client presence, site health and cellular alerts | Live Bonjour, UniFi gateway and cellular validation, broader outage correlation, ICMP and persistent discovery exclusions remain open. |
 | 7 | Rehearsal guide and local fault evidence | Physical host verification, distribution builds, two-site rehearsal and live cutover pending. |
+
+### Validation on 17 December 2026
+
+See the [validation record](Audit/2026-12/validation/README.md) for the
+Intel run, grant timing, Discord dispatch checks and remaining release work.
 
 ### Candidate verification on 16 December 2026
 

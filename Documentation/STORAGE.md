@@ -8,7 +8,6 @@
 - Only one live owner per service is granted. Each service has its own lease
   length (10–300 seconds, 30 by default), stored with every grant; SwiftBot
   renews every five seconds and applies an earlier local monotonic deadline.
-  After a restart Ruru waits out the longest stored grant before granting again.
   Databases created before per-service lengths gain a `duration` column (30 s)
   on first open.
 - Reducing a service's lease length never shortens permission already granted.

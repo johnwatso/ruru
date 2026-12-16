@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import WitnessKit
+@_spi(Chaos) import WitnessKit
 
 // Test-only authority process: the real LeaseStore + WitnessHTTPServer over a
 // caller-supplied database path, bound to 127.0.0.1 on an ephemeral port.
@@ -68,7 +68,24 @@ final class Authority: @unchecked Sendable {
         var lastError: Error?
         while true {
             do {
+                #if DEBUG
+                // Keep store time relative to its own epoch, but use the same
+                // monotonic clock as the proxies. Capture the instant used to
+                // decide ownership, not when the commit or HTTP reply finished.
+                let origin = ChaosTime.nowNs()
+                let opened = try LeaseStore(databaseURL: databaseURL, clock: {
+                    Double(ChaosTime.nowNs() - origin) / 1e9
+                })
+                await opened.observeGrants { cluster, action, grant, decision, expiry in
+                    log.write(["ev": "grant", "cluster": cluster, "action": action.rawValue,
+                               "node": grant.ownerNodeID, "term": grant.term,
+                               "decisionNs": origin + Int64((decision * 1e9).rounded()),
+                               "expiryNs": origin + Int64((expiry * 1e9).rounded())])
+                }
+                store = opened
+                #else
                 store = try LeaseStore(databaseURL: databaseURL)
+                #endif
                 break
             } catch {
                 lastError = error

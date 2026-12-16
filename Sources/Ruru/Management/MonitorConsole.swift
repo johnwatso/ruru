@@ -10,7 +10,7 @@ extension WitnessAppModel {
     }
 
     static func safeMonitor(_ t: MonitorTarget) -> Bool {
-        guard t.isValid else { return false }
+        guard t.isValid, t.uniFiSite == nil else { return false }
         if t.purpose == .heartbeat { return t.presence == nil }
         return ConsoleMonitorPolicy.accepts(t)
     }
@@ -76,13 +76,16 @@ extension WitnessAppModel {
             for t in groups[group] ?? [] {
                 let state = monitorStates[t.id]
                 let source =
-                    t.presence != nil
+                    t.uniFiSite != nil ? "UniFi Site Manager" : t.presence != nil
                     ? "UniFi presence" : t.purpose == .heartbeat ? "Incoming heartbeat" : "From Ruru Mac"
-                let status = t.enabled ? state?.status.rawValue.capitalized ?? "Unknown" : "Paused"
+                var status = t.enabled ? state?.status.rawValue.capitalized ?? "Unknown" : "Paused"
+                if t.enabled, state?.last?.inconclusive == true { status = "Unknown" }
+                if t.enabled, state?.last?.uplink == .likelyCellular { status = "Likely cellular" }
                 html +=
                     UI.row(t.name, "<strong>\(status)</strong>")
                     + "<p>\(source) · \(t.purpose.rawValue) · every \(t.intervalSeconds)s</p>"
                 if let last = state?.last {
+                    if t.uniFiSite != nil { html += "<p>\(last.detail.escaped)</p>" }
                     html +=
                         "<small>\(last.time.formatted()) · \(last.latencyMilliseconds.map { "\($0) ms" } ?? "No latency")</small>"
                 }
@@ -95,11 +98,10 @@ extension WitnessAppModel {
                 actions += UI.form("removeCheck", "Remove", t.id, rev, "", "Delete this check?", css: "danger")
                 html += "<div class=actions>\(actions)</div>"
                 if let state {
-                    let history = state.history.suffix(15).reversed().map {
-                        UI.row(
-                            $0.time.formatted(),
-                            "\($0.inconclusive ? "Unknown" : $0.ok ? "Up" : "Down") · \($0.latencyMilliseconds.map { "\($0) ms" } ?? "—")"
-                        )
+                    let history = state.history.suffix(15).reversed().map { sample in
+                        let label = sample.inconclusive ? "Unknown" : sample.ok ? "Up" : "Down"
+                        let reading = t.uniFiSite != nil ? sample.detail.escaped : sample.latencyMilliseconds.map { "\($0) ms" } ?? "—"
+                        return UI.row(sample.time.formatted(), "\(label) · \(reading)")
                     }.joined()
                     html += UI.details("Recent results", history)
                 }

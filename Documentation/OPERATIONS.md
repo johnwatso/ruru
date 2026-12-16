@@ -12,10 +12,10 @@ Deployment testing is underway; the operator reported it working well on
 15 October 2026. Record exact builds, machines and completed scenarios in the
 acceptance record below before treating that report as coverage of every drill.
 
-Operate the current build through the native console. The public address
-serves client APIs and health checks. The [WebUI plan](WEB_UI.md) describes
-future passkey enrolment, remote management and recovery. These browser and
-host-command workflows are not yet available.
+The public service address serves client APIs and health checks. The 0.3.0
+development build also has an opt-in [WebUI](REMOTE_ACCESS.md) with passkey
+enrolment and recovery through the native console. It requires a separate
+HTTPS address. Keep it disabled on the live authority during rehearsals.
 
 ## When SwiftBot reports Ruru unreachable
 
@@ -149,14 +149,15 @@ Restart Ruru deliberately from its normal app lifecycle. Do not kill or remove
 the database to shorten the wait.
 
 - During recovery, public `/health` returns HTTP 503 with `{"ready":false}`.
-- Both **new grants and renewals** are refused with `authority_recovering`.
-- The wait is a full duration Ruru recorded for the longest outstanding grant,
-  not merely the old lease's remaining time. A brief process outage can
-  therefore cause a longer safe gap.
-- The former owner stops at its local deadline. No client is allowed an
-  unilateral grace period beyond that deadline.
-- After `/health` returns ready, verify that only one client acquires and emits
-  the guarded marker. Its fencing term must be newer than the previous term.
+- On a quarantined service, otherwise eligible new acquisitions and legacy
+  renewals return `authority_recovering`. Only the recorded session can
+  prove its identity and renew or release the outstanding term. A successful resume can end
+  that service's quarantine early without advancing the term.
+- Otherwise each affected service waits the full recorded duration of its
+  longest outstanding grant. An owner without a confirmed renewal stops
+  at its own deadline, even if Ruru is still recovering.
+- Verify that only one client emits the guarded marker. A new acquisition
+  must advance the term. Record same-session resumes separately.
 
 ### 3. Owner loss and takeover
 
@@ -169,9 +170,9 @@ acceptable, two simultaneous producers are not.
 
 Record the Ruru version, client versions, configured lease length, the event
 timestamps, and whether each expected result occurred. Record only non-secret
-identifiers. Treat any duplicate guarded output, term regression, successful
-renewal during recovery, or automatic promotion while Ruru is unreachable as a
-safety failure: stop the drill and preserve logs/database files for diagnosis.
+identifiers. Treat any duplicate guarded output, term regression, renewal by a
+different or expired session, or automatic promotion while Ruru is unreachable
+as a safety failure. Stop the drill and preserve logs and storage for diagnosis.
 
 ## What not to automate
 

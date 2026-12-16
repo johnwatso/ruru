@@ -1,3 +1,30 @@
+## 2026-12-17 — UniFi site monitoring
+
+- Added [Site Manager setup](MANAGED_SERVICES.md#unifi-site-health-and-cellular-alerts), read-only gateway and WAN observations, ISP matching, a separate cellular warning and primary recovery, and native and WebUI history. Monitor keys stay in Keychain. Lease decisions and the public client contract are unchanged.
+- The Release build passed universal arm64 and x86_64 validation for all ten binaries and the Sparkle preflight. A temporary copy with development entitlements ran on Apple silicon without a listening TCP socket at the seven-second check. macOS logged a sandbox extension warning for the temporary app path. No Intel launch or distribution signing test for this change.
+- The final Ruru scheme passed 395 WitnessKit and 23 RuruClient tests, including eight [UniFi tests](../Tests/WitnessKitTests/UniFiSiteTests.swift) using synthetic responses. Coverage includes switching and recovery, multiple links, delayed data, account isolation, pagination, target validation and WebUI escaping. Reviewed the [Internet view](Audit/2026-12/unifi/sites.png) and [settings](Audit/2026-12/unifi/edit.png) with sample data.
+- The connected local controller exposed WAN and WAN3 health. Cloud responses from the deployment, Keychain access, real failover and notification delivery still need an operator rehearsal. No live routes or services changed.
+
+## 2026-12-17 — Failover and recovery validation
+
+- The Ruru scheme passed 387 WitnessKit and 23 client tests. All ten Release binaries passed the universal bundle checks and Sparkle 2.10.1 preflight. Temporary development-signed preview copies launched on Apple silicon and Intel Sequoia without listening sockets. The final Release frameworks passed a separate HTTP handover smoke test on each architecture.
+- Added Debug grant timestamps and matched all 436 observed grants in two targeted RuruChaos runs. No definite or ambiguous overlaps and no term violations. Reanalysis of the 83 older scenarios retained both historical uncertainties. The suspension control still produced three late simulated effects. See the [validation report and fixtures](Audit/2026-12/validation/README.md).
+- The SwiftBot transport now reserves one second before expiry, bounds each REST attempt and rejects a stale success after suspension. Its isolated suite passed 1,184 tests with four skips. The two-coordinator check passed separately. A two-Mac lease drill denied renewal by the previous owner after failover. A genuine paired SwiftBot deployment and downstream handling of already-dispatched work remain open.
+- Both architectures passed restart and ownerless backup restore with real quarantine waits. After 900 preliminary cycles and three transfers on an earlier build, the seven-day HTTP run started with the final Release framework on the Intel mini on 17 December at 09:32 NZDT. No final endurance verdict yet.
+- Verified the published 0.2.0 archive against its hosted appcast and rejected a modified ZIP. The original signed app passed verification after an isolated bundle swap. The 0.3.0 candidate still needs signed installation, Sparkle update and recovery verification. The release hold remains. No live service was replaced.
+
+## 2026-12-17 — App model fault testing
+
+- [Full RuruChaos results](Audit/2026-12/app-model-chaos/README.md) cover 39 passing tests and 83 scenarios. No confirmed ownership overlaps, term violations or term reuse. All 104 renewals during load succeeded. Two handovers had ambiguous proxy timings. The suspension drill produced three late simulated actions, all rejected by the receiver checking terms. The previous randomized late action did not recur. The existing release hold remains.
+- The Ruru scheme passed 387 WitnessKit and 23 client tests on Apple silicon, including a new app-model test that injects a failed stop during service removal and verifies recovery on retry. No production credentials, live tunnels, Intel hardware or two-site deployment were exercised.
+
+## 2026-12-16 — App model maintenance
+
+- Split the 2,687-line `WitnessAppModel.swift` into a 744-line main model and 11 [feature files](../Sources/Ruru/AppModel). The model retains the lease store, listener, task lifetimes and recovery order. Shared service keys and notification destinations stay in file-scoped state. The lease engine, storage format, HTTP contracts and RuruClient are unchanged.
+- Regenerated the Xcode project. The Ruru scheme passed 386 WitnessKit tests and 23 client tests on Apple silicon. Three new tests cover preview modes, service and monitor edits, and cleanup after a failed edit. The Debug overview and alert previews ran with isolated home directories and no listening TCP socket at the seven-second check.
+- Built Release without debug symbols. All ten binaries passed universal arm64 and x86_64 bundle validation, and the Sparkle preflight passed. The ad-hoc build has no signing team, so the [isolated Release preview](RELEASING.md#isolated-local-preview) used development entitlements on a temporary copy. It ran on Apple silicon with no listening TCP socket at the seven-second check.
+- No live Keychain, login item, tunnel, Intel Sequoia or two-site exercise. See the subsequent fault testing above.
+
 ## 2026-12-16 — Ruru 0.3.0 candidate
 
 - Added bounded, independently authenticated HTTP reuse for successful lease requests, separated listener and socket queues and reduced admission work. Preserved lease limits and expiry. The test proxy now closes its upstream hop explicitly.

@@ -83,7 +83,16 @@ public actor UniFiReader {
     private var reads = [Site: Task<Set<UUID>, Error>]()
     private var recent = [Site: (until: ContinuousClock.Instant, ids: Set<UUID>?)]()
 
+    var siteCache = [Data: UniFiSiteCache]()
+    var lastSiteSamples = [String: Date]()
+    private let transport: (@Sendable (URLRequest) async throws -> Data)?
+
     public init() {
+        self.init(transport: nil)
+    }
+
+    init(transport: (@Sendable (URLRequest) async throws -> Data)?) {
+        self.transport = transport
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -92,26 +101,33 @@ public actor UniFiReader {
         session = URLSession(configuration: config)
     }
 
+    func fetch(_ url: URL, key: String) async throws -> Data {
+        guard url.scheme == "https", url.host == "api.ui.com", !key.isEmpty, key.utf8.count <= 512,
+              key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue(key, forHTTPHeaderField: "X-API-Key")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let transport { return try await transport(request) }
+        let (bytes, response) = try await session.bytes(for: request, delegate: rejectRedirects)
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 512 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        return data
+    }
+
     public func list(console: String, site: UUID? = nil, key: String) async throws -> [Item] {
-        guard UniFiPresence.validConsole(console), !key.isEmpty, key.utf8.count <= 512,
-              key.rangeOfCharacter(from: .controlCharacters) == nil else { throw URLError(.badURL) }
+        guard UniFiPresence.validConsole(console) else { throw URLError(.badURL) }
         let path = "https://api.ui.com/v1/connector/consoles/\(console)/proxy/network/integration/v1/sites"
             + (site.map { "/\($0.uuidString.lowercased())/clients" } ?? "")
         var items = [Item]()
         for _ in 0..<5 {
             try Task.checkCancellation()
             guard let url = URL(string: path + "?limit=100&offset=\(items.count)") else { throw URLError(.badURL) }
-            var request = URLRequest(url: url, timeoutInterval: 8)
-            request.setValue(key, forHTTPHeaderField: "X-API-Key")
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (bytes, response) = try await session.bytes(for: request, delegate: rejectRedirects)
-            defer { bytes.task.cancel() }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < 512 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
-                data.append(byte)
-            }
+            let data = try await fetch(url, key: key)
             let page = try JSONDecoder().decode(Page.self, from: data)
             guard page.offset == items.count, page.data.count <= 100, page.totalCount <= 500 else { throw URLError(.badServerResponse) }
             items += page.data

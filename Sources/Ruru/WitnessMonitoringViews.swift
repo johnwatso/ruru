@@ -4,7 +4,8 @@ import WitnessKit
 
 extension MonitorTarget {
     var symbol: String {
-        switch kind {
+        if uniFiSite != nil { return "network" }
+        return switch kind {
         case .tcp: "point.3.connected.trianglepath.dotted"
         case .http: "globe"
         case .dns: "network"
@@ -41,6 +42,7 @@ extension WitnessAppModel {
 
     func monitorHealth(_ target: MonitorTarget) -> WitnessHealth {
         guard target.enabled, monitorStates[target.id]?.last?.inconclusive != true else { return .inactive }
+        if monitorStates[target.id]?.last?.uplink == .likelyCellular { return .warning }
         switch monitorStates[target.id]?.status ?? .unknown {
         // A reported problem is a warning only; the app still answers, so it is not down.
         case .up: return monitorReportedState(target).map { $0 == .outdated || $0 == .degraded ? .warning : .healthy } ?? .healthy
@@ -53,6 +55,7 @@ extension WitnessAppModel {
         if monitorStates[target.id]?.last?.inconclusive == true { return "Unknown" }
         switch monitorStates[target.id]?.status ?? .unknown {
         case .up:
+            if monitorStates[target.id]?.last?.uplink == .likelyCellular { return "Likely cellular" }
             if let reported = monitorReportedState(target), reported == .outdated || reported == .degraded { return reported.title }
             return "Up"
         case .down: return "Down"
@@ -112,10 +115,13 @@ struct WitnessMonitoringPage: View {
 
     private var internetSummary: String {
         let recent = targets.filter { item in
-            guard item.enabled, let result = model.monitorStates[item.id]?.last else { return false }
+            guard item.uniFiSite == nil, item.enabled, let result = model.monitorStates[item.id]?.last else { return false }
             return !result.inconclusive && Date().timeIntervalSince(result.time) < Double(item.intervalSeconds * 2 + item.timeoutSeconds)
         }
         guard Set(recent.compactMap { URL(string: $0.url)?.host?.lowercased() }).count >= 2 else {
+            if targets.contains(where: { $0.uniFiSite != nil }) {
+                return "UniFi reports remote site health. Direct checks run from this Mac."
+            }
             return "Add two Internet checks on separate hosts to compare reachability from this Mac."
         }
         let responding = recent.filter { model.monitorStates[$0.id]?.last?.ok == true }.count
@@ -125,6 +131,7 @@ struct WitnessMonitoringPage: View {
     @EnvironmentObject private var model: WitnessAppModel
     @State private var adding = false
     @State private var discovering = false
+    @State private var addingSite = false
     @State private var selectedID: String?
 
     private var selected: MonitorTarget? { model.configuration.monitorTargets.first { $0.id == selectedID } }
@@ -133,10 +140,15 @@ struct WitnessMonitoringPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 ConsolePageHeader(title: "Monitors", subtitle: page == .connectivity ? internetSummary :
-                    "Checks run from this Mac. Location labels do not provide access to remote private networks.") {
+                    "Direct checks run from this Mac. UniFi reports remote site and client status.") {
                     HStack(spacing: 10) {
-                        if page != .connectivity {
-                            Button("Find Devices…", systemImage: "network") { discovering = true }
+                        if page == .connectivity {
+                            Button("UniFi Site…", systemImage: "network") { addingSite = true }
+                        } else {
+                            Menu("Discover", systemImage: "network") {
+                                Button("UniFi Site…") { addingSite = true }
+                                Button("Find Devices…") { discovering = true }
+                            }.fixedSize()
                         }
                         Button("Add Monitor", systemImage: "plus") { adding = true }
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
@@ -174,6 +186,7 @@ struct WitnessMonitoringPage: View {
             }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
                 .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
         }
+        .sheet(isPresented: $addingSite) { UniFiSiteSheet().environmentObject(model) }
         .sheet(isPresented: $discovering) { DeviceDiscoveryView().environmentObject(model) }
         .sheet(isPresented: $adding) { WitnessMonitorTargetSheet(target: nil, purpose: page == .connectivity ? .internet : .website).environmentObject(model) }
         .onAppear {
@@ -205,10 +218,10 @@ private struct WitnessMonitorRow: View {
             WitnessMonitorHistoryBar(results: state?.history ?? [], count: 30).frame(width: 120, height: 22)
                 .accessibilityHidden(true)
             WitnessStatusBadge(text: model.monitorStatusText(target), health: model.monitorHealth(target))
-                .frame(width: 104, alignment: .trailing)
+                .fixedSize().frame(width: target.uniFiSite == nil ? 104 : 128, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }
-        if target.enabled, let last = state?.last, !last.ok || last.inconclusive {
+        if target.enabled, let last = state?.last, target.uniFiSite != nil || !last.ok || last.inconclusive {
             Text(last.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         }.padding(16).contentShape(Rectangle())
@@ -216,6 +229,7 @@ private struct WitnessMonitorRow: View {
 
     private func subtitle(_ state: MonitorState?) -> String {
         let address = model.monitorAddress(target)
+        if target.uniFiSite != nil { return address + (state?.last?.latencyMilliseconds.map { " · \($0) ms average" } ?? "") }
         var parts = [target.location, target.purpose == .advanced ? target.kind.rawValue : target.purpose.rawValue, address].filter { !$0.isEmpty }
         if model.enhancedMonitoringEnabled, target.enhancedStatus, let app = state?.statusDocument?.app {
             parts = [[app.name, app.version].compactMap { $0 }.joined(separator: " "), address]
@@ -227,10 +241,16 @@ private struct WitnessMonitorRow: View {
     }
 }
 
-/// Newest results on the right: green for up, red for down, grey when empty.
+/// Newest results on the right. Orange indicates a likely cellular connection.
 struct WitnessMonitorHistoryBar: View {
     let results: [MonitorResult]
     let count: Int
+
+    private func color(_ result: MonitorResult) -> Color {
+        if result.inconclusive { return .gray.opacity(0.55) }
+        if result.uplink == .likelyCellular { return .orange }
+        return result.ok ? .green : .red
+    }
 
     var body: some View {
         let recent = Array(results.suffix(count))
@@ -238,7 +258,7 @@ struct WitnessMonitorHistoryBar: View {
             ForEach(0..<count, id: \.self) { slot in
                 let index = slot - (count - recent.count)
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(index < 0 ? Color.primary.opacity(0.08) : recent[index].inconclusive ? Color.gray.opacity(0.55) : recent[index].ok ? Color.green : Color.red)
+                    .fill(index < 0 ? Color.primary.opacity(0.08) : color(recent[index]))
                     .help(index < 0 ? "" : "\(recent[index].time.formatted(date: .omitted, time: .standard)) · \(recent[index].detail)")
             }
         }
@@ -274,8 +294,8 @@ private struct WitnessMonitorDetailSheet: View {
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 10) {
                 fact("Last check", state?.last.map { $0.time.formatted(date: .omitted, time: .standard) + " · " + $0.detail } ?? "Not checked yet")
-                fact("Response time", state?.last?.latencyMilliseconds.map { "\($0) ms" } ?? "—")
-                fact("Uptime", state?.uptime.map { "\(Int(($0 * 100).rounded()))% of last \(state?.history.count ?? 0) checks" } ?? "—")
+                fact(target.uniFiSite == nil ? "Response time" : "WAN latency", state?.last?.latencyMilliseconds.map { "\($0) ms" } ?? "—")
+                fact(target.uniFiSite == nil ? "Uptime" : "Successful checks", state?.uptime.map { "\(Int(($0 * 100).rounded()))% of last \(state?.history.count ?? 0) checks" } ?? "—")
                 fact("Checks", "Every \(Self.duration(target.intervalSeconds)), \(target.timeoutSeconds) s timeout")
                 fact("Reported down after", "\(target.failureThreshold) failed \(target.failureThreshold == 1 ? "check" : "checks") in a row")
             }
@@ -297,6 +317,10 @@ private struct WitnessMonitorDetailSheet: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Recent checks").font(.headline)
+                if target.uniFiSite?.cellularISP.isEmpty == false {
+                    Text("Orange marks a likely cellular connection. Confirm the active WAN in UniFi.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 WitnessMonitorHistoryBar(results: state?.history ?? [], count: 60).frame(height: 28)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -352,7 +376,13 @@ private struct WitnessMonitorDetailSheet: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
-        .sheet(isPresented: $editing) { WitnessMonitorTargetSheet(target: target).environmentObject(model) }
+        .sheet(isPresented: $editing) {
+            if target.uniFiSite != nil {
+                UniFiSiteSheet(original: target).environmentObject(model)
+            } else {
+                WitnessMonitorTargetSheet(target: target).environmentObject(model)
+            }
+        }
         .confirmationDialog("Remove \(target.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button("Remove Target", role: .destructive) {
                 Task {

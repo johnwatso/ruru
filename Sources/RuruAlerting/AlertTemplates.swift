@@ -3,10 +3,12 @@ import Foundation
 /// What a user has actually set up. Default rules follow these, not an install type.
 public struct AlertCapabilities: Sendable, Equatable {
     public var monitoring: Bool
+    public var cellularMonitoring: Bool
     public var guarding: Bool
     public var internetAccess: Bool
 
-    public init(monitoring: Bool = false, guarding: Bool = false, internetAccess: Bool = false) {
+    public init(monitoring: Bool = false, guarding: Bool = false, internetAccess: Bool = false, cellularMonitoring: Bool = false) {
+        self.cellularMonitoring = cellularMonitoring
         self.monitoring = monitoring; self.guarding = guarding; self.internetAccess = internetAccess
     }
 }
@@ -29,7 +31,7 @@ public struct LegacyAlertPreferences: Sendable, Equatable {
 }
 
 public struct AlertTemplate: Identifiable, Sendable {
-    public enum Requirement: Sendable { case always, monitoring, guarding, guardingOrInternet, internetAccess }
+    public enum Requirement: Sendable { case always, monitoring, cellularMonitoring, guarding, guardingOrInternet, internetAccess }
 
     public let id: String
     public let version: Int
@@ -47,6 +49,7 @@ public struct AlertTemplate: Identifiable, Sendable {
         switch requirement {
         case .always: true
         case .monitoring: capabilities.monitoring
+        case .cellularMonitoring: capabilities.cellularMonitoring
         case .guarding: capabilities.guarding
         case .guardingOrInternet: capabilities.guarding || capabilities.internetAccess
         case .internetAccess: capabilities.internetAccess
@@ -71,6 +74,10 @@ public enum AlertTemplates {
               summary: "A monitor's response time stays above a limit. Off by default; choose the limit and monitors.",
               trigger: .monitorSlow, requirement: .monitoring, legacy: nil, startsEnabled: false,
               threshold: .failedChecks(3), severity: nil),
+        .init(id: "default.monitor.cellular", version: 1, name: "Cellular backup",
+              summary: "Warn when UniFi reports a configured cellular provider and report the return to the primary ISP.",
+              trigger: .monitorCellular, requirement: .cellularMonitoring, legacy: .monitoring, startsEnabled: true,
+              threshold: .immediately, severity: nil),
         .init(id: "default.guarding.primaryUnreachable", version: 1, name: "Primary unreachable",
               summary: "A guarded service lost its owner and no other server took over.",
               trigger: .primaryUnreachable, requirement: .guarding, legacy: .serviceDown, startsEnabled: true,

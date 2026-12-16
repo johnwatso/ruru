@@ -48,6 +48,18 @@ public final class LeaseStoreHealth: @unchecked Sendable {
 /// not from DuckDB rows: terms never decrease and quarantine covers every grant
 /// that may still be outstanding, even if the database loses committed rows.
 public actor LeaseStore {
+    #if DEBUG
+    // Only the chaos helper installs this observer. Never pass session secrets
+    // or expose decision times on the wire.
+    private var grantObserver: (@Sendable (String, LeaseAction, LeaseGrant, Double, Double) -> Void)?
+
+    @_spi(Chaos) public func observeGrants(
+        _ observer: @escaping @Sendable (String, LeaseAction, LeaseGrant, Double, Double) -> Void
+    ) {
+        grantObserver = observer
+    }
+    #endif
+
     /// Default grant length. Each service may choose its own within `leaseDurationRange`.
     public static let leaseDuration: Double = 30
     public static let leaseDurationRange: ClosedRange<Double> = 10...300
@@ -474,6 +486,12 @@ public actor LeaseStore {
                     if let endingLeaseHash { endSession(cluster, endingLeaseHash) }
                     health.confirmed(write: true)
                     if action == .release { recordQuiescent(cluster, term: request.term, now: now) }
+                    #if DEBUG
+                    if let grantObserver, action != .release,
+                       let grant = try? JSONDecoder().decode(LeaseGrant.self, from: reply.body) {
+                        grantObserver(cluster, action, grant, now, committedExpiry)
+                    }
+                    #endif
                     return reply
                 } catch {
                     try? database.execute(connection, "ROLLBACK")
@@ -540,8 +558,12 @@ public actor LeaseStore {
             return .released
         }
         epochExpiry[cluster] = now + expiresIn
-        return (try? .grant(LeaseGrant(ownerNodeID: request.nodeID, term: request.term,
-                                       expiresInSeconds: expiresIn, leaseSessions: true)))
+        let grant = LeaseGrant(ownerNodeID: request.nodeID, term: request.term,
+                               expiresInSeconds: expiresIn, leaseSessions: true)
+        #if DEBUG
+        grantObserver?(cluster, action, grant, now, now + expiresIn)
+        #endif
+        return (try? .grant(grant))
             ?? .error("authority_unavailable", status: 503)
     }
 

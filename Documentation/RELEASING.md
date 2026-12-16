@@ -3,8 +3,8 @@
 The GitHub repository is **johnwatso/ruru**. **ShipHook owns release
 signing, notarisation, publishing and appcast items.** We do not own or export
 its private Sparkle signing key. Version **0.2.0** is Ruru's first official
-pre-1.0 release; actual Intel execution, target-Mac resource measurements and a
-complete paired-bot failure drill remain part of ongoing pre-1.0 validation.
+pre-1.0 release. See the [0.3.0 validation record](Audit/2026-12/validation/README.md) for
+Intel measurements, rehearsal results and open release checks.
 
 ## ShipHook and Sparkle handoff
 
@@ -28,8 +28,8 @@ Ed25519 key supplied by the publisher, matching SwiftMiner and Squirrel:
 `rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=`. Regenerate the project after
 changing this setting and verify that exact key in the shipped app. ShipHook
 holds the corresponding private key; do not generate a local release key or
-disable signature verification. The feed files are empty until ShipHook
-publishes a real release; do not create an enclosure for the local development ZIP.
+disable signature verification. The stable feed lists 0.2.0. The beta feed has no items.
+Never create an enclosure for a local development ZIP.
 
 ShipHook must sign the **final distributed archive** and include its
 `sparkle:edSignature`, exact byte length, archive URL and shipped bundle build
@@ -61,6 +61,20 @@ The preflight rejects missing public keys, generated-plist/version drift,
 missing embedded Sparkle and unsigned/malformed published items. It checks
 structure; ShipHook and an actual update installation must verify the final
 archive signature. Use `--allow-unconfigured` only for development validation.
+
+### Check an archive before extraction
+
+Use the public key from a trusted Ruru installation and a freshly retrieved
+appcast. For example, to check the published 0.2.0 build, run
+
+```sh
+swift Scripts/Audit/VerifyUpdate.swift /Applications/Ruru.app appcast.xml Ruru-0.2.0.zip 2026121314
+```
+
+This checks the full archive URL, exact length and Ed25519 signature. Verify
+the extracted bundle identifier, version, build, signing team, notarisation
+and stapled ticket separately. A valid archive alone cannot prove Sparkle
+installed it or preserved authority state.
 
 ## Build and validate
 
@@ -148,8 +162,8 @@ Extract the ZIP into a fresh temporary directory and repeat signature, architect
 Once distribution validation is complete, ShipHook publishes a versioned tag
 and archive to [GitHub Releases](https://github.com/johnwatso/ruru/releases), with
 the SHA-256 checksum and release notes, then publishes the matching signed
-appcast enclosure. Keep the README's installation instructions and preview
-status accurate when the first public build is available.
+appcast enclosure. Update the README's installation instructions and preview
+status when a new release becomes available.
 
 Verify the actual hosted feed and archive against the shipped app, including a
 manual update from an older build and automatic-download/install-on-quit flow.

@@ -20,7 +20,7 @@ xcodebuild -project Ruru.xcodeproj -scheme Ruru \
 
 `project.yml` is the source of truth. Run `xcodegen` after changes to targets, dependencies, resources, or build settings. Ruru itself is built and tested with Xcode; the root `Package.swift` exposes only the standalone `RuruClient` integration library for consuming apps.
 
-Xcode resolves DuckDB Swift at the pinned version **1.1.3** and Sparkle **2.9.5**, matching SwiftMiner. The connector is already vendored in `Resources/cloudflared`. The app does not download database extensions or require a package manager at runtime. `Scripts/vendor_cloudflared.py` is a maintenance tool, not part of the app runtime.
+Xcode resolves DuckDB Swift at the pinned version **1.1.3** and Sparkle **2.10.1**. The connector is already vendored in `Resources/cloudflared`. The app does not download database extensions or require a package manager at runtime. `Scripts/vendor_cloudflared.py` is a maintenance tool, not part of the app runtime.
 
 The app also declares DuckDB directly so Xcode embeds the shared package
 framework used by both WitnessKit and RuruAlerting. Keep this dependency even
@@ -64,6 +64,9 @@ universal Release binary.
 
 Tests use temporary storage and injected credentials. The test-only `WitnessStorageProbe` verifies recovery after killing an authority process immediately after an acknowledged grant. It is not bundled in the app.
 
+For a real-time HTTP endurance run, restart and backup rehearsal, or a
+suspended write check, follow the [validation fixtures](Audit/2026-12/validation/README.md#reproduction).
+
 For an accelerated memory investigation, build `WitnessStorageProbe` in Release
 with Xcode and run the resulting executable:
 
@@ -99,7 +102,7 @@ checking onboarding without touching storage, Keychain or Cloudflare (Connect
 is unavailable in preview; use Skip).
 
 For README captures, `--preview-screenshots` supplies a running/connected display
-with Home Mac and Backup Mac history and `https://gaurd.ruruapp.dev`. Add
+with Home Mac and Backup Mac history and `https://guard.ruruapp.dev`. Add
 `--preview-light` or `--preview-dark` to override only this process's appearance,
 without changing system preferences. Capture the window without the cursor.
 

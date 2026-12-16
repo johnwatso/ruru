@@ -132,6 +132,7 @@ targets:
         buildPhase: resources
       - Sources/Ruru/Management
       - Sources/Ruru/WitnessAppModel.swift
+      - Sources/Ruru/AppModel
       - Sources/Ruru/LocalSuggestions.swift
       - Sources/Ruru/WitnessPage.swift
       - Sources/Ruru/WitnessConsoleStyle.swift

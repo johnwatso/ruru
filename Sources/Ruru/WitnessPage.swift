@@ -7,7 +7,7 @@ enum WitnessPage: String, CaseIterable, Identifiable {
         case .guarding: "Manage which server may perform a service's exclusive work."
         case .coordination: "Manage resource sharing and approved websites for each service."
         case .locations: "Group checks by location."
-        case .connectivity: "Review internet checks from this Mac."
+        case .connectivity: "Review direct Internet checks and remote UniFi sites."
         case .monitoring: "Check whether configured servers and addresses are reachable."
         case .alerts: "Review and acknowledge open incidents."
         case .internet: "Manage the public HTTPS route to this Ruru."

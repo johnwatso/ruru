@@ -1,5 +1,8 @@
 # Set up Ruru
 
+This guide covers the 0.3.0 development build. Use a disposable service for
+rehearsals. The [published 0.2.0 build](https://github.com/johnwatso/ruru/releases/tag/v0.2.0) predates managed services and the WebUI.
+
 Ruru runs on a Mac that every participating server can reach, separate from
 those servers. It requires macOS 15.0 or later. Release builds contain Intel and
 Apple silicon executables.

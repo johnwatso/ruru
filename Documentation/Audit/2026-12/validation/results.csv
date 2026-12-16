@@ -1,0 +1,11 @@
+run,scenario,seed,durationS,grantsSeen,authorityMatchedGrants,authorityDisjointByDecision,authorityDefiniteOverlaps,authorityPossibleOverlaps,overlaps,termViolations,authorityTermReuse,transitions,maxNoOwnerGapS,renewTotal,renewFailures,effectsAfterDeadline,maxEffectLatenessMs,fencedRejected,fencedAcceptedAfterDeadline,safetyHolds
+chaos,00-smoke,1,4.318656,2,2,0,0,0,0,0,0,0,0,1,0,0,0,0,0,True
+chaos,09-owner-responses-lost-reset-retry1000,1,74.552273375,31,31,0,0,0,0,0,0,1,10.440243125,29,0,0,0,0,0,True
+chaos,09-owner-responses-lost-blackhole-retry1000,1,74.688996083,28,28,0,0,0,0,0,0,1,4.266502166,26,0,0,0,0,0,True
+chaos,09-owner-responses-lost-reset-retry250,1,74.933899917,60,60,0,0,0,0,0,0,1,19.681046041,24,0,0,0,0,0,True
+chaos,25b-failover-cycles-crash,251,173.673793584,22,22,0,0,0,0,0,0,15,10.815172375,6,0,0,0,0,0,True
+chaos,16-sigstop-owner,16,49.767993084,11,11,0,0,0,0,0,0,3,1.871304958,7,0,3,3936.544499,3,0,False
+chaos,26a-random-seed101-lease10,101,303.453774458,120,120,0,0,0,0,0,0,7,21.599628208,114,8,0,0,0,0,True
+extra,00-smoke,1,3.405797209,2,2,0,0,0,0,0,0,0,0,1,0,0,0,0,0,True
+extra,14-duplicate-reorder,14,75.108376291,39,39,0,0,0,0,0,0,5,11.518462541,22,1,0,0,0,0,True
+extra,25-failover-cycles-graceful,25,56.552789792,121,121,0,0,0,0,0,0,120,0.252240416,0,0,0,0,0,0,True

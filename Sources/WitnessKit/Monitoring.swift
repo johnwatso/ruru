@@ -49,6 +49,7 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     }
     public var purpose: Purpose
     public var presence: UniFiPresence?
+    public var uniFiSite: UniFiSiteSelection?
 
     public init(id: String = UUID().uuidString.lowercased(), name: String, kind: Kind, host: String = "", port: Int = 0,
                 url: String = "", dnsQueryName: String = "example.com", intervalSeconds: Int = MonitorTarget.defaultInterval,
@@ -68,7 +69,7 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, kind, host, port, url, dnsQueryName, intervalSeconds, timeoutSeconds, failureThreshold, enabled, needsAttention, requiresNumericHost, enhancedStatus, location, purpose, presence
+        case id, name, kind, host, port, url, dnsQueryName, intervalSeconds, timeoutSeconds, failureThreshold, enabled, needsAttention, requiresNumericHost, enhancedStatus, location, purpose, presence, uniFiSite
     }
 
     public init(from decoder: Decoder) throws {
@@ -76,6 +77,7 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
         id = try values.decode(String.self, forKey: .id)
         name = try values.decode(String.self, forKey: .name)
         location = try values.decodeIfPresent(String.self, forKey: .location) ?? ""
+        uniFiSite = try values.decodeIfPresent(UniFiSiteSelection.self, forKey: .uniFiSite)
         presence = try values.decodeIfPresent(UniFiPresence.self, forKey: .presence)
         purpose = try values.decodeIfPresent(Purpose.self, forKey: .purpose) ?? .advanced
         kind = try values.decode(Kind.self, forKey: .kind)
@@ -95,6 +97,7 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     /// What the target points at, for display.
     public var address: String {
         if purpose == .heartbeat { return "Inbound check-in" }
+        if uniFiSite != nil { return "UniFi Site Manager" }
         if presence != nil { return "UniFi network presence" }
         return switch kind {
         case .tcp: host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
@@ -111,6 +114,10 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
               Self.intervalRange.contains(intervalSeconds), Self.timeoutRange.contains(timeoutSeconds),
               timeoutSeconds < intervalSeconds, Self.thresholdRange.contains(failureThreshold),
               !enhancedStatus || kind == .http else { return false }
+        if let uniFiSite {
+            return purpose == .internet && kind == .tcp && host.isEmpty && port == 0 && url.isEmpty &&
+                presence == nil && !requiresNumericHost && !enhancedStatus && uniFiSite.isValid
+        }
         if purpose == .heartbeat { return presence == nil && !requiresNumericHost && !enhancedStatus }
         if let presence { return purpose == .device && !requiresNumericHost && !enhancedStatus && UniFiPresence.validConsole(presence.console) }
         switch kind {
@@ -125,7 +132,7 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
     /// DNS-rebinding gap before the later network connection. Native monitoring
     /// remains able to use a trusted operator's host names.
     public var isWebPermitted: Bool {
-        guard isValid, presence == nil, purpose != .heartbeat else { return false }
+        guard isValid, uniFiSite == nil, presence == nil, purpose != .heartbeat else { return false }
         let hostText: String
         switch kind {
         case .http: hostText = Self.validURL(url)?.host ?? ""
@@ -245,9 +252,11 @@ public struct MonitorResult: Equatable, Sendable {
     /// Enhanced HTTP checks only: what the status document said, or why it
     /// could not be used. `MonitorState` keeps the latest one, not every copy.
     public let status: MonitorStatusOutcome?
+    public let uplink: UniFiUplink?
 
     public init(time: Date = Date(), ok: Bool, latencyMilliseconds: Int? = nil, detail: String, inconclusive: Bool = false,
-                status: MonitorStatusOutcome? = nil) {
+                status: MonitorStatusOutcome? = nil, uplink: UniFiUplink? = nil) {
+        self.uplink = uplink
         self.time = time; self.ok = ok && !inconclusive; self.latencyMilliseconds = latencyMilliseconds
         self.detail = detail; self.inconclusive = inconclusive; self.status = status
     }
@@ -255,7 +264,7 @@ public struct MonitorResult: Equatable, Sendable {
     /// The same result without its status document, for retained history.
     var withoutStatus: MonitorResult {
         status == nil ? self : MonitorResult(time: time, ok: ok, latencyMilliseconds: latencyMilliseconds, detail: detail,
-                                             inconclusive: inconclusive)
+                                             inconclusive: inconclusive, uplink: uplink)
     }
 
     /// A confirmed failure: the check ran with working local conditions and failed.
@@ -374,7 +383,7 @@ public struct MonitorState: Equatable, Sendable {
 
 public enum MonitorProbe {
     public static func run(_ target: MonitorTarget) async -> MonitorResult {
-        if target.presence != nil || target.purpose == .heartbeat {
+        if target.uniFiSite != nil || target.presence != nil || target.purpose == .heartbeat {
             return MonitorResult(ok: false, detail: "Waiting for the reporting source", inconclusive: true)
         }
         // Enforce the browser-origin safety invariant at execution time too.
@@ -662,6 +671,7 @@ public struct MonitorObservation: Equatable, Sendable {
     public let intervalSeconds: Int
     public let timeoutSeconds: Int
     public let change: MonitorChange?
+    public internal(set) var isUniFiSite = false
 }
 
 /// Whether this Mac currently has a network path. Failures observed without one
@@ -778,7 +788,7 @@ public actor MonitorEngine {
             record(result, for: target)
             // Re-check soon after an inconclusive result instead of waiting a full
             // interval, so a brief local interruption resolves quickly.
-            let wait = result.inconclusive ? min(target.intervalSeconds, 10) : target.intervalSeconds
+            let wait = result.inconclusive && target.uniFiSite == nil ? min(target.intervalSeconds, 10) : target.intervalSeconds
             scheduled = ContinuousClock.now + .seconds(wait)
             do { try await Task.sleep(for: .seconds(wait)) } catch { return }
         }
@@ -797,7 +807,7 @@ public actor MonitorEngine {
             targetID: target.id, name: target.name, address: target.address, kind: target.kind, result: result,
             status: state.status, consecutiveFailures: state.consecutiveFailures,
             failureThreshold: target.failureThreshold, intervalSeconds: target.intervalSeconds,
-            timeoutSeconds: target.timeoutSeconds, change: change))
+            timeoutSeconds: target.timeoutSeconds, change: change, isUniFiSite: target.uniFiSite != nil))
         if observations.count > Self.observationLimit { observations.removeFirst(observations.count - Self.observationLimit) }
         states[target.id] = state
     }
