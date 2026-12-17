@@ -1,3 +1,10 @@
+## 2026-12-17 — Prep 0.3.0 (2026121715) for ShipHook
+
+- Fixed the Xcode 16.4 / Swift 6.1 variable shadowing compile error in [ConsoleDashboard.swift](../Sources/Ruru/Management/ConsoleDashboard.swift) found by the macOS 15 CI workflow, and removed the duplicate `BridgeTests 2.swift` file.
+- Refreshed `CURRENT_PROJECT_VERSION` to `2026121715` (`MARKETING_VERSION` `0.3.0`) in [project.yml](../project.yml), regenerated [Ruru.xcodeproj](../Ruru.xcodeproj), and updated [CHANGELOG.md](../CHANGELOG.md) for `0.3.0`.
+- Validation: `xcodebuild -project Ruru.xcodeproj -scheme Ruru -destination 'platform=macOS' test` passed `395` `WitnessKitTests` and `23` `RuruClientTests` (`0` failures); the universal `Release` build (`arm64` + `x86_64`) and `Scripts/validate_release.swift` passed for all ten bundled binaries, `cloudflared` digest/hardened runtime, and Sparkle `2.10.1` preflight; `git diff --check` passed.
+- Limits: local `Release` build is ad-hoc signed without a distribution signing team; ShipHook Developer signing, notarisation, GitHub Release publishing, Sparkle update installation, and the remaining deployment checks in [validation](Audit/2026-12/validation/README.md) remain outside this commit.
+
 ## 2026-12-17 — README refresh and main branch consolidation
 
 - Updated `README.md` and `Documentation/Images/app-icon.png` (from `Website/assets/ruru.png`) to reflect the 0.3.0 development build, linking the dark/light Mac and WebUI preview assets while keeping the published `0.2.0` release clearly distinguished.

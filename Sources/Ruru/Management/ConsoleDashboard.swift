@@ -169,9 +169,9 @@ extension WitnessAppModel {
             html += UI.link("Audit Log", "View Audit Log →")
             html += UI.field("Search recent activity", "query").replacingOccurrences(
                 of: "<input", with: "<input id=filter")
-            let events =
-                current.flatMap { $0.id == id ? events(for: $0.clusterID) : nil } ?? snapshot?.events ?? []
-            html += UI.panel("Ownership", events.prefix(80).map(consoleEvent).joined())
+            let ownershipEvents =
+                current.flatMap { $0.id == id ? self.events(for: $0.clusterID) : nil } ?? snapshot?.events ?? []
+            html += UI.panel("Ownership", ownershipEvents.prefix(80).map(consoleEvent).joined())
             html += UI.panel(
                 "Monitoring & notifications",
                 alertSnapshot.history.prefix(60).map {

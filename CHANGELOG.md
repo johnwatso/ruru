@@ -1,19 +1,32 @@
 # Release notes
 
-## Unreleased
+## 0.3.0
 
-- Ruru 0.3.0 can reuse authenticated lease connections during busy periods.
-  Each request still requires valid credentials.
-- Faster encrypted transfers between updated clients reduce the wait for
-  a standby to confirm a switch. Older clients remain compatible.
-
-- Added opt-in [Remote Access](Documentation/REMOTE_ACCESS.md) for phones
-  and computers. Approve owner enrolment on the Mac, sign in with a passkey
-  and choose which controls to allow. A separate HTTPS route is required.
-- Manage service pairing, failover and automatic return, monitoring,
-  incidents, notifications and host maintenance from a browser. The Mac
-  remains the recovery path for lost passkeys and operating system approvals.
-- Updated the Icon Composer owl with violet light and dark appearances.
+- Redesigns the native macOS 15 Sequoia console around **Overview**,
+  **Services**, **Monitors**, **Incidents**, **Activity**, and **Remote Access**,
+  with streamlined setup and pairing and the updated violet owl app icon.
+- Adds opt-in passkey-only [Remote Access](Documentation/REMOTE_ACCESS.md) on
+  a dedicated loopback port behind a separate HTTPS route, supporting an owner
+  and up to seven named administrators, a host-controlled permission ceiling,
+  step-up verification, and a searchable 500-entry local Audit Log.
+- Hardens durability and fencing with a pre-grant high-water record,
+  session-bound leases (`instanceID` / `leaseID`), per-service restart
+  quarantine (including a 300 s migration quarantine and +1,000,000 term floor
+  when upgrading from `0.2.0`), per-server credential isolation, and bounded
+  trusted/unauthenticated connection admission.
+- Adds managed failover and handover controls, standby readiness verification,
+  faster 32 KiB negotiated encrypted state relay (with 2 KiB fallback), and
+  authenticated HTTP keep-alive reuse for lease requests during busy periods.
+- Expands standalone monitoring with local Bonjour discovery, inbound
+  heartbeats, and read-only UniFi Site Manager gateway/WAN health with likely
+  cellular backup and primary-recovery alerts.
+- Replaces Notify! delivery with `ntfy` (Keychain-backed server, topic, and
+  optional access token).
+- Updates Sparkle to `2.10.1` with `SUVerifyUpdateBeforeExtraction`, hardens
+  release validation, and updates `RuruClient`.
+- Pre-release validation status and open checks are recorded in
+  [0.3.0 validation](Documentation/Audit/2026-12/validation/README.md); see
+  [ownership and storage](Documentation/STORAGE.md) for upgrade notes.
 
 ## 0.2.0 — First official pre-1.0 release
 
