@@ -3,7 +3,7 @@ import Foundation
 enum ConsolePage {
     static let names = [
         "Overview", "Services", "Monitors", "Locations", "Internet", "Incidents", "Activity", "Remote Access",
-        "Settings",
+        "Users", "Settings",
     ]
     static let paths = [
         "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -31,6 +31,7 @@ enum ConsolePage {
             + "M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"
             + "M8.65 22c.21-.66.45-1.32.57-2"
             + "M9 6.8a6 6 0 0 1 9 5.2v2",
+        "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4",
     ]
     static let passkeyIcon = icon(19)
     static func icon(_ n: Int) -> String {
@@ -40,11 +41,19 @@ enum ConsolePage {
         "<button class='\(css)' data-page='\(page.escaped)' data-service='\(service.escaped)'>\(text)</button>"
     }
     static func nav(_ page: String, bottom: Bool = false) -> String {
-        (bottom ? [0, 1, 5, 9] : Array(names.indices)).map { n in
-            let name = n == 9 ? "More" : names[n]
-            let selected = name == page || (name == "Activity" && page == "Audit Log") || (n == 9 && !["Overview", "Services", "Incidents"].contains(page))
-            let divider = !bottom && (n == 5 || n == 7) ? "<hr>" : ""
-            return divider + link(name, icon(n == 9 ? 10 : n) + name, css: selected ? "selected" : "")
+        let primary = ["Overview", "Services", "Incidents"]
+        let items = bottom ? primary + ["More"] : names
+        return items.map { name in
+            let selected = name == page || (name == "Activity" && page == "Audit Log")
+                || (name == "More" && !primary.contains(page))
+            let divider = !bottom && ["Incidents", "Remote Access"].contains(name) ? "<hr>" : ""
+            let symbol = switch name {
+            case "Users": 20
+            case "Settings": 8
+            case "More": 10
+            default: names.firstIndex(of: name) ?? 0
+            }
+            return divider + link(name, icon(symbol) + name, css: selected ? "selected" : "")
         }.joined()
     }
     static let wordmark = "<span>Ruru<span class=brand-dot aria-hidden=true>.</span></span>"
@@ -58,9 +67,10 @@ enum ConsolePage {
             \(content)</main><nav class=bottom>\(nav(page,bottom:true))</nav>
             """
     }
-    static func asset(_ path: String) -> ConsoleReply {
+    static func asset(_ path: String, invitationAvailable: Bool = false) -> ConsoleReply {
         switch path {
-        case "/": .init(type: "text/html; charset=utf-8", body: Data(document.utf8))
+        case "/": .init(type: "text/html; charset=utf-8", body: Data(document(invitationAvailable).utf8))
+        case "/invitation": .json(["html": invitationAvailable ? invitationForm : ""])
         case "/console.css": .init(type: "text/css", body: Data(styles.utf8))
         case "/console.js": .init(type: "text/javascript", body: Data(bridge.utf8))
         case "/owl.png", "/bot.png":
@@ -72,7 +82,13 @@ enum ConsolePage {
         Bundle.main.url(forResource: name, withExtension: "png").flatMap { try? Data(contentsOf: $0) } ?? Data()
     }
     static let owl = image("ruru-owl"), bot = image("ManagementSwiftBot")
-    static let document = """
+    private static let invitationForm = """
+        <details><summary>Set up with an invitation</summary>
+        <label>Invitation from the owner or Ruru Mac<input type=password autocomplete=off id=token></label>
+        <button id=register>\(passkeyIcon) Register a passkey</button></details>
+        """
+    private static func document(_ invitationAvailable: Bool) -> String {
+        """
         <!doctype html><html lang=en><head><meta charset=utf-8>
         <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
         <title>Ruru</title><link rel=icon href=/owl.png><link rel=stylesheet href=/console.css>
@@ -82,11 +98,10 @@ enum ConsolePage {
         <img src=/owl.png alt=""><h1>\(wordmark)</h1><p>Sign in to manage your services.</p>
         <button class=primary id=signin>\(passkeyIcon) Sign in with passkey</button>
         <details><summary>Trouble signing in?</summary><p>Use a device or security key with your passkey. Check the address and unlock your device. For recovery, use Remote Access on the Ruru Mac.</p></details>
-        <details><summary>Set up with an invitation</summary>
-        <label>Invitation from the owner or Ruru Mac<input type=password autocomplete=off id=token></label>
-        <button id=register>\(passkeyIcon) Register a passkey</button></details>
+        <div id=invitation>\(invitationAvailable ? invitationForm : "")</div>
         </section></div></template></body></html>
         """
+    }
 }
 
 extension String {

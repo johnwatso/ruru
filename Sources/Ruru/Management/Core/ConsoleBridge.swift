@@ -8,9 +8,27 @@ extension ConsolePage {
           clearTimeout(note); $('#notice').textContent=text;
           if(timeout) note=setTimeout(()=>$('#notice').textContent='',timeout);
         }
+        let invitationTimer, checkingSlot;
+        async function checkInvitation(){
+          clearTimeout(invitationTimer);
+          const slot=$('#invitation');
+          if(!slot||document.hidden||slot===checkingSlot)return;
+          checkingSlot=slot;
+          try {
+            const response=await fetch('/invitation',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+            const html=response.ok?(await response.json()).html:'';
+            if(!html)slot.replaceChildren();
+            else if(!slot.firstElementChild)slot.innerHTML=html;
+          }catch{slot.replaceChildren()}
+          if(checkingSlot===slot)checkingSlot=null;
+          if(slot.isConnected&&!document.hidden)invitationTimer=setTimeout(checkInvitation,10000);
+        }
         function locked(){
           csrf=''; last=0; dirty=false; app.classList.remove('old','past'); clearTimeout(timer); box.close(); box.replaceChildren();
-          app.replaceChildren($('#login').content.cloneNode(true));
+          const login=$('#login').content;
+          app.replaceChildren(login.cloneNode(true));
+          login.querySelector('#invitation').replaceChildren();
+          checkInvitation();
         }
         const encode=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
         const decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -72,15 +90,26 @@ extension ConsolePage {
               last=refreshed;dirty=false;stale();
             }
           }catch(e){
-            if(!csrf)locked();
+            if(!csrf){if(!$('#signin'))locked()}
             else {delay=Math.min(60000,delay*2); tell('Refresh failed. Showing the last observation.');}
           }finally{reading=false; if(pendingRefresh){pendingRefresh=false;refresh()}else schedule();}
         }
-        function show(head,text,secret=false){
+        function show(head,text,secret=false,invitation=false){
           box.replaceChildren();
           const title=document.createElement('h2'), value=document.createElement(secret?'code':'p'),close=document.createElement('button');
           title.textContent=head;value.textContent=text;close.textContent='Done';close.onclick=()=>box.close();
-          box.append(title,value,close);box.onclose=()=>box.replaceChildren();box.showModal();
+          box.append(title);
+          if(invitation){
+            const help=document.createElement('p'),copy=document.createElement('button');
+            help.textContent='Share this code privately with one person. Ask them to open '+location.origin+' and choose Set up with an invitation. You can revoke it on Users.';
+            copy.textContent='Copy invitation';copy.className='primary';
+            copy.onclick=async()=>{
+              try{await navigator.clipboard.writeText(text);copy.textContent='Copied'}
+              catch{copy.textContent='Select and copy the code above'}
+            };
+            box.append(help,value,copy);
+          }else box.append(value);
+          box.append(close);box.onclose=()=>box.replaceChildren();box.showModal();
         }
         async function run(fn){
           if(busy)return;
@@ -99,13 +128,17 @@ extension ConsolePage {
             scrollTo(0,0);return;
           }
           if(b.id==='signin'||b.id==='register')run(async()=>{
-            const create=b.id==='register',invitation=$('#token').value.trim();
-            $('#token').value='';
+            const create=b.id==='register',invitation=create?$('#token').value.trim():'';
+            if(create)$('#token').value='';
             const begin=await api(create?'enrol':'login',create?{invitation}:{});
+            if(create)$('#invitation')?.replaceChildren();
             const result=await passkey(begin.options,create);
             tell('');
-            if(create){locked();show('Compare '+result.digits,'Compare these digits with the owner or your Ruru Mac. After approval, sign in with your passkey.')}
-            else await refresh();
+            if(create){
+              locked();
+              if(result.digits)show('Compare '+result.digits,'Confirm these digits on the previous WebUI address, then sign in here.');
+              else tell('Passkey created. Sign in with your new passkey.',10000);
+            }else await refresh();
           });
         });
         document.addEventListener('submit',e=>{
@@ -140,7 +173,7 @@ extension ConsolePage {
             tell(r.message||'Done.');
             if(r.options){await passkey(r.options,true);tell('Passkey added. Test it in a new sign-in.')}
             if(data.action==='validate')show('Backup review',r.message);
-            if(r.secret)show(r.message||'Copy this now',r.secret,true);
+            if(r.secret)show(r.message||'Copy this now',r.secret,true,data.action==='adminInvite');
             if(r.file){
               const a=document.createElement('a');
               a.href=URL.createObjectURL(new Blob([decode(r.file)]));a.download=r.name;a.click();
@@ -154,7 +187,7 @@ extension ConsolePage {
           if(e.target.form||e.target.id==='filter')dirty=true;
           if(e.target.id==='filter')for(const el of app.querySelectorAll('.event'))el.hidden=!el.textContent.toLowerCase().includes(e.target.value.toLowerCase());
         });
-        document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);box.close()}else if(csrf)refresh(false)});
+        document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);box.close()}else if(csrf)refresh(false);else checkInvitation()});
         window.addEventListener('pagehide',locked);
         window.addEventListener('pageshow',()=>refresh());
         """#

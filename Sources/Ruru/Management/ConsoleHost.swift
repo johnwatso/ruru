@@ -39,9 +39,11 @@ struct ConsoleStorage: @unchecked Sendable {
 @MainActor
 final class ConsoleHost: ObservableObject {
     @Published private(set) var state = "Disabled"
+    @Published private(set) var commandError: String?
     @Published private(set) var invitation = ""
-    @Published private(set) var digits = ""
+    @Published private(set) var registering = false
     @Published private(set) var count = 0
+    @Published private(set) var ownerName = "Owner"
     @Published private(set) var hostname = ""
     @Published private(set) var port = 38991
     private weak var model: WitnessAppModel?
@@ -124,8 +126,10 @@ final class ConsoleHost: ObservableObject {
         "\(state) · \(hostname) · 127.0.0.1:\(port) · \(count) passkeys · \(scope.title)"
     }
 
-    func attach(_ model: WitnessAppModel) {
+    func attach(_ model: WitnessAppModel, previewOnly: Bool = false) {
         self.model = model
+        // Let the setup sheet validate drafts without starting a listener or control loop.
+        guard !previewOnly else { return }
         scope = ConsoleScope(rawValue: prefs.string(forKey: "management.scope") ?? "") ?? .read
         serviceID = prefs.string(forKey: "management.service")
         live = true
@@ -133,9 +137,10 @@ final class ConsoleHost: ObservableObject {
         if prefs.integer(forKey: "management.port") > 0 {
             port = prefs.integer(forKey: "management.port")
         }
+        let resume = prefs.bool(forKey: "management.enabled")
         watch = Task { [weak self] in
-            guard let self else { return }
-            if prefs.bool(forKey: "management.enabled") {
+            guard let self, !Task.isCancelled else { return }
+            if resume, !enabled, prefs.bool(forKey: "management.enabled") {
                 _ = await command(["resume", hostname, String(port)])
             }
             while !Task.isCancelled {
@@ -163,27 +168,31 @@ final class ConsoleHost: ObservableObject {
         listener?.stop()
         listener = nil
         invitation = ""
-        digits = ""
+        registering = false
         count = 0
+        ownerName = "Owner"
         admins = []
         state = "Disabled"
         await old?.close()
+    }
+
+    func validHostname(_ name: String) -> Bool {
+        guard let model, WitnessInternetSetup.normalizedHostname(name) == name,
+            name.split(separator: ".").last?.first?.isLetter == true else { return false }
+        return name != URL(string: model.configuration.publicEndpoint)?.host?.lowercased()
+            && name != WitnessInternetSetup.normalizedHostname(model.configuration.publicEndpoint)
+            && name != WitnessInternetSetup.normalizedHostname(model.configuration.tunnel.hostname)
+    }
+
+    func validAddress(_ name: String, port number: Int) -> Bool {
+        validHostname(name) && (1024...65535).contains(number) && number != model?.configuration.port
     }
 
     private func validate(_ name: String, _ number: Int, resuming: Bool = false) throws {
         if !resuming, model?.clientRouteBusy == true {
             throw ConsoleError("Wait for the current host operation to finish.")
         }
-        let labels = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard let model, name.count <= 253, labels.count >= 2, labels.last?.first?.isLetter == true,
-            labels.allSatisfy({
-                (1...63).contains($0.count) && $0.first != "-" && $0.last != "-"
-                    && $0.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") })
-            }),
-            name != URL(string: model.configuration.publicEndpoint)?.host?.lowercased(),
-            name != WitnessInternetSetup.normalizedHostname(model.configuration.publicEndpoint),
-            (1024...65535).contains(number), number != model.configuration.port
-        else {
+        guard validAddress(name, port: number) else {
             throw ConsoleError("Use a separate DNS hostname and an unused port from 1024 to 65535.")
         }
     }
@@ -201,13 +210,14 @@ final class ConsoleHost: ObservableObject {
             model.notifyConsoleReset()
         } else if let text = try storage.read(key) {
             record = try ConsoleAccount.load(Data(text.utf8), host: name)
-        } else if resume || prefs.bool(forKey: key) {
+        } else if prefs.bool(forKey: key) {
             throw ConsoleError("Passkey store missing. Use an explicit host reset.")
         }
         await stopListener()
         if let current = try storage.read(key) {
             record = try ConsoleAccount.load(Data(current.utf8), host: name)
-        } else if !record.keys.isEmpty {
+            prefs.set(true, forKey: key)
+        } else if !record.keys.isEmpty || prefs.bool(forKey: key) {
             throw ConsoleError.denied
         }
         let actions = ConsoleActions(
@@ -231,6 +241,7 @@ final class ConsoleHost: ObservableObject {
         listener = server
         authority = auth
         count = record.keys.count
+        ownerName = record.name(for: "owner")
         prefs.set(name, forKey: "management.host")
         prefs.set(number, forKey: "management.port")
         prefs.set(true, forKey: "management.enabled")
@@ -241,7 +252,21 @@ final class ConsoleHost: ObservableObject {
                 self.state = bound == nil ? "Unable to bind port" : "Listening"
             }
         }
-        if record.keys.isEmpty { invitation = try await auth.invite() }
+        // An interrupted first enrolment resumes the listener only. A new invitation
+        // always needs an explicit host action and never survives process exit.
+        if record.keys.isEmpty && !resume { invitation = try await auth.invite() }
+    }
+
+    func renameMember(_ id: String, to name: String) async throws {
+        guard live, !changing, let authority else { throw ConsoleError.conflict }
+        changing = true
+        defer { changing = false }
+        try await authority.renameMember(id, to: name)
+        let status = await authority.status()
+        let directory = await authority.directory()
+        guard authority === self.authority else { throw ConsoleError.conflict }
+        ownerName = status.ownerName
+        admins = directory
     }
 
     func stage(_ name: String, _ number: Int) async throws -> ConsoleResult {
@@ -277,7 +302,7 @@ final class ConsoleHost: ObservableObject {
             })
         let auth = ConsoleAuthority(
             account: .init(host: name), actions: actions, save: { _ in },
-            journal: journal)
+            journal: journal, addressTrial: true)
         let invitation = try await auth.invite()
         guard live else { throw ConsoleError.denied }
         let server = try ManagementHTTP(port: UInt16(number)) { req in await auth.handle(req) }
@@ -291,7 +316,7 @@ final class ConsoleHost: ObservableObject {
             }
         }
         return .init(
-            message: "Enter at https://\(name) within five minutes. Approve matching digits here.",
+            message: "Enter at https://\(name) within ten minutes. Approve matching digits here.",
             secret: invitation)
     }
 
@@ -299,7 +324,7 @@ final class ConsoleHost: ObservableObject {
         guard let t = trial, t.id.uuidString == command.target, t.digits == command.revision,
             t.bound, t.expires > .now
         else { throw ConsoleError.conflict }
-        try await t.auth.approve(command.revision)
+        try await t.auth.approveRoute(command.revision)
     }
 
     private func promote(_ id: UUID) async throws -> ConsoleResult {
@@ -339,9 +364,10 @@ final class ConsoleHost: ObservableObject {
         guard live, !changing else { return "Unavailable" }
         changing = true
         defer { changing = false }
+        if args.first != "status" { commandError = nil }
         do {
             switch args.first {
-            case "status": return status + (digits.isEmpty ? "" : " · Compare " + digits)
+            case "status": return status
             case "scope":
                 guard args.count >= 2, let value = ConsoleScope(rawValue: args[1]) else {
                     return "Unknown rollout stage"
@@ -374,21 +400,17 @@ final class ConsoleHost: ObservableObject {
                 guard let authority else { throw ConsoleError() }
                 invitation = try await authority.invite()
                 return "Invitation " + invitation
-            case "approve":
-                guard let authority, args.count == 2 else { throw ConsoleError() }
-                try await authority.approve(args[1])
-                digits = ""
-                count = 1
             case "cancel":
                 await authority?.cancel()
-                digits = ""
+                registering = false
                 invitation = ""
             default: throw ConsoleError()
             }
             return status
         } catch {
-            state = (error as? ConsoleError)?.message ?? "Access locked. Check the Keychain and hostname."
-            return state
+            let message = (error as? ConsoleError)?.message ?? "Access locked. Check the Keychain and hostname."
+            if enabled { commandError = message } else { state = message }
+            return message
         }
     }
 
@@ -400,22 +422,23 @@ final class ConsoleHost: ObservableObject {
                 await discardTrial()
             } else {
                 let pending = await t.auth.status()
-                if trial?.id == t.id { trial?.digits = pending.digits }
+                if trial?.id == t.id { trial?.digits = pending.routeDigits }
             }
         }
         if let authority {
             let result = await authority.status()
             let directory = await authority.directory()
-            if authority === self.authority {
+            if authority === self.authority, !changing {
                 if !result.accepting {
                     await stopListener()
                     state = "Access locked. Check the Keychain."
                     return
                 }
                 if !result.waiting && !invitation.isEmpty { invitation = "" }
+                if registering != result.registering { registering = result.registering }
                 if admins != directory { admins = directory }
+                if ownerName != result.ownerName { ownerName = result.ownerName }
                 if count != result.count { count = result.count }
-                if digits != (result.digits ?? "") { digits = result.digits ?? "" }
             }
         }
         let fm = FileManager.default
@@ -444,78 +467,6 @@ final class ConsoleHost: ObservableObject {
             try? fm.removeItem(at: reply)
         } catch { return }
     }
-}
-
-struct ConsoleSettings: View {
-    @ObservedObject var host: ConsoleHost
-    @State private var name = ""
-    @State private var port = ""
-    @State private var reset = false
-    var body: some View {
-        Section("WebUI access · \(host.state)") {
-            Text(
-                "Forward a separate HTTPS hostname to this Mac’s loopback port. Keep the client address separate."
-            )
-            .font(.callout).foregroundStyle(.secondary)
-            TextField("Management hostname", text: $name, prompt: Text("manage.example.net"))
-            TextField("Loopback port", text: $port)
-            Picker(
-                "Browser controls",
-                selection: Binding(
-                    get: { host.choice },
-                    set: { value in
-                        run(["scope"] + value.components(separatedBy: ":"))
-                    })
-            ) {
-                ForEach(host.choices, id: \.0) { item in Text(item.1).tag(item.0) }
-            }
-            HStack {
-                Button(host.enabled ? "Apply" : "Enable WebUI") { run(["enable", name, port]) }
-                if host.enabled { Button("Disable") { run(["disable"]) } }
-                Spacer()
-                Button("Reset Passkeys…", role: .destructive) { reset = true }
-            }
-        }
-        .onAppear {
-            name = host.hostname
-            port = String(host.port)
-        }
-        .confirmationDialog("Revoke all browser access for \(name)?", isPresented: $reset) {
-            Button("Reset and enrol again", role: .destructive) { run(["reset", name, port]) }
-        }
-        if host.enabled {
-            if host.count > 0 {
-                Section("Administrators") {
-                    LabeledContent("Owner", value: "Account recovery on this Mac")
-                    ForEach(host.admins, id: \.id) { admin in
-                        LabeledContent(admin.name, value: "Admin · \(admin.online) sessions")
-                    }
-                    if let url = URL(string: "https://" + host.hostname) {
-                        Link("Manage people in the WebUI ↗", destination: url)
-                    }
-                    Text(
-                        "Open Remote Access as Owner to invite or remove people. Full management lets everyone change server settings, pair devices and restore backups."
-                    ).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            Section("Passkeys · \(host.count)") {
-                if !host.digits.isEmpty {
-                    Text("Approve only if the browser shows \(host.digits).")
-                    Button("Approve \(host.digits)") { run(["approve", host.digits]) }
-                    Button("Reject") { run(["cancel"]) }
-                } else if !host.invitation.isEmpty {
-                    Text("Enter this invitation at https://\(host.hostname) within five minutes.")
-                    Text(host.invitation).monospaced().textSelection(.enabled)
-                    Button("Cancel invitation") { run(["cancel"]) }
-                } else if host.count == 0 {
-                    Button("New invitation") { run(["invite"]) }
-                } else {
-                    Text("Manage passkeys and sessions at https://\(host.hostname).").textSelection(.enabled)
-                }
-            }
-        }
-    }
-    private func run(_ args: [String]) { Task { await host.command(args) } }
 }
 
 #if CONSOLE_TESTS

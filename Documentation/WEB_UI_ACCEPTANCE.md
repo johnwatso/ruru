@@ -15,7 +15,7 @@ backups. Record the build pair, host OS, browser, result and evidence.
 | --- | --- | --- |
 | 0 | Swift service views, command IDs and revisions, native model operations, bounded activity history and stale Start refusal | Intel resource baseline, interrupted operations and reconciliation across restart |
 | 1 | Dedicated loopback server, strict routing, trusted host commands and staged hostname change | Independent HTTPS route, live rollback and client-route interruption |
-| 2 | Host-approved enrolment, separate owner and admin passkeys, scoped sessions, revocation, Audit Log and host reset | Two browsers with physical keys, simultaneous edits, Keychain, Safari, recovery and revocation during a pending operation |
+| 2 | Single-use ten-minute invitations, Users, separate owner and admin passkeys, scoped sessions, revocation, Audit Log and host reset | Two browsers with physical keys, simultaneous edits, Keychain, Safari, recovery and revocation during a pending operation |
 | 3 | Pairing, service configuration, priority, handover, failback, Stop and Start | Real SwiftBot sync, handover and restart across AKL and IVC |
 | 4 | Monitoring, selected discovery, incidents, destinations, optional links and history | Local Network consent, UniFi, delivery and private-site observations |
 | 5 | Listener and client route controls, startup, update checks, diagnostics, snapshots, bounded backup and restore | Real macOS approvals, interrupted backup and restore, independent relaunch before unattended updates |

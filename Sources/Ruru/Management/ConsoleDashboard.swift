@@ -27,44 +27,50 @@ extension WitnessAppModel {
         }
     }
 
-    private func administrators(_ user: ConsoleIdentity) -> String {
-        var content = UI.row("Owner", user.isOwner ? "You" : "Owner")
+    private func usersPage(_ user: ConsoleIdentity) -> String {
+        var content = ""
+        if user.isOwner {
+            if let pending = user.pending {
+                let status = pending.registering ? "Creating passkey" : "Waiting for recipient"
+                let remaining = String(format: "%d:%02d", pending.secondsLeft / 60, pending.secondsLeft % 60)
+                content += UI.panel(
+                    "Pending invitation",
+                    UI.row(pending.name, "\(status) · \(remaining) left")
+                        + UI.form("adminCancel", "Revoke invitation", pending.id, "", "",
+                                  "Cancel this invitation and any registration in progress?", css: "danger"))
+            } else if user.people.count >= 7 {
+                content += UI.panel("Invitations", "<p>All seven admin places are in use.</p>")
+            } else if console.scope == .full {
+                let guidance = "<p>Admins can change services, pair devices, manage alerts and restore backups.</p>"
+                    + "<p>Share the single-use code privately. Whoever uses it first can register within 10 minutes.</p>"
+                content += UI.panel(
+                    "Invite an administrator", guidance + UI.form(
+                        "adminInvite", "Invite User", "", "", "",
+                        "Create a single-use invitation for a trusted administrator?", css: "primary"))
+            } else {
+                content += UI.panel("Invitations", "<p>To invite someone, choose Full management in Settings → WebUI on the Ruru Mac. This applies to everyone.</p>")
+            }
+        }
+        var people = UI.row(user.ownerName, user.isOwner ? "Owner · You" : "Owner")
         for admin in user.people {
             var controls = "Admin"
             if user.isOwner {
                 if admin.online > 0 {
+                    controls += " · \(admin.online) active " + (admin.online == 1 ? "session" : "sessions")
                     controls += UI.form(
                         "adminEnd", "Sign out", admin.id, "", "", "Sign \(admin.name) out of all browsers?")
                 }
                 controls += UI.form(
                     "adminRemove", "Remove access", admin.id, "", "",
                     "Remove all passkeys and end every session for \(admin.name)?", css: "danger")
+            } else if admin.name == user.name {
+                controls += " · You"
             }
-            content += UI.row(admin.name, controls)
+            people += UI.row(admin.name, controls)
         }
-        if user.isOwner {
-            if let pending = user.pending {
-                let status = pending.digits.map { "Compare " + $0 } ?? "Waiting for passkey"
-                var controls = UI.form("adminCancel", "Cancel invitation", pending.id)
-                if let digits = pending.digits {
-                    controls += UI.form(
-                        "adminApprove", "Approve", pending.id, digits, "",
-                        "Does \(pending.name) see \(digits)? Approve only after comparing directly.")
-                }
-                content += UI.row(pending.name + " · " + status, controls)
-            } else if console.scope == .full && user.people.count < 7 {
-                content +=
-                    "<p>Admins can change services, pair devices, manage alerts and restore backups. Only you manage people and the WebUI address.</p>"
-                content += UI.form(
-                    "adminInvite", "Invite Admin", "", "", UI.field("Administrator name", "name"),
-                    "Invite a trusted administrator with full management access?")
-            } else if console.scope != .full {
-                content += "<p>Choose Full management on the Ruru Mac to invite someone.</p>"
-            }
-        } else {
-            content += "<p>The owner manages invitations and the WebUI address.</p>"
-        }
-        return UI.panel("Administrators", content)
+        people += "<p>Display names are set on the Ruru Mac in Settings → WebUI.</p>"
+        if !user.isOwner { people += "<p>Only the owner can invite or remove users.</p>" }
+        return content + UI.panel("People with access", people)
     }
 
     private func consoleContent(_ requested: String, _ id: String, _ user: ConsoleIdentity) -> String {
@@ -191,12 +197,14 @@ extension WitnessAppModel {
                         return UI.event(parts.dropFirst().joined(separator: "  "), parts.first ?? "", "", 19)
                     }.joined())
         case "Monitors", "Internet", "Locations": html += monitorPage(page)
+        case "Users":
+            html += usersPage(user)
         case "Remote Access":
             html += UI.panel(
                 "Management",
                 "<p>\(user.origin.escaped) · Passkeys only</p><p>Dedicated loopback port \(console.port) · \(console.scope.title). Use the Mac or an existing SSH session to repair this route.</p>"
                     + UI.link("Passkeys", UI.passkeyIcon + "Manage passkeys"))
-            html += administrators(user)
+            html += UI.panel("Users", UI.link("Users", "View users and invitations"))
             if user.isOwner {
                 if let trial = console.trial {
                     var details =
@@ -257,7 +265,7 @@ extension WitnessAppModel {
                         + UI.field("Cloudflare API token", "token", type: "password"), impact))
             html += UI.panel("Client Internet Access", route)
         case "Settings":
-            let links = ["Passkeys", "Notifications", "Remote Access", "Storage"].map {
+            let links = ["Passkeys", "Users", "Notifications", "Remote Access", "Storage"].map {
                 UI.row($0, UI.link($0, ($0 == "Passkeys" ? UI.passkeyIcon : "") + "Manage"))
             }.joined()
             html += UI.panel(

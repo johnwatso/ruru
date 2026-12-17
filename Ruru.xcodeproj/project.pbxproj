@@ -143,6 +143,7 @@
 		8FA29F353FBA5698687FB4F1 /* WitnessAppModel+Alerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83DF0F9FC8A5D84CED313314 /* WitnessAppModel+Alerts.swift */; };
 		919E6ECAD8A008AE6A0EEB44 /* RuruClient in Frameworks */ = {isa = PBXBuildFile; productRef = 1CAEBFF25E636963CD0C30F5 /* RuruClient */; };
 		923E40413DA4BD8CD0E94162 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = BFC20F58A33E9AACC1DBA1E3 /* Sparkle */; };
+		92881AEDAED45EED7C78F10E /* ConsoleSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95EAB7AD6CE627ED4A6E5518 /* ConsoleSetup.swift */; };
 		937A3D1BBC35A55EE4DA0E45 /* ConsoleStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A948D9BB1BDFCCAEFAAE48E3 /* ConsoleStyle.swift */; };
 		94CC5799968C03A87B27F47A /* UpToDateUserDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA714710207684117CA4DD8F /* UpToDateUserDriver.swift */; };
 		958BC47721CC0CA4CB53F021 /* KnownNodeGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11052FE24BA69DEF1C275219 /* KnownNodeGrouping.swift */; };
@@ -165,6 +166,7 @@
 		A74D4E06172C07DDEBE8B3F6 /* UpToDateUserDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA714710207684117CA4DD8F /* UpToDateUserDriver.swift */; };
 		AED7BC71F13AA14CD7D1FF56 /* WitnessKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E8147699CA289B1F065001B /* WitnessKit.framework */; };
 		AFDC79692F8B358EC83E6577 /* RuruAlerting.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9ECBCC36366FFAC578AA682A /* RuruAlerting.framework */; };
+		AFE7F71ADE56BAEF00B3D0EF /* ConsoleSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95EAB7AD6CE627ED4A6E5518 /* ConsoleSetup.swift */; };
 		B16AE9AC407C972C890418F0 /* RuruClient in Frameworks */ = {isa = PBXBuildFile; productRef = 1A12FE85F83EEA79AFFD4B99 /* RuruClient */; };
 		B215C536FA43AABAEF4101F4 /* WitnessPreferredPrimarySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E524AFD498B4D66069C76234 /* WitnessPreferredPrimarySheet.swift */; };
 		B23C6DE8FD5F027E1BBB4E45 /* ServiceConsole.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BC6289B5EDB08A6AC4F7210 /* ServiceConsole.swift */; };
@@ -443,6 +445,7 @@
 		90F4329634CEDD1178A75E99 /* ClientConformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientConformanceTests.swift; sourceTree = "<group>"; };
 		940F27770AD755263EF1164D /* WitnessAlertsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WitnessAlertsViews.swift; sourceTree = "<group>"; };
 		94C1C2CE03559C3BCDB113AD /* AlertEngineCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertEngineCore.swift; sourceTree = "<group>"; };
+		95EAB7AD6CE627ED4A6E5518 /* ConsoleSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleSetup.swift; sourceTree = "<group>"; };
 		98950267BA9C100B20121F7A /* WitnessHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WitnessHTTP.swift; sourceTree = "<group>"; };
 		9932375055BEB2EE0933958E /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		9A59886D8E77D4A704012B1F /* WitnessAppModel+Credentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WitnessAppModel+Credentials.swift"; sourceTree = "<group>"; };
@@ -679,6 +682,7 @@
 				58B62B0BD1607361CE9E027A /* ConsoleDashboard.swift */,
 				F57727E845825216C8238D26 /* ConsoleHost.swift */,
 				BE543D95656532AFAAE477F5 /* ConsoleOperations.swift */,
+				95EAB7AD6CE627ED4A6E5518 /* ConsoleSetup.swift */,
 				696BCA7C059A3DC8BD507677 /* MonitorConsole.swift */,
 				0BC6289B5EDB08A6AC4F7210 /* ServiceConsole.swift */,
 				6E63A07EBC279EEC2724C612 /* Core */,
@@ -1316,6 +1320,7 @@
 				EC6224E3567D0BFACA7DC845 /* ConsoleOperations.swift in Sources */,
 				FB36AB481512B5BEF4945796 /* ConsolePage.swift in Sources */,
 				55FDCC0B5DB6D0E3790C968A /* ConsoleRoutes.swift in Sources */,
+				92881AEDAED45EED7C78F10E /* ConsoleSetup.swift in Sources */,
 				937A3D1BBC35A55EE4DA0E45 /* ConsoleStyle.swift in Sources */,
 				043EE7D6FAF9FD23A755A7C9 /* DeviceDiscoveryView.swift in Sources */,
 				8013F3E68879CD3B57082033 /* LocalSuggestions.swift in Sources */,
@@ -1441,6 +1446,7 @@
 				C884390F4517EB3A81E730D8 /* ConsolePage.swift in Sources */,
 				1D247C320C4A48A78D66E8D8 /* ConsoleRehearsal.swift in Sources */,
 				E27CB6189D57F43905BF1F4F /* ConsoleRoutes.swift in Sources */,
+				AFE7F71ADE56BAEF00B3D0EF /* ConsoleSetup.swift in Sources */,
 				5C12C961383268D990532B3B /* ConsoleStyle.swift in Sources */,
 				78DCF4BD209CECEA1DBC9E4E /* CoordinationTests.swift in Sources */,
 				C73D1C156AC931B62814CF69 /* CredentialRotationTests.swift in Sources */,
@@ -1740,7 +1746,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026121715;
+				CURRENT_PROJECT_VERSION = 2026121719;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1961,7 +1967,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026121715;
+				CURRENT_PROJECT_VERSION = 2026121719;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;

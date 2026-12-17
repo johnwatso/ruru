@@ -1,3 +1,27 @@
+## 2026-12-17 — Users and single-use WebUI invitations
+
+- Prepared build `2026121719` for private ShipHook testing against the existing 0.3.0 installation. The public release and Sparkle feeds are unchanged.
+- Owner and admin registration now consumes a single-use invitation and commits a verified passkey without a second approval code. The ten-minute invitation deadline also caps the two-minute browser challenge. The first person to claim an invitation can register that account. Sign-in still requires a separate passkey assertion.
+- Added **Users** to browser navigation and **More** on small screens. The owner can create and copy one invitation at a time under Full management, review remaining time, revoke pending registrations, end sessions and remove admins. Only the Mac can set display names.
+- Removed first-owner approval from the native sheet and local control script. An address migration still requires approval on the previous origin. Service pairing is unchanged.
+- Xcode passed all 399 WitnessKit and 23 RuruClient tests, including concurrent claims, expiry during registration, cancellation, credential storage failure, role checks and mobile navigation. A simulated browser script check covered copying the invitation, registration, sign-in guidance and the migration prompt. Deployment to the mini and physical passkey testing remain outstanding.
+
+## 2026-12-17 — Guided WebUI setup and passkey recovery
+
+- Added a [three-step setup sheet](../Sources/Ruru/Management/ConsoleSetup.swift) to Remote Access and Settings. It lists domains from Cloudflare, suggests `manage`, shows the dedicated proxy route and guides owner registration. DNS and tunnel changes remain separate.
+- Two CPU reports and a process sample on the Intel mini showed the main thread stuck in macOS text selection while copying the invitation. Replaced selectable invitation text with **Copy invitation**. The sheet now distinguishes an unused invitation, registration in progress and a registered passkey.
+- Enabled listeners resume even if Ruru quit before first enrolment. A relaunch never opens an invitation. A missing previously enrolled credential store still locks access. Only unused, unexpired invitations reveal setup on the sign-in page.
+- Added Mac-only display names for the owner and admins. They persist with the account and appear in the WebUI and subsequent audit entries. Existing passkeys, handles and permissions are preserved.
+- Regenerated the Xcode project and built Debug. All 398 WitnessKit tests and 23 RuruClient tests passed, including restart, invitation expiry, account naming and Cloudflare domain selection coverage.
+- Verified the modal from both entry points in the local macOS preview using sample Cloudflare domains. Tested invitation visibility and normal sign-in with a simulated browser page. The new build has not been installed on the mini. A physical passkey run, a live Cloudflare domain lookup from the sheet and a relaunch on Intel Sequoia remain unverified.
+
+## 2026-12-17 — WebUI setup status
+
+- Settings identifies the local listener separately from the HTTPS address and makes that address clickable before owner enrolment. The [setup guide](REMOTE_ACCESS.md) now includes a browser check for the dedicated DNS and proxy route.
+- The Xcode Debug build and all 12 management tests passed. The Settings change was verified in the build and has not been installed on the deployment.
+- On the Intel Sequoia deployment running 0.3.0, the management listener returned HTTP 200 on loopback with its configured Host header, but that hostname returned NXDOMAIN. The public client health endpoint returned HTTP 200 and `{"ready":true}`. Browser enrolment through a dedicated HTTPS route still needs validation.
+- Provisioned a separate management tunnel. Chromium loaded the passkey setup page over public HTTPS, and the existing client health endpoint continued to return HTTP 200. Owner passkey registration was outside the page-load check.
+
 ## 2026-12-17 — Prep 0.3.0 (2026121715) for ShipHook
 
 - Fixed the Xcode 16.4 / Swift 6.1 variable shadowing compile error in [ConsoleDashboard.swift](../Sources/Ruru/Management/ConsoleDashboard.swift) found by the macOS 15 CI workflow, and removed the duplicate `BridgeTests 2.swift` file.

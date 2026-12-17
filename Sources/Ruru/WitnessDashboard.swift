@@ -108,6 +108,7 @@ private struct WitnessInternetPage: View {
     @State private var error: String?
     @State private var confirmingPause = false
     @State private var showWeb = false
+    @State private var setupWeb = false
     @State private var showingConnectionSettings = false
 
     var body: some View {
@@ -119,7 +120,10 @@ private struct WitnessInternetPage: View {
                         .disabled(model.busy || model.internetBusy)
                 }
                 ConsoleSettingRow(title: "WebUI access", subtitle: "Manage browser permissions, administrators and passkeys.") {
-                    Button("Manage WebUI…") { showWeb = true }
+                    Button("Manage WebUI…") {
+                        if model.console.enabled && model.console.count > 0 { showWeb = true }
+                        else { setupWeb = true }
+                    }
                 }.consoleRowGroup()
                 ConsoleSection(title: "Service address", accessory: {
                     WitnessStatusBadge(text: model.internetStateText, health: model.internetHealth)
@@ -202,6 +206,9 @@ private struct WitnessInternetPage: View {
                 }
             }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 40)
                 .frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $setupWeb) {
+            ConsoleSetup(host: model.console)
         }
         .sheet(isPresented: $showWeb) {
             VStack {

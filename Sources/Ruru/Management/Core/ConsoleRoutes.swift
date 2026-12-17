@@ -15,13 +15,15 @@ extension ConsoleAuthority {
         if enabled, req.headers["host"] == host, req.method == "GET", req.path == "/",
             req.headers["sec-fetch-mode"] == "navigate", req.headers["sec-fetch-dest"] == "document"
         {
-            return ConsolePage.asset("/")
+            return ConsolePage.asset("/", invitationAvailable: invitationAvailable)
         }
         guard enabled, req.headers["host"] == host,
             req.headers["origin"].map({ $0 == origin }) ?? true,
             req.headers["sec-fetch-site"].map({ ["none", "same-origin"].contains($0) }) ?? true
         else { throw ConsoleError("Access denied.", 403) }
-        if req.method == "GET" { return ConsolePage.asset(req.path) }
+        if req.method == "GET" {
+            return ConsolePage.asset(req.path, invitationAvailable: invitationAvailable)
+        }
         guard req.method == "POST", req.headers["origin"] == origin,
             req.headers["content-type"] == "application/json", req.headers["x-ruru"] == "1"
         else { throw ConsoleError("Access denied.", 403) }
@@ -41,15 +43,17 @@ extension ConsoleAuthority {
                 let token = try JSONDecoder().decode([String: String].self, from: req.body)["invitation"]
             else { throw ConsoleError.denied }
             if let inviteAdmin, inviteAdmin.token == token, fullManagement {
-                let reply = try begin(.administrator(inviteAdmin.admin.id))
+                let reply = try begin(.administrator(inviteAdmin.admin.id), invitationDeadline: inviteAdmin.until)
                 self.inviteAdmin?.token = nil
+                self.inviteAdmin?.until = min(inviteAdmin.until, now() + .seconds(120))
                 return reply
             }
             guard let invitation, account.keys.isEmpty, invitation.value == token else {
                 throw ConsoleError.denied
             }
+            let reply = try begin(.owner, invitationDeadline: invitation.until)
             self.invitation = nil
-            return try begin(.owner)
+            return reply
         case "/finish":
             do { return try await finish(req, sid: sid) } catch { throw ConsoleError.denied }
         default: break
@@ -76,7 +80,7 @@ extension ConsoleAuthority {
             "WebUI · " + account.name(for: id)
             + (id == "owner" ? "" : " · Admin " + String(id.prefix(8))) + " · key "
             + session.key.prefix(8)
-        let membership = ["adminInvite", "adminApprove", "adminCancel", "adminEnd", "adminRemove"]
+        let membership = ["adminInvite", "adminCancel", "adminEnd", "adminRemove"]
             .contains(command.action)
         if id != "owner"
             && (membership
@@ -126,7 +130,7 @@ extension ConsoleAuthority {
         do {
             var response = ConsoleReply()
             switch command.action {
-            case "adminInvite", "adminApprove", "adminCancel", "adminEnd", "adminRemove":
+            case "adminInvite", "adminCancel", "adminEnd", "adminRemove":
                 response = try manage(command, session: sid)
                 if command.action == "adminInvite", let inviteAdmin {
                     record(actor + " · Invited admin · " + inviteAdmin.admin.name)

@@ -92,6 +92,7 @@ final class WitnessAppModel: ObservableObject {
     @Published var internetStatus = WitnessInternetStatus()
     @Published var internetBusy = false
     @Published var internetProgress = ""
+    var discoveredCloudflareDomains: [CloudflareDomain] = []
     @Published var internetError: String?
     /// Results from an explicit, observation-only Remote Access check.
     @Published var transportDiagnostics: WitnessTransportDiagnostics?
@@ -120,6 +121,7 @@ final class WitnessAppModel: ObservableObject {
         console = ConsoleHost(storage: preview ? .preview : .live)
         if preview {
             applyPreview(WitnessAppPreview())
+            console.attach(self, previewOnly: true)
             return
         }
         console.attach(self)

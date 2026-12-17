@@ -1,5 +1,12 @@
 # Release notes
 
+## Unreleased
+
+- Guides WebUI setup through Cloudflare domain selection, the dedicated HTTPS route and owner passkey registration. Enabled listeners resume after an interrupted first setup.
+- Replaces selectable invitation text with a copy button and shows registration on the sign-in page only while an invitation is available.
+- Adds a Users page for invitations, sessions and access removal. The Mac manages display names.
+- Owner and admin invitations are single-use and expire after ten minutes. Anyone who obtains an unused invitation can register a passkey without a second approval. Share codes privately.
+
 ## 0.3.0
 
 - Redesigns the native macOS 15 Sequoia console around **Overview**,

@@ -119,7 +119,9 @@ extension WitnessAppModel {
             return [.init(id: "preview-1", name: "example.com"), .init(id: "preview-2", name: "ruruapp.dev")]
         }
         let token = tokenDraft.isEmpty ? ((try? WitnessKeychain.read("cloudflare-api-token")) ?? nil) ?? "" : tokenDraft
-        return try await WitnessInternetSetup().listDomains(apiToken: token)
+        let domains = try await WitnessInternetSetup().listDomains(apiToken: token)
+        discoveredCloudflareDomains = domains
+        return domains
     }
 
     /// Provisions the tunnel, then waits for the connector to register with

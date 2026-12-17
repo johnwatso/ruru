@@ -26,6 +26,7 @@ struct ConsoleAccount: Codable, Sendable {
     var handle = Data.entropy()
     var keys = [Key]()
     var admins: [Admin]?
+    var ownerName: String?
 
     static func load(_ data: Data, host: String) throws -> Self {
         let record = try JSONDecoder().decode(Self.self, from: data)
@@ -33,7 +34,7 @@ struct ConsoleAccount: Codable, Sendable {
         let members = ["owner"] + admins.map(\.id)
         switch record.version {
         case 1:
-            guard record.admins == nil, record.keys.allSatisfy({ $0.principal == nil }) else {
+            guard record.admins == nil, record.ownerName == nil, record.keys.allSatisfy({ $0.principal == nil }) else {
                 throw ConsoleError.denied
             }
         case 2:
@@ -41,7 +42,8 @@ struct ConsoleAccount: Codable, Sendable {
                 admins.allSatisfy({
                     UUID(uuidString: $0.id) != nil && $0.handle.count == 32 && Admin.valid($0.name)
                 }),
-                Set(admins.map { $0.name.lowercased() }).count == admins.count,
+                record.ownerName.map(Admin.valid) ?? true,
+                Set(([record.name(for: "owner")] + admins.map(\.name)).map { $0.lowercased() }).count == members.count,
                 Set([record.handle] + admins.map(\.handle)).count == members.count,
                 record.keys.allSatisfy({ $0.principal != nil && members.contains($0.member) })
             else { throw ConsoleError.denied }
@@ -106,9 +108,10 @@ struct ConsoleIdentity: Sendable {
         let online: Int
     }
     var name = "Owner"
+    var ownerName = "Owner"
     var isOwner = true
     var people: [Person] = []
-    var pending: (id: String, name: String, digits: String?)?
+    var pending: (id: String, name: String, registering: Bool, secondsLeft: Int)?
 }
 
 struct ConsoleActions: Sendable {
@@ -147,8 +150,15 @@ actor ConsoleAuthority {
     var account: ConsoleAccount
     var generation = UUID()
     var enabled = true
+    static let invitationLifetime: Duration = .seconds(600)
+    private let addressTrial: Bool
     var invitation: (value: String, until: Duration)?
-    var pending: (key: ConsoleAccount.Key, digits: String, until: Duration)?
+    var invitationAvailable: Bool {
+        if let invitation, invitation.until > now() { return true }
+        guard fullManagement, let inviteAdmin, inviteAdmin.token != nil else { return false }
+        return inviteAdmin.until > now()
+    }
+    private var pendingRoute: (key: ConsoleAccount.Key, digits: String, until: Duration)?
     var flows = [String: Flow]()
     var sessions = [String: Session]()
     var permits = [String: (digest: Data, until: Duration)]()
@@ -172,9 +182,10 @@ actor ConsoleAuthority {
         account: ConsoleAccount, actions: ConsoleActions,
         save: @escaping @Sendable (Data) throws -> Void,
         now: @escaping @Sendable () -> Duration = { ConsoleAuthority.epoch.duration(to: .now) },
-        localTestPort: UInt16? = nil, journal: ConsoleAudit = ConsoleAudit()
+        localTestPort: UInt16? = nil, journal: ConsoleAudit = ConsoleAudit(), addressTrial: Bool = false
     ) {
         self.account = account
+        self.addressTrial = addressTrial
         self.journal = journal
         self.actions = actions
         self.save = save
@@ -206,7 +217,7 @@ actor ConsoleAuthority {
             self.inviteAdmin = nil
             record("WebUI · Admin invitation expired · " + inviteAdmin.admin.name)
         }
-        if let pending, pending.until <= t { self.pending = nil }
+        if let pendingRoute, pendingRoute.until <= t { self.pendingRoute = nil }
     }
 
     func invalidate() {
@@ -215,7 +226,7 @@ actor ConsoleAuthority {
         permits.removeAll()
         flows.removeAll()
         invitation = nil
-        pending = nil
+        pendingRoute = nil
     }
     func close() {
         enabled = false
@@ -227,24 +238,29 @@ actor ConsoleAuthority {
         guard enabled, account.keys.isEmpty else { throw ConsoleError.denied }
         invalidate()
         let token = Data.entropy().web64
-        invitation = (token, now() + .seconds(300))
+        invitation = (token, now() + Self.invitationLifetime)
         return token
     }
     func cancel() { invalidate() }
-    func status() -> (count: Int, digits: String?, waiting: Bool, accepting: Bool) {
+    func status() -> (
+        count: Int, routeDigits: String?, waiting: Bool, accepting: Bool, ownerName: String, registering: Bool
+    ) {
         sweep()
-        return (account.keys.count, pending?.digits, invitation != nil, enabled)
+        return (
+            account.keys.count, pendingRoute?.digits, invitation != nil, enabled, account.name(for: "owner"),
+            flows.values.contains { $0.purpose == .owner }
+        )
     }
-    func approve(_ digits: String) throws {
+    func approveRoute(_ digits: String) throws {
         sweep()
-        guard enabled, let pending, pending.digits == digits, account.keys.isEmpty else {
+        guard addressTrial, enabled, let pendingRoute, pendingRoute.digits == digits, account.keys.isEmpty else {
             throw ConsoleError.denied
         }
         var draft = account
-        draft.keys.append(pending.key)
+        draft.keys.append(pendingRoute.key)
         try commit(draft)
         invalidate()
-        record("Owner passkey approved on host.")
+        record("Owner approved the new WebUI address passkey.")
     }
 
     /// Promote an isolated trial only after a passkey assertion on the new origin.
@@ -289,12 +305,15 @@ actor ConsoleAuthority {
         }.sorted { $0.since > $1.since }
         return .init(
             keys: keys, sessions: logins, audit: journal.entries, origin: origin,
-            name: account.name(for: id), isOwner: id == "owner", people: directory(),
+            name: account.name(for: id), ownerName: account.name(for: "owner"),
+            isOwner: id == "owner", people: directory(),
             pending: id == "owner"
-                ? inviteAdmin.map { ($0.admin.id, $0.admin.name, $0.approval?.digits) } : nil)
+                ? inviteAdmin.map {
+                    ($0.admin.id, $0.admin.name, $0.token == nil, max(0, Int(($0.until - now()).components.seconds)))
+                } : nil)
     }
 
-    func begin(_ purpose: Purpose) throws -> ConsoleReply {
+    func begin(_ purpose: Purpose, invitationDeadline: Duration? = nil) throws -> ConsoleReply {
         guard flows.count < 48 else { throw ConsoleError("Try again shortly.", 429) }
         let token = Data.entropy().web64
         let challenge: [UInt8]
@@ -337,9 +356,10 @@ actor ConsoleAuthority {
             options =
                 try JSONSerialization.jsonObject(with: JSONEncoder().encode(opts)) as? [String: Any] ?? [:]
         }
-        flows[token] = Flow(
-            expires: now() + .seconds(120), challenge: challenge, purpose: purpose, generation: generation
-        )
+        // Claim the invitation once. The WebAuthn challenge cannot extend its lifetime.
+        let limit = now() + .seconds(120)
+        let expires = min(invitationDeadline ?? limit, limit)
+        flows[token] = Flow(expires: expires, challenge: challenge, purpose: purpose, generation: generation)
         var reply = ConsoleReply.json(["options": options], purpose.isApproval ? 428 : 200)
         reply.set("ruru-flow", token)
         return reply
@@ -389,15 +409,17 @@ actor ConsoleAuthority {
                 name: "Owner", raw: Data(input.rawID),
                 publicKey: Data(result.publicKey), counter: result.signCount)
             if case .administrator(let id) = flow.purpose {
-                guard let inviteAdmin, inviteAdmin.admin.id == id, inviteAdmin.approval == nil,
-                    fullManagement
+                guard let inviteAdmin, inviteAdmin.admin.id == id, inviteAdmin.token == nil,
+                    fullManagement, (account.admins ?? []).count < 7
                 else { throw ConsoleError.denied }
                 key.name = inviteAdmin.admin.name
                 key.principal = id
-                let digits = String(Int.random(in: 100000...999999))
-                self.inviteAdmin?.approval = (key, digits)
-                self.inviteAdmin?.until = now() + .seconds(120)
-                reply.body = try JSONEncoder().encode(["digits": digits])
+                var draft = account
+                draft.admins = (draft.admins ?? []) + [inviteAdmin.admin]
+                draft.keys.append(key)
+                try commit(draft)
+                self.inviteAdmin = nil
+                record("WebUI · Admin registered · " + inviteAdmin.admin.name)
             } else if case .add(let owner, let label) = flow.purpose {
                 guard sid == owner, sessions[sid]?.csrf == req.headers["x-ruru-csrf"], sessions[sid] != nil
                 else { throw ConsoleError.denied }
@@ -411,10 +433,19 @@ actor ConsoleAuthority {
                 try commit(draft)
                 record("WebUI · " + account.name(for: id) + " · Additional passkey registered.")
             } else {
-                guard account.keys.isEmpty, pending == nil else { throw ConsoleError.denied }
-                let digits = String(Int.random(in: 100000...999999))
-                pending = (key, digits, now() + .seconds(120))
-                reply.body = try JSONEncoder().encode(["digits": digits])
+                guard account.keys.isEmpty, pendingRoute == nil else { throw ConsoleError.denied }
+                if addressTrial {
+                    // A move still needs confirmation on the existing, authenticated origin.
+                    let digits = String(Int.random(in: 100000...999999))
+                    pendingRoute = (key, digits, now() + .seconds(120))
+                    reply.body = try JSONEncoder().encode(["digits": digits])
+                } else {
+                    var draft = account
+                    draft.keys.append(key)
+                    try commit(draft)
+                    invalidate()
+                    record("WebUI · Owner passkey registered.")
+                }
             }
         case .login, .approve:
             let input = try JSONDecoder().decode(AuthenticationCredential.self, from: req.body)

@@ -164,13 +164,22 @@ listener running. Management has no dispatch on the client port.
 
 ConsoleAuthority owns passkey ceremonies, browser sessions, step-up
 verification and upload staging. Only ConsoleHost can open first-owner
-enrolment or reset credentials. One owner and up to seven administrators
+enrolment or reset credentials. Owner and admin invitations are single-use.
+The server consumes the code when it creates a challenge. The challenge
+expires after two minutes or at the invitation's ten-minute deadline,
+whichever comes first. A verified registration persists the passkey before
+returning success. A separate assertion opens a session. Address trials
+still require confirmation on the old origin. One owner and up to seven administrators
 can use independent WebAuthn handles on the same origin. Version 1 owner
 credentials retain their handle, counters and key references. A successful
 credential write upgrades the Keychain record to version 2. Each key must
 then reference exactly one known account. Invalid records lock access.
 Membership and address trials require the owner. The host sets a shared
 control ceiling. A new hostname has an independent enrolment and Keychain entry.
+The host can edit account display names without changing member IDs, handles
+or privileges. An enabled listener resumes on launch, including before first
+enrolment. Invitations and sessions stay in memory. A previously recorded
+account with missing credentials still requires explicit host recovery.
 
 The bounded ConsoleAudit journal shares 500 entries between the host and
 management listeners. It records account and operation references, selected

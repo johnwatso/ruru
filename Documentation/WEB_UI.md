@@ -309,17 +309,18 @@ measured lease impact and tested recovery steps before declaring parity.
 ## Access and recovery
 
 1. **Enable once on the host.** Choose a stable management hostname. The
-   native app or the local command opens one five-minute enrolment
+   native app or the local command opens one ten-minute enrolment
    window. Display a single-use invitation over that trusted channel. Enter
    it only on the configured HTTPS origin. Keep invitations out of URLs,
    access logs, analytics, referrers and notification links.
 2. **Create the owner.** Tie the invitation to one browser transaction,
    exact origin, relying party ID, owner handle and registration challenge.
-   Compare a short verification display between the browser and trusted
-   host, then explicitly approve the pending registration on the host.
-   Invalidate competitors atomically. Persist the credential before success.
-   Require a separate passkey assertion to open the first session. A copied
-   invitation alone cannot complete enrolment or sign in.
+   Consume the invitation once when issuing the challenge. Never extend its
+   ten-minute deadline. Whoever claims it can register a passkey. Commit the
+   verified credential before reporting success and require a separate
+   passkey assertion to open the first session. Use the same flow for admins
+   invited by the owner through Users. Keep the previous origin's approval
+   for an address migration.
 3. **Add a backup.** From Settings, verify with an existing passkey, register
    another, label it and test a new sign-in. Recommend a separate provider
    or user-verifying hardware key. A phone and laptop may share a single
@@ -329,7 +330,7 @@ measured lease impact and tested recovery steps before declaring parity.
    remove the lost credential and add a replacement. Block removal of the
    last usable credential through the browser. When all keys are lost,
    use the trusted host procedure to invalidate the credential generation,
-   revoke every session, cancel pending approvals and enrol afresh. Record
+   revoke every session, cancel pending registrations and enrol afresh. Record
    this action and notify configured destinations. Leave bot pairing, grants
    and desired service states untouched. A failed Keychain read, empty
    restore or corrupt record must never reopen registration.

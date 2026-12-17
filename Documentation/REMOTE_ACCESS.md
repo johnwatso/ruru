@@ -1,6 +1,6 @@
 # Remote Access
 
-Development build, 16 December 2026. Management is off by default. Use
+Development build, 17 December 2026. Management is off by default. Use
 disposable data and an isolated HTTPS route for rehearsals until the
 [release checks](WEB_UI_ACCEPTANCE.md) are complete.
 
@@ -24,14 +24,26 @@ No SSH, tunnel, login registration or power change happens during installation.
 
 ## Enrol the owner
 
-1. Open Ruru → Settings → WebUI. Enter the hostname without a scheme
-   and the loopback port. Enable access and check for **Listening**.
-2. On the phone, visit the exact HTTPS address, select **Set up with an
-   invitation**, paste the single-use invitation and create a passkey.
+1. Open **Remote Access → Manage WebUI** or **Settings → WebUI → Set Up WebUI**.
+   In **Web address**, choose **Cloudflare** and pick a domain.
+   Ruru reuses domains found during setup. If the list is empty, supply
+   a Cloudflare token with Zone Read access and choose **Find My Domains**.
+   Ruru does not save the supplied token. The suggested subdomain is
+   `manage`. Use **Manual** for a different DNS provider.
+2. Choose **Continue**. In **Connection**, check the hostname and loopback
+   port against your dedicated proxy, then choose **Enable WebUI**. Wait
+   for **Listening** and open the HTTPS link to verify the DNS, TLS
+   and proxy route. If the name fails to resolve, check the spelling and
+   the DNS record for the dedicated management hostname.
+3. Choose **Copy invitation** on the Mac. In the browser, visit the exact
+   HTTPS address, select **Set up with an invitation**, paste the single-use
+   invitation and create a passkey. This option only appears while an unused
+   invitation exists. An open sign-in page checks for changes every ten seconds.
    Keep invitations out of URLs, shell history and messages.
-3. Compare the six digits in both places. Approve on the Mac only if they
-   match. The invitation lasts five minutes and the pending approval lasts
-   two minutes. If interrupted, cancel and request a new invitation.
+   Anyone with the code can register the owner passkey. It is consumed when
+   registration starts. Finish within ten minutes of issue and within two
+   minutes of starting the passkey prompt. If interrupted, cancel pairing
+   and request a new invitation on the Mac.
 4. Choose **Sign in with passkey**. Add a backup in Settings → Passkeys.
    Verify the existing key, register the second one, then sign in with it
    in a separate browser. Two devices can share the same synced credential.
@@ -47,13 +59,15 @@ people you trust with these capabilities.
 
 1. On the Mac open **Remote Access → Manage WebUI** or **Settings → WebUI**.
    Select **Full management** when ready. This applies to everyone.
-2. As Owner in the WebUI, open **Remote Access → Administrators**. Enter
-   a unique name, choose **Invite Admin** and verify your passkey.
-3. Give the other person the management address and the invitation privately.
-   On their device they choose **Set up with an invitation** within five minutes.
-4. They create their own passkey. Compare all six digits directly. The owner
-   approves the matching request in the WebUI within two minutes. The new
-   admin now signs in. Cancel and start again if the digits differ.
+2. As owner, open **Users → Invite User** in the WebUI. On a small screen,
+   open **More → Users**. Confirm the invitation with your existing passkey.
+3. Choose **Copy invitation** and privately give the recipient the code
+   and WebUI address. Only one invitation can be open at a time. Anyone
+   who obtains it can register an admin passkey without further approval.
+4. The recipient chooses **Set up with an invitation**, pastes the code,
+   creates a passkey and signs in. The same ten-minute deadline and
+   single-use rule apply. **Users → Revoke invitation** also cancels
+   an in-progress registration. After registration, use **Remove access**.
 5. Lower the host control level if appropriate. This cancels pending invitations.
    Each person can manage up to ten of their own passkeys and end their own
    sessions in **Settings → Passkeys**. Only Owner can invite or remove people,
@@ -63,6 +77,14 @@ Removing access ends that person's WebUI sessions and revokes all their
 passkeys for this address. It cannot undo previous commands or retrieve
 exported data. Review service credentials separately. To recover a lost
 admin account, remove it and issue a new invitation.
+
+## Identify people
+
+On the Ruru Mac, open **Settings → WebUI → Administrators** after enrolment.
+Replace the default labels **Owner** and **Admin 1** with distinct names such
+as John and Max, then choose **Save** for each. Only the Mac can set these
+names. They appear in the WebUI and new audit entries. Changing a name leaves
+the person's role, passkeys and sign-in process unchanged.
 
 ## Audit Log
 
@@ -99,15 +121,17 @@ the database, run a shell in the app or create a browser session.
 swift Scripts/ruructl.swift status
 swift Scripts/ruructl.swift enable manage.example.net 38991
 swift Scripts/ruructl.swift status
-swift Scripts/ruructl.swift approve DIGITS
 ```
 
-Replace the example name and digits. Repeat status after enabling to verify
+Replace the example hostname. Repeat status after enabling to verify
 the bind succeeded. Use `invite` for a new first-owner invitation,
 `cancel` to abort registration, or `disable` to close management, cancel
-pending work and revoke sessions. Disabling retains passkeys. A restart
-discards sessions and invitations. After a restart with an incomplete first
-registration, explicitly enable the same hostname again.
+pending work and revoke sessions. Disabling retains passkeys. When Ruru
+relaunches, it resumes an enabled listener at the saved address and port.
+Sessions, invitations and pending registrations expire on exit. If the first
+registration was interrupted, choose **Continue Setup → New invitation**
+in **Settings → WebUI** on the Mac.
+A missing previously enrolled store still requires explicit host recovery.
 
 ## Roll out controls
 

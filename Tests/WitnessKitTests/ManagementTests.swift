@@ -204,6 +204,49 @@ final class ManagementTests: XCTestCase {
                     requiresNumericHost: true)))
     }
 
+    private func checkInvitation(_ expected: Bool, on site: ConsoleAuthority) async {
+        let request = ConsoleRequest(method: "GET", path: "/", headers: ["host": host])
+        var navigation = request
+        navigation.headers["sec-fetch-mode"] = "navigate"
+        navigation.headers["sec-fetch-dest"] = "document"
+        navigation.headers["sec-fetch-site"] = "cross-site"
+        for page in [request, navigation] {
+            let response = await site.handle(page)
+            let html = String(decoding: response.body, as: UTF8.self)
+            XCTAssertEqual(html.contains("Set up with an invitation"), expected)
+            XCTAssertTrue(html.contains("Sign in with passkey"))
+        }
+        var update = request
+        update.path = "/invitation"
+        let status = await site.handle(update)
+        XCTAssertEqual(String(decoding: status.body, as: UTF8.self).contains("id=register"), expected)
+    }
+
+    func testInvitationVisibility() async throws {
+        let clock = Mutex<Int>(0)
+        let site = ConsoleAuthority(
+            account: .init(host: host), actions: testActions, save: { _ in },
+            now: { .seconds(clock.withLock { $0 }) })
+        await checkInvitation(false, on: site)
+        _ = try await site.invite()
+        await checkInvitation(true, on: site)
+        await site.cancel()
+        await checkInvitation(false, on: site)
+        _ = try await site.invite()
+        clock.withLock { $0 += 599 }
+        await checkInvitation(true, on: site)
+        clock.withLock { $0 += 1 }
+        await checkInvitation(false, on: site)
+        let token = try await site.invite()
+        _ = await site.handle(try request("/enrol", ["invitation": token]))
+        await checkInvitation(false, on: site)
+        let registering = await site.status()
+        XCTAssertTrue(registering.registering)
+        clock.withLock { $0 += 120 }
+        let expired = await site.status()
+        XCTAssertFalse(expired.registering)
+    }
+
     func testSingleInvitationAndLimits() async throws {
         let site = ConsoleAuthority(account: .init(host: host), actions: testActions, save: { _ in })
         let invitation = try await site.invite()
@@ -223,7 +266,7 @@ final class ManagementTests: XCTestCase {
         let codes = await [first.status, second.status].sorted()
         XCTAssertEqual(codes, [200, 401])
         do {
-            try await site.approve("123456")
+            try await site.approveRoute("123456")
             XCTFail()
         } catch {}
         await site.close()
@@ -287,15 +330,52 @@ final class ManagementTests: XCTestCase {
                 ["id": raw.web64, "rawId": raw.web64, "type": "public-key", "response": response],
                 cookie: cookie + "; " + session, csrf: csrf)
         }
-        let invite = try await site.invite()
-        let reg = await site.handle(try request("/enrol", ["invitation": invite]))
-        let register = try answer(reg, create: true, flags: 0x45)
-        let pending = await site.handle(register)
-        XCTAssertEqual(pending.status, 200)
-        guard let digits = await site.status().digits else { return XCTFail("Missing pending owner") }
+        func startOwner(_ authority: ConsoleAuthority) async throws -> ConsoleRequest {
+            let token = try await authority.invite()
+            let options = await authority.handle(try request("/enrol", ["invitation": token]))
+            return try answer(options, create: true, flags: 0x45)
+        }
+
+        // Only a migration to a new hostname still needs the old owner's approval.
+        let trial = ConsoleAuthority(account: account, actions: testActions, save: { _ in }, addressTrial: true)
+        let moved = await trial.handle(try await startOwner(trial))
+        let routeDigits = try XCTUnwrap(JSONDecoder().decode([String: String].self, from: moved.body)["digits"])
+        let trialStatus = await trial.status()
+        XCTAssertEqual(trialStatus.count, 0)
+        try await trial.approveRoute(routeDigits)
+        let approvedRoute = await trial.status()
+        XCTAssertEqual(approvedRoute.count, 1)
+
+        let failedStore = ConsoleAuthority(account: account, actions: testActions, save: { _ in throw ConsoleError.denied })
+        let failedWrite = await failedStore.handle(try await startOwner(failedStore))
+        XCTAssertEqual(failedWrite.status, 401)
+        let failedStatus = await failedStore.status()
+        XCTAssertFalse(failedStatus.accepting)
+        XCTAssertEqual(failedStatus.count, 0)
+
+        let interrupted = try await startOwner(site)
+        await site.cancel()
+        let rejected = await site.handle(interrupted)
+        XCTAssertEqual(rejected.status, 401)
+        let late = try await site.invite()
+        clock.withLock { $0 += 599 }
+        let delayed = await site.handle(try request("/enrol", ["invitation": late]))
+        XCTAssertEqual(delayed.status, 200)
+        clock.withLock { $0 += 1 }
+        let tooLate = await site.handle(try answer(delayed, create: true, flags: 0x45))
+        XCTAssertEqual(tooLate.status, 401)
+
+        let register = try await startOwner(site)
+        let registered = await site.handle(register)
+        XCTAssertEqual(registered.status, 200)
+        XCTAssertEqual(registered.body, Data("{}".utf8))
+        let ownerStatus = await site.status()
+        XCTAssertEqual(ownerStatus.count, 1)
+        XCTAssertNil(ownerStatus.routeDigits)
+        let duplicateFinish = await site.handle(register)
+        XCTAssertEqual(duplicateFinish.status, 401)
         let early = await site.handle(try request("/view"))
         XCTAssertEqual(early.status, 401)
-        try await site.approve(digits)
         let login = try request("/login")
         for attempt in 0..<5 {
             let begin = await site.handle(login)
@@ -382,10 +462,11 @@ final class ManagementTests: XCTestCase {
         let lastBlocked = await site.handle(revoke)
         XCTAssertEqual(lastBlocked.status, 400)
         // Two distinct discoverable credentials with overlapping sessions.
-        let restricted = try await perform("adminInvite", ["name": "Sam"])
+        let restricted = try await perform("adminInvite", [:])
         XCTAssertNotEqual(restricted.status, 200)
         await site.setFullManagement(true)
-        let old = try await perform("adminInvite", ["name": "Cancelled"])
+        let old = try await perform("adminInvite", [:])
+        await checkInvitation(true, on: site)
         let oldToken = try XCTUnwrap(
             JSONDecoder().decode([String: String].self, from: old.body)["secret"])
         let cancelledOptions = await site.handle(try request("/enrol", ["invitation": oldToken]))
@@ -394,34 +475,67 @@ final class ManagementTests: XCTestCase {
         let cancelled = await site.handle(
             try answer(cancelledOptions, create: true, flags: 0x45, backup: true))
         XCTAssertEqual(cancelled.status, 401)
-        let unused = try await perform("adminInvite", ["name": "Expired"])
+        let unused = try await perform("adminInvite", [:])
         let expiredToken = try XCTUnwrap(
             JSONDecoder().decode([String: String].self, from: unused.body)["secret"])
-        clock.withLock { $0 += 301 }
+        clock.withLock { $0 += 599 }
+        await checkInvitation(true, on: site)
+        clock.withLock { $0 += 1 }
+        await checkInvitation(false, on: site)
         let timedOut = await site.handle(try request("/enrol", ["invitation": expiredToken]))
         XCTAssertEqual(timedOut.status, 401)
-        let offered = try await perform("adminInvite", ["name": "Sam"])
+        let expiring = try await perform("adminInvite", [:])
+        let expiringToken = try XCTUnwrap(JSONDecoder().decode([String: String].self, from: expiring.body)["secret"])
+        clock.withLock { $0 += 599 }
+        let beforeDeadline = await site.handle(try request("/enrol", ["invitation": expiringToken]))
+        XCTAssertEqual(beforeDeadline.status, 200)
+        clock.withLock { $0 += 1 }
+        let afterDeadline = await site.handle(try answer(beforeDeadline, create: true, flags: 0x45, backup: true))
+        XCTAssertEqual(afterDeadline.status, 401)
+
+        let revocable = try await perform("adminInvite", [:])
+        let revocableToken = try XCTUnwrap(JSONDecoder().decode([String: String].self, from: revocable.body)["secret"])
+        let claimed = await site.handle(try request("/enrol", ["invitation": revocableToken]))
+        let pendingInvite = await site.inviteAdmin
+        let revokedInvite = try await perform("adminCancel", [:], target: try XCTUnwrap(pendingInvite?.admin.id))
+        XCTAssertEqual(revokedInvite.status, 200)
+        let cancelledFinish = await site.handle(try answer(claimed, create: true, flags: 0x45, backup: true))
+        XCTAssertEqual(cancelledFinish.status, 401)
+        let browserName = try await perform("adminInvite", ["name": "Sam"])
+        XCTAssertEqual(browserName.status, 400)
+        let offered = try await perform("adminInvite", [:])
         let invitation = try XCTUnwrap(
             JSONDecoder().decode([String: String].self, from: offered.body)["secret"])
         let registration = try request("/enrol", ["invitation": invitation])
         let options = await site.handle(registration)
+        await checkInvitation(false, on: site)
         let reused = await site.handle(registration)
         XCTAssertEqual(reused.status, 401)
-        let approval = await site.handle(try answer(options, create: true, flags: 0x45, backup: true))
-        let code = try XCTUnwrap(
-            JSONDecoder().decode([String: String].self, from: approval.body)["digits"])
         let proposed = await site.inviteAdmin
         let sam = try XCTUnwrap(proposed?.admin)
         XCTAssertNotEqual(sam.handle, account.handle)
-        let wrong = try await perform("adminApprove", [:], target: sam.id, revision: "000000")
-        XCTAssertNotEqual(wrong.status, 200)
-        let approved = try await perform("adminApprove", [:], target: sam.id, revision: code)
-        XCTAssertEqual(approved.status, 200)
-        let duplicateName = try await perform("adminInvite", ["name": "SAM"])
-        XCTAssertEqual(duplicateName.status, 400)
+        let adminFinish = try answer(options, create: true, flags: 0x45, backup: true)
+        let added = await site.handle(adminFinish)
+        XCTAssertEqual(added.status, 200)
+        XCTAssertEqual(added.body, Data("{}".utf8))
+        let pendingAfterFinish = await site.inviteAdmin
+        XCTAssertNil(pendingAfterFinish)
+        let repeated = await site.handle(adminFinish)
+        XCTAssertEqual(repeated.status, 401)
+        try await site.renameMember("owner", to: "John")
+        try await site.renameMember(sam.id, to: "Sam")
+        for rejected in ["john", "OWNER", "", "<script>"] {
+            do {
+                try await site.renameMember(sam.id, to: rejected)
+                XCTFail("Invalid name accepted")
+            } catch let error as ConsoleError { XCTAssertEqual(error.status, 400) }
+        }
         let persisted = await site.account
         let loaded = try ConsoleAccount.load(JSONEncoder().encode(persisted), host: host)
         XCTAssertEqual(loaded.admins?.first?.name, "Sam")
+        XCTAssertEqual(loaded.name(for: "owner"), "John")
+        XCTAssertEqual(loaded.handle(for: sam.id), sam.handle)
+        XCTAssertEqual(loaded.handle(for: "owner"), account.handle)
         let spoof = await site.handle(try answer(await site.handle(login), backup: true))
         XCTAssertEqual(spoof.status, 401)
         let signedIn = await site.handle(
@@ -435,10 +549,11 @@ final class ManagementTests: XCTestCase {
         let identity = await site.identity(samID)
         XCTAssertFalse(identity.isOwner)
         XCTAssertEqual(identity.name, "Sam")
+        XCTAssertEqual(identity.ownerName, "John")
         XCTAssertEqual(identity.keys.count, 1)
         XCTAssertEqual(identity.sessions.count, 1)
         XCTAssertTrue(identity.audit.contains { $0.contains("Sam signed in") })
-        XCTAssertFalse(identity.audit.contains { $0.contains(invitation) || $0.contains(code) })
+        XCTAssertFalse(identity.audit.contains { $0.contains(invitation) || $0.contains(revocableToken) })
         var samCommand = try request("/command", cookie: samCookie, csrf: samCSRF)
         for denied in ["trialRoute", "adminInvite", "adminRemove"] {
             samCommand.body = try JSONEncoder().encode(
@@ -615,13 +730,13 @@ extension ManagementTests {
             })
         let site = ConsoleAuthority(
             account: .init(host: "localhost"), actions: actions, save: { _ in }, localTestPort: port)
+        await site.setFullManagement(true)
         route.withLock { $0 = site }
         let code = try await site.invite()
         try Data("\(port)\n\(code)".utf8).write(
             to: folder.appendingPathComponent("ready"), options: .atomic)
         for tick in 0..<900 {
-            // Keep the two sample candidates reporting while an operator
-            // compares digits or pauses between steps of the rehearsal.
+            // Keep the two sample candidates reporting during the rehearsal.
             if tick.isMultiple(of: 40), running.withLock({ $0 }) {
                 _ = await store.reportCandidate(
                     cluster: "bot", node: "one", instance: instance, ready: true)
@@ -630,14 +745,6 @@ extension ManagementTests {
             }
             await model.supplyConsoleSample(
                 store: store, service: service, snapshot: sample, nodes: nodes, reports: [ready])
-            if let digits = await site.status().digits,
-                let text = try? String(
-                    contentsOf: folder.appendingPathComponent("approve"), encoding: .utf8),
-                digits == text
-            {
-                try await site.approve(digits)
-                try Data().write(to: folder.appendingPathComponent("approved"))
-            }
             if FileManager.default.fileExists(atPath: folder.appendingPathComponent("done").path) {
                 let stopped = await store.apply(.renew, request: request, paired: true)
                 XCTAssertEqual(stopped.status, 403)
@@ -687,7 +794,11 @@ extension ManagementTests {
         admin.name = "Sam"
         admin.isOwner = false
         let remote = model.renderConsole("Remote Access", service.id, admin)
-        XCTAssertTrue(remote.contains("Administrators"))
+        XCTAssertTrue(remote.contains("data-page='Users'"))
+        let usersHTML = model.renderConsole("Users", service.id, admin)
+        XCTAssertTrue(usersHTML.contains("People with access"))
+        XCTAssertFalse(usersHTML.contains("data-action='adminInvite'"))
+        XCTAssertFalse(usersHTML.contains("data-action='adminRemove'"))
         XCTAssertFalse(remote.contains("data-action='adminInvite'"))
         XCTAssertFalse(remote.contains("data-action='trialRoute'"))
         admin.audit = ["WebUI · Sam · start · target " + ConsoleAudit.reference(service.id)]
@@ -726,6 +837,126 @@ extension ManagementTests {
 }
 
 extension ManagementTests {
+    @MainActor
+    func testUsersPageControlsAndNavigation() {
+        let model = WitnessAppModel(preview: true)
+        var user = ConsoleIdentity(keys: [], sessions: [], audit: [], origin: "https://" + host)
+        user.ownerName = "John"
+        user.people = [.init(id: "sample", name: "Max", online: 1)]
+        func render() -> String { model.renderConsole("Users", "", user) }
+        XCTAssertFalse(render().contains("data-action='adminInvite'"))
+        model.console.permitFixtureService("example", full: true)
+        let page = render()
+        for label in ["John", "Max", "Invite User", "adminEnd", "adminRemove", "10 minutes"] {
+            XCTAssertTrue(page.contains(label), label)
+        }
+        XCTAssertTrue(ConsolePage.nav("Users").contains("class='selected' data-page='Users'"))
+        XCTAssertTrue(ConsolePage.nav("Users", bottom: true).contains("class='selected' data-page='More'"))
+        XCTAssertTrue(model.renderConsole("More", "", user).contains("data-page='Users'"))
+        user.pending = ("sample-invite", "Admin 1", false, 375)
+        XCTAssertTrue(render().contains("6:15 left"))
+        XCTAssertTrue(render().contains("data-action='adminCancel'"))
+        XCTAssertFalse(render().contains("data-action='adminInvite'"))
+        user.pending = nil
+        user.isOwner = false
+        for action in ["adminInvite", "adminRemove", "adminEnd", "adminCancel"] {
+            XCTAssertFalse(render().contains("data-action='" + action + "'"))
+        }
+    }
+
+    func testWebUIAddressSelectionKeepsTheClientHostSeparate() {
+        let zones = [
+            CloudflareDomain(id: "1", name: "example.org"),
+            CloudflareDomain(id: "2", name: "example.net"),
+            CloudflareDomain(id: "3", name: "team.example.net"),
+        ]
+        var draft = ConsoleAddressDraft()
+        XCTAssertNil(draft.hostname)
+        draft.select(zones, saved: "", client: "client.team.example.net")
+        XCTAssertEqual(draft.hostname, "manage.team.example.net")
+        draft.select(zones, saved: "my.console.example.net", client: "client.team.example.net")
+        XCTAssertEqual(draft.domain, "example.net")
+        XCTAssertEqual(draft.subdomain, "my.console")
+        XCTAssertEqual(draft.hostname, "my.console.example.net")
+        draft.subdomain = "bad name"
+        XCTAssertNil(draft.hostname)
+        draft.manual = true
+        draft.name = "https://Management.Example.org/"
+        draft.select(zones, saved: "management.example.org", client: "")
+        XCTAssertFalse(draft.manual)
+        XCTAssertEqual(draft.hostname, "management.example.org")
+    }
+
+    @MainActor
+    func testEnabledWebUIResumesWithoutReopeningEnrolment() async throws {
+        let id = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: id))
+        defer { prefs.removePersistentDomain(forName: id) }
+        let records = Mutex<[String: String]>([:])
+        let storage = ConsoleStorage(
+            preferences: prefs, folder: FileManager.default.temporaryDirectory.appendingPathComponent(id),
+            read: { key in records.withLock { $0[key] } },
+            save: { text, key in records.withLock { $0[key] = text } },
+            delete: { key in records.withLock { $0[key] = nil } })
+        let model = WitnessAppModel(preview: true)
+        var configuration = model.configuration
+        configuration.publicEndpoint = "https://guard.ruruapp.dev"
+        model.publishConfiguration(configuration)
+        XCTAssertTrue(model.console.validHostname(host))
+        XCTAssertFalse(model.console.enabled)
+        let port = Int.random(in: 54000...58000)
+        let first = ConsoleHost(storage: storage)
+        first.attach(model)
+        await Task.yield()
+        XCTAssertFalse(first.validAddress("guard.ruruapp.dev", port: port))
+        XCTAssertFalse(first.validAddress(host, port: model.configuration.port))
+        _ = await first.command(["enable", host, String(port)])
+        XCTAssertFalse(first.invitation.isEmpty)
+        await first.shutdown()
+
+        func relaunch() async throws -> ConsoleHost {
+            let host = ConsoleHost(storage: storage)
+            host.attach(model)
+            for _ in 0..<150 {
+                if host.state != "Disabled" && host.state != "Starting" { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(host.invitation.isEmpty)
+            return host
+        }
+        let incomplete = try await relaunch()
+        XCTAssertEqual(incomplete.state, "Listening")
+        XCTAssertEqual(incomplete.count, 0)
+        XCTAssertEqual(incomplete.setupTitle, "Continue Setup…")
+        _ = await incomplete.command(["approve", "000000"])
+        XCTAssertNotNil(incomplete.commandError)
+        XCTAssertEqual(incomplete.state, "Listening")
+        _ = await incomplete.command(["invite"])
+        XCTAssertNil(incomplete.commandError)
+        XCTAssertFalse(incomplete.invitation.isEmpty)
+        await incomplete.shutdown()
+
+        let key = "management.v1." + host
+        var account = ConsoleAccount(host: host)
+        account.keys = [.init(name: "Original", raw: .entropy(), publicKey: .entropy(), counter: 0)]
+        try storage.store(JSONEncoder().encode(account), key: key)
+        let enrolled = try await relaunch()
+        XCTAssertEqual(enrolled.state, "Listening")
+        XCTAssertEqual(enrolled.count, 1)
+        try await enrolled.renameMember("owner", to: "John")
+        await enrolled.shutdown()
+        let renamed = try await relaunch()
+        XCTAssertEqual(renamed.ownerName, "John")
+        XCTAssertEqual(renamed.count, 1)
+        await renamed.shutdown()
+
+        try storage.delete(key)
+        let missing = try await relaunch()
+        XCTAssertFalse(missing.enabled)
+        XCTAssertTrue(missing.state.contains("Passkey store missing"))
+        await missing.shutdown()
+    }
+
     @MainActor
     func testHostRecoveryAndLocalControl() async throws {
         let id = UUID().uuidString

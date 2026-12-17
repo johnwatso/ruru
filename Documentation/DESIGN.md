@@ -86,6 +86,12 @@ the owl wordmark. The [WebUI](REMOTE_ACCESS.md) is off by default.
   HTTPS or local testing. Add a service offers SwiftBot invitations and
   Other App. Check protection uses the actual service status. Resume from
   Overview at the first missing requirement.
+- WebUI setup opens a sheet from Remote Access or Settings. Follow SwiftBot's
+  fixed progress column and action bar with a scrolling current step for
+  Web address, Connection and Owner passkey. Keep the invitation behind
+  Copy invitation. Guide the user directly from registration to sign-in.
+  Users lists people, pending invitations and owner controls in the browser.
+  Use More → Users on mobile. Display names are edited on the Mac.
 - Cloudflare setup (assistant and Remote Access) is token → choose one of the
   token's domains → subdomain (default "ruru") with a live address preview →
   Connect, showing a step checklist, then "Reachable from the internet".

@@ -33,7 +33,7 @@ extension ConsoleAccount {
     struct Admin: Codable, Sendable {
         var id = UUID().uuidString
         var handle = Data.entropy()
-        let name: String
+        var name: String
 
         static func valid(_ name: String) -> Bool {
             (1...40).contains(name.count) && name.utf8.count <= 100
@@ -49,7 +49,7 @@ extension ConsoleAccount {
     }
 
     func name(for member: String) -> String {
-        member == "owner" ? "Owner" : admins?.first { $0.id == member }?.name ?? "Unknown"
+        member == "owner" ? ownerName ?? "Owner" : admins?.first { $0.id == member }?.name ?? "Unknown"
     }
 }
 
@@ -58,7 +58,6 @@ extension ConsoleAuthority {
         let admin: ConsoleAccount.Admin
         var token: String?
         var until: Duration
-        var approval: (key: ConsoleAccount.Key, digits: String)?
     }
 
     func setFullManagement(_ allowed: Bool) {
@@ -80,6 +79,31 @@ extension ConsoleAuthority {
         }
     }
 
+    /// Only the Mac can label an account. WebAuthn handles and roles stay bound to the member ID.
+    func renameMember(_ id: String, to input: String) throws {
+        sweep()
+        guard enabled, !account.keys.isEmpty, account.handle(for: id) != nil else {
+            throw ConsoleError.conflict
+        }
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name == account.name(for: id) { return }
+        let others = (account.admins ?? []).filter { $0.id != id }.map(\.name)
+        guard ConsoleAccount.Admin.valid(name),
+            !others.contains(where: { $0.lowercased() == name.lowercased() }),
+            id == "owner" || account.name(for: "owner").lowercased() != name.lowercased(),
+            inviteAdmin?.admin.name.lowercased() != name.lowercased()
+        else { throw ConsoleError("Choose a unique name of up to 40 characters. Owner is reserved.") }
+        var draft = account
+        if id == "owner" {
+            draft.ownerName = name
+        } else if let index = draft.admins?.firstIndex(where: { $0.id == id }) {
+            draft.admins?[index].name = name
+        }
+        let previous = account.name(for: id)
+        try commit(draft)
+        record("Ruru Mac · Renamed \(previous) to \(name)")
+    }
+
     func endSessions(_ id: String) {
         let stale = Set(sessions.keys.filter { member($0) == id })
         sessions = sessions.filter { !stale.contains($0.key) }
@@ -97,31 +121,23 @@ extension ConsoleAuthority {
         guard enabled, member(session) == "owner" else { throw ConsoleError.denied }
         switch c.action {
         case "adminInvite":
-            let name = c["name"].trimmingCharacters(in: .whitespacesAndNewlines)
             let admins = account.admins ?? []
             guard fullManagement, inviteAdmin == nil, admins.count < 7 else {
                 throw ConsoleError.conflict
             }
-            guard ConsoleAccount.Admin.valid(name),
-                !admins.contains(where: { $0.name.lowercased() == name.lowercased() })
-            else { throw ConsoleError("Use a distinct name of up to 40 letters or numbers.") }
+            guard c.fields.isEmpty else { throw ConsoleError("Set display names on the Ruru Mac.") }
+            let used = Set(([account.name(for: "owner")] + admins.map(\.name)).map { $0.lowercased() })
+            guard let name = (1...8).map({ "Admin \($0)" }).first(where: { !used.contains($0.lowercased()) })
+            else { throw ConsoleError.conflict }
             let token = Data.entropy().web64
-            inviteAdmin = Invitation(admin: .init(name: name), token: token, until: now() + .seconds(300))
+            inviteAdmin = Invitation(admin: .init(name: name), token: token, until: now() + Self.invitationLifetime)
             return .json([
-                "message": "Give this invitation privately to \(name). It expires in five minutes.",
+                "message": "Single-use admin invitation · expires in 10 minutes",
                 "secret": token,
             ])
-        case "adminApprove", "adminCancel":
+        case "adminCancel":
             guard let inviteAdmin, inviteAdmin.admin.id == c.target else { throw ConsoleError.conflict }
-            if c.action == "adminApprove" {
-                guard fullManagement, let approval = inviteAdmin.approval, approval.digits == c.revision,
-                    !account.keys.contains(where: { $0.raw == approval.key.raw })
-                else { throw ConsoleError.conflict }
-                var draft = account
-                draft.admins = (account.admins ?? []) + [inviteAdmin.admin]
-                draft.keys.append(approval.key)
-                try commit(draft)
-            }
+            flows = flows.filter { $0.value.purpose != .administrator(inviteAdmin.admin.id) }
             self.inviteAdmin = nil
         case "adminRemove", "adminEnd":
             guard account.admins?.contains(where: { $0.id == c.target }) == true else {

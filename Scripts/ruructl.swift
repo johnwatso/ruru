@@ -8,10 +8,10 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 guard let command = args.first,
-    ["scope", "status", "enable", "invite", "approve", "cancel", "reset", "disable"].contains(command)
+    ["scope", "status", "enable", "invite", "cancel", "reset", "disable"].contains(command)
 else {
     fail(
-        "Use status, scope read|service CLUSTER|monitoring|full, enable HOST PORT, invite, approve DIGITS, cancel, reset HOST PORT or disable."
+        "Use status, scope read|service CLUSTER|monitoring|full, enable HOST PORT, invite, cancel, reset HOST PORT or disable."
     )
 }
 if command == "reset" {
