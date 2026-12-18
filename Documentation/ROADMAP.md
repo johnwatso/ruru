@@ -22,10 +22,12 @@ No new transport, scheduler or distributed processing has been tested.
 
 ## 2026-12-18 — Stable 0.4.1 (2026121816)
 
+- **Release gate failed after publication.** The [full fault campaign](Audit/2026-12/chaos-0.4.1/SUMMARY.md) passed 40 of 41 tests. In 26a a suspended worker's simulated action landed 5.336 seconds after its deadline and a receiver checking only the term accepted it. No ownership overlap or term reuse was observed. The release remains available pending review. Verify in-flight work across suspension before deployment.
+
 - Prepared a universal macOS 15 build of the management, monitoring and recovery changes below. The app version avoids the existing SwiftPM 0.4.0 tag. ShipHook owns the stable archive, signing, notarisation and appcast.
 - The release snapshot passed 411 WitnessKit tests, 25 RuruClient tests and four lease example tests. The full fault suite was still running when ShipHook published the build. Separate physical hosts, a live Discord cutover and an installed Sparkle upgrade remain unverified for this build.
 - ShipHook published [v0.4.1](https://github.com/johnwatso/ruru/releases/tag/v0.4.1) from `ba7cd40`. Verified the live Sparkle signature and length, x86_64 and arm64 slices, Developer ID signature, Gatekeeper acceptance and stapled ticket on the downloaded archive. Updated website downloads from 0.2.0.
-- GitHub CI rejected three concurrent requests in the admission test harness on its Swift compiler. A test-only helper now captures a prepared URL request and session explicitly. The tagged application is unchanged.
+- After tagging, fixed Swift compiler compatibility on macOS 15 CI by making admission test captures explicit and simplifying service console revision and freshness expressions. [CI on `dab24d6`](https://github.com/johnwatso/ruru/actions/runs/50219893968) passed tests, universal Release and bundle validation. The tagged application is unchanged.
 
 ## 2026-12-18 — Application-confirmed recovery
 

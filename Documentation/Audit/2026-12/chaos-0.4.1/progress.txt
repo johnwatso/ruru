@@ -1,0 +1,13 @@
+Commit: ba7cd40
+Host: Apple M1 27.2.1
+START ChaosScenarioTests 16:23:31
+END ChaosScenarioTests 16:49:24 exit=0 passed=23 failed=0
+START ChaosStorageTests 16:49:24
+END ChaosStorageTests 16:56:26 exit=0 passed=3 failed=0
+START ChaosLoadTests 16:56:26
+END ChaosLoadTests 17:07:57 exit=0 passed=10 failed=0
+START ChaosRandomizedTests 17:07:57
+END ChaosRandomizedTests 17:20:19 exit=65 passed=2 failed=1
+    -[ChaosTests.ChaosRandomizedTests test26aRandomized10sWithSuspendAndAuthorityFaults] : XCTAssertEqual failed: ("1") is not equal to ("0") - term-only receiver accepted expired work
+START AuthorityCampaign 17:20:19
+END AuthorityCampaign 17:20:45 exit=0 passed=2 failed=0
