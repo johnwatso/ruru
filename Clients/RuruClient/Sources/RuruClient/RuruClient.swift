@@ -459,6 +459,22 @@ public actor RuruLeaseClient {
         }
     }
 
+    /// After discovering applicationConfirmation v1, call from the active worker
+    /// once it verifies its own workload for this grant. Never await this in the
+    /// maintain callback. An acknowledgement neither extends nor proves ownership.
+    public func confirmApplicationReady(for lease: RuruLease) async throws {
+        guard lease.isSessionBound, lease.isValid, lease.ownerNodeID == configuration.nodeID,
+              let id = lease.leaseID, id == activeLeaseID, lease.term == highestTerm else {
+            throw RuruError.invalidRequest
+        }
+        let data = try await send("/v1/operational-status/application-ready",
+                                  body: request(term: lease.term, leaseID: id))
+        struct Reply: Decodable { let version: Int; let accepted: Bool }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.version == 1, reply.accepted else {
+            throw RuruError.server(status: 200, code: "invalid_response")
+        }
+    }
+
     /// Keeps ownership for as long as the calling task runs, reporting each
     /// change to `onChange`. Renews at a third of the lease and bounds renewal
     /// waits by the local deadline, reporting loss when permission expires. Cancelling the

@@ -298,6 +298,44 @@ final class RuruClientTransportAndSessionTests: XCTestCase {
         XCTAssertEqual(next["instanceID"] as? String, instance)
     }
 
+    func testConfirmationUsesCurrentSessionAndRequiresAnAcceptedV1Reply() async throws {
+        let client = client()
+        StubProtocol.replies = [
+            (200, #"{"ownerNodeID":"home","term":7,"expiresInSeconds":30,"leaseSessions":true}"#),
+            (200, #"{"version":1,"accepted":false}"#),
+            (200, #"{"version":2,"accepted":true}"#),
+            (200, #"{"version":1,"accepted":true}"#),
+            (200, #"{"released":true}"#)
+        ]
+        let lease = try await client.acquire()
+        for _ in 0..<2 {
+            do { try await client.confirmApplicationReady(for: lease); XCTFail("Invalid acknowledgement") }
+            catch { XCTAssertEqual(error as? RuruError, .server(status: 200, code: "invalid_response")) }
+        }
+        try await client.confirmApplicationReady(for: lease)
+        let request = try XCTUnwrap(StubProtocol.requests.last)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/v1/operational-status/application-ready")
+        let grant = try body(0), report = try body(3)
+        XCTAssertEqual(report["term"] as? Int, 7)
+        for field in ["clusterID", "nodeID", "instanceID", "leaseID"] {
+            XCTAssertEqual(report[field] as? String, try XCTUnwrap(grant[field] as? String))
+        }
+        try await client.release(lease)
+        do { try await client.confirmApplicationReady(for: lease); XCTFail("Confirmed a released grant") }
+        catch { XCTAssertEqual(error as? RuruError, .invalidRequest) }
+        XCTAssertEqual(StubProtocol.requests.count, 5)
+    }
+
+    func testUnboundGrantCannotReportApplicationConfirmation() async throws {
+        let client = client()
+        StubProtocol.replies = [(200, #"{"ownerNodeID":"home","term":3,"expiresInSeconds":30}"#)]
+        let lease = try await client.acquire()
+        do { try await client.confirmApplicationReady(for: lease); XCTFail("Confirmed an unbound grant") }
+        catch { XCTAssertEqual(error as? RuruError, .invalidRequest) }
+        XCTAssertEqual(StubProtocol.requests.count, 1)
+    }
+
     func testADefiniteRefusalRetiresThePendingSecret() async throws {
         let client = client()
         StubProtocol.replies = [(409, #"{"error":"ownership_held"}"#),

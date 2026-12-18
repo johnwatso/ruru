@@ -8,22 +8,22 @@ Ruru-app dependency.
 
 ## Add the package
 
-After the first RuruClient release tag is published, add Ruru's repository as
-a package dependency, then add the `RuruClient` library product to the target
-that performs guarded work:
+Add the repository as a package dependency and link the RuruClient product
+to the target that performs guarded work. Version 0.4.0 adds optional
+application confirmation.
 
 ```swift
-.package(url: "https://github.com/johnwatso/ruru.git", from: "0.2.0")
+.package(url: "https://github.com/johnwatso/ruru.git", exact: "0.4.0")
 ```
 
-Until that tag exists, or for local development as an external consumer, use
+For local development as an external consumer, use
 the Ruru repository root as the package path. Ruru's own Xcode project uses a
 small nested manifest in this directory to avoid resolving the project as its
 own package; external consumers must use the root manifest.
 
-## Pair and report presence without becoming an owner (unreleased)
+## Pair and report presence without becoming an owner
 
-Use the development checkout for these additions. This example accepts a
+This example accepts a
 join code. Supply the verification callback from the host UI and put the
 returned configuration in Keychain. Reporting a standby does not start it.
 
@@ -156,6 +156,24 @@ if (try await client.describe()).supports("operationalStatus") {
     ])
 }
 ```
+
+## Confirming application recovery
+
+A paired active worker can acknowledge the first successful workload check for
+each session-bound grant. Discover support during setup and keep using the
+same client instance. After a successful check for the current term, call
+
+```swift
+if capabilities.supports("applicationConfirmation"), lease.isSessionBound, lease.isValid {
+    try await client.confirmApplicationReady(for: lease)
+}
+```
+
+Here `capabilities` is the result of `try await client.describe()`. Keep this
+out of the `maintain` callback. Handle reporting errors independently from
+your worker lifecycle. Retry only for the same valid term. Continue checking
+your local deadline on every side effect. The authority records a historical
+observation. It never prolongs a grant or starts a switch in response.
 
 ## Enhanced monitoring status
 
