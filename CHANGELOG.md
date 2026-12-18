@@ -1,11 +1,22 @@
 # Release notes
 
-## Unreleased
+## 0.4.1
 
+- Separates service health from failover protection in the Mac console and WebUI. Inspect readiness checks, standby eligibility, node details and lease evidence before a switch.
+- Adds a responsive operational dashboard, searchable activity, incident counts and individual monitor observations with timestamps and failure details.
+- Adds protection-loss and restoration alerts, incident reminders and scheduled monitor maintenance. Maintenance can silence monitor notifications while checks and failover continue.
+- Distinguishes lease acquisition from application-confirmed recovery. Compatible workers using RuruClient 0.4.0 or later can report a successful workload check. Existing failover policy is unchanged.
 - Guides WebUI setup through Cloudflare domain selection, the dedicated HTTPS route and owner passkey registration. Enabled listeners resume after an interrupted first setup.
 - Replaces selectable invitation text with a copy button and shows registration on the sign-in page only while an invitation is available.
 - Adds a Users page for invitations, sessions and access removal. The Mac manages display names.
 - Owner and admin invitations are single-use and expire after ten minutes. Anyone who obtains an unused invitation can register a passkey without a second approval. Share codes privately.
+
+### Upgrading
+
+Ruru (formerly SwiftMesh Witness) requires macOS 15 or later on Intel or Apple silicon.
+Schedule the authority restart and [back up DuckDB](Documentation/STORAGE.md) first.
+After application confirmations have been recorded, use a compatible version to restore backups.
+There is no automatic SQLite migration. Replace a legacy SQLite authority offline with a new cluster configuration.
 
 ## 0.3.0
 

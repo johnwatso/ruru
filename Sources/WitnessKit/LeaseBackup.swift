@@ -101,7 +101,7 @@ public struct LeaseSnapshot: Codable, Equatable, Sendable {
                   && WitnessNodeName.normalized($0.name) == $0.name }),
               participantEvents.allSatisfy({ $0.id > 0 && identifier($0.clusterID) && identifier($0.nodeID)
                   && WitnessNodeName.normalized($0.nodeName) == $0.nodeName
-                  && ["onBattery", "lowBattery", "powerRestored", "sessionEnding",
+                  && ["applicationReady", "onBattery", "lowBattery", "powerRestored", "sessionEnding",
                       "operationalReady", "operationalSynchronizing", "operationalOutdated",
                       "operationalDegraded", "operationalUnavailable",
                       "failoverProtectionImpaired", "failoverProtectionRestored"].contains($0.kind)

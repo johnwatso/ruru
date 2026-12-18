@@ -669,11 +669,51 @@ public actor LeaseStore {
         }
     }
 
+    // One entry per service in the existing bounded high-water catalogue. Only a fast
+    // path for duplicate acknowledgements. The journal survives authority restarts.
+    private var confirmedTerms: [String: Int64] = [:]
+
+    /// Diagnostic only. Validate and record in one actor turn without renewing,
+    /// selecting, consuming a candidate report or changing the service policy.
+    func recordApplicationReady(_ report: LeaseRequest) throws -> Bool {
+        let cluster = report.clusterID
+        guard report.hasValidSession,
+              let owner = relayOwner(cluster: cluster, node: report.nodeID, leaseID: report.leaseID),
+              owner.node == report.nodeID, owner.term == report.term,
+              highWater.clusters[cluster]?.session?.instance == report.instanceID else { return false }
+        if confirmedTerms[cluster] == report.term { return true }
+        let detail = ParticipantActivityRecord.confirmationDetail(report.term)
+        let recorded = try database.open { connection in
+            try database.query(connection, """
+                SELECT COUNT(*) FROM participant_events
+                WHERE cluster=? AND node=? AND kind='applicationReady' AND detail=?
+                """) {
+                try $0.bind(cluster, at: 1)
+                try $0.bind(report.nodeID, at: 2)
+                try $0.bind(detail, at: 3)
+            }.integer(0) > 0
+        }
+        if !recorded {
+            _ = try insertParticipantActivity(clusterID: cluster, nodeID: report.nodeID,
+                nodeName: WitnessNodeName.normalized(report.nodeName) ?? report.nodeID,
+                kind: "applicationReady", detail: detail, at: Foundation.Date())
+        }
+        confirmedTerms[cluster] = report.term
+        return true
+    }
+
     /// Persist a participant transition as informational history. This API
     /// enforces bounds even though the caller uses report-derived identifiers.
     public func recordParticipantActivity(clusterID: String, nodeID: String, nodeName: String,
                                           kind: String, detail: String, at date: Foundation.Date = Foundation.Date()) throws -> ParticipantActivityRecord {
-        let allowedKinds: Set<String> = ["onBattery", "lowBattery", "powerRestored", "sessionEnding",
+        guard kind != "applicationReady" else { throw WitnessError.invalidConfiguration }
+        return try insertParticipantActivity(clusterID: clusterID, nodeID: nodeID, nodeName: nodeName,
+                                             kind: kind, detail: detail, at: date)
+    }
+
+    private func insertParticipantActivity(clusterID: String, nodeID: String, nodeName: String,
+                                           kind: String, detail: String, at date: Foundation.Date) throws -> ParticipantActivityRecord {
+        let allowedKinds: Set<String> = ["applicationReady", "onBattery", "lowBattery", "powerRestored", "sessionEnding",
                                          "operationalReady", "operationalSynchronizing", "operationalOutdated",
                                          "operationalDegraded", "operationalUnavailable",
                                          "failoverProtectionImpaired", "failoverProtectionRestored"]

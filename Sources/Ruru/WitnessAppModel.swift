@@ -510,7 +510,22 @@ final class WitnessAppModel: ObservableObject {
     func transfer(_ cluster: String, to node: String, revision: Int64, operation: UUID = UUID()) async throws {
         guard !busy, !shuttingDown, let store, pairedNodes[cluster]?.contains(where: { $0.nodeID == node }) == true
         else { throw ServiceControlError.invalid }
+        let current = service(for: cluster)
+        let before = current.map { serviceScreen($0, summaryRevision: "") }
+        let started = ContinuousClock.now
+        let requested = Date()
         try await store.requestTransfer(cluster: cluster, to: node, revision: revision, operationID: operation)
+        if let current, let before {
+            for i in console.attempts.indices where console.attempts[i].cluster == cluster && console.attempts[i].outcome == nil {
+                console.attempts[i].outcome = "Superseded · outcome unconfirmed"
+            }
+            let target = consoleNode(node, current)
+            let prior = before.granted ? before.owner?.name ?? "Unknown" : "Unverified"
+            console.attempts.insert(.init(cluster: cluster, serviceID: current.id, destination: node, name: target.name,
+                                          origin: prior, priorTerm: before.granted ? Int64(before.term) : nil,
+                                          preferred: target.priority == 1, requested: requested, started: started), at: 0)
+            console.attempts = Array(console.attempts.prefix(64))
+        }
         console.moves[cluster] = (node, .now)
         console.recordLocal("Requested handover to " + ConsoleAudit.reference(node), target: service(for: cluster)?.id)
         serviceControls = await store.serviceControls()
@@ -569,6 +584,13 @@ final class WitnessAppModel: ObservableObject {
             if candidateStatus != candidates { candidateStatus = candidates }
             publishAuthoritySnapshot(try await store?.snapshot())
             consoleSample = .now
+            for i in console.attempts.indices where console.attempts[i].outcome == nil {
+                let cluster = console.attempts[i].cluster
+                let grant = lease(for: cluster)
+                if state == .running && !recovering(cluster) {
+                    console.attempts[i].observe(grant, now: .now)
+                }
+            }
             if let failure = await server?.failure() {
                 state = .failed
                 serviceStartedAt = nil
@@ -730,6 +752,12 @@ final class WitnessAppModel: ObservableObject {
 #if CONSOLE_TESTS
 extension WitnessAppModel {
     // Unit-test target only. No Keychain, startup, host control or real listeners.
+    func supplyConsolePreview(_ fixture: WitnessAppPreview, reports: [OperationalStatusObservation]) {
+        precondition(preview)
+        applyPreview(fixture)
+        operationalObservations = reports
+    }
+
     func supplyConsoleSample(store: LeaseStore, service: GuardedService, snapshot: WitnessSnapshot,
                               nodes: [WitnessNodeToken], reports: [OperationalStatusObservation]) async {
         precondition(preview)

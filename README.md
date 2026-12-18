@@ -25,7 +25,7 @@
 </p>
 
 > [!NOTE]
-> **The published release is 0.2.0.** `main` holds the **0.3.0 development build**, which is currently in pre-release validation. Managed handover, remote administration, UniFi site monitoring and the redesigned console are in testing. Review the [validation record](Documentation/Audit/2026-12/validation/README.md) before planning a cutover.
+> **[Download the latest stable release](https://github.com/johnwatso/ruru/releases/latest)** or read the [release notes](CHANGELOG.md). Use the [readiness inspector](Documentation/RESILIENCE.md) to check standby eligibility separately from service health.
 
 <!-- Both Overview images use isolated preview fixtures, not a live authority. -->
 <p align="center">
@@ -63,13 +63,13 @@ The opt-in [passkey-only console](Documentation/REMOTE_ACCESS.md) is disabled by
 
 Ruru requires **macOS 15.0 or later** and runs on an independent Mac that all participating servers can reach. It stays separate from your guarded apps and does not process their workloads.
 
-[GitHub Releases](https://github.com/johnwatso/ruru/releases/tag/v0.2.0) hosts the signed `0.2.0` archive. Read the [0.2.0 audit](Documentation/SECURITY_AND_FAILOVER_AUDIT.md) before using that version. To try the `0.3.0` features on `main`, [build from source](Documentation/DEVELOPMENT.md) and follow the [setup guide](Documentation/SETUP.md) and [operations guide](Documentation/OPERATIONS.md) with disposable data. Keep development builds separate from a live authority.
+Download the signed archive from [GitHub Releases](https://github.com/johnwatso/ruru/releases/latest). Review the [setup guide](Documentation/SETUP.md), [operations guide](Documentation/OPERATIONS.md) and [storage and upgrade notes](Documentation/STORAGE.md) before moving a live authority. Use disposable data for [development builds](Documentation/DEVELOPMENT.md).
 
 ## For app developers
 
 The repository's root SwiftPM manifest exposes **RuruClient**, Ruru's small, application-neutral Swift client for session-bound lease fencing, one-time-code pairing, capability discovery, participant presence, operational status reporting, managed service control and encrypted state relay, inbound heartbeats, and `/.well-known/ruru` monitoring status ([app status spec](Documentation/APP_STATUS.md)). Ruru itself remains a native Xcode app; consumers link only the `RuruClient` product. Read the [client package guide](Clients/RuruClient/README.md) and the [integration guide](Documentation/INTEGRATIONS.md) before adopting it.
 
-The package is available locally for development now. A versioned remote SwiftPM dependency will be supported when its first `RuruClient` release tag is published.
+Pin [RuruClient 0.4.0](https://github.com/johnwatso/ruru/tree/0.4.0/Clients/RuruClient) in SwiftPM for optional application confirmation. Check that the authority advertises `applicationConfirmation` v1 before reporting recovery.
 
 ## Why Ruru?
 

@@ -110,6 +110,49 @@ final class ChaosScenarioTests: ChaosBase {
         XCTAssertFalse(result.safetyHolds)
     }
 
+    func testApplicationConfirmedTakeover() async throws {
+        let nodes = ["primary", "standby"].map { NodeTokenSpec(nodeID: $0, token: UUID().uuidString) }
+        let run = try env("application-confirmed", services: [ServiceSpec(nodeTokens: nodes)])
+        defer {
+            let result = run.finish()
+            assertSafe(result)
+            XCTAssertTrue(result.authorityPossibleOverlaps.isEmpty)
+            XCTAssertEqual(result.effectsAfterDeadline, 0)
+            XCTAssertEqual(Set(result.grants.map(\.term)), [1, 2])
+            XCTAssertEqual(result.matchedGrants, result.grants.count)
+        }
+        func wait(_ instance: String, event: String, timeout: Int) async throws -> Int64 {
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            let log = run.logDir.appendingPathComponent("p-\(instance).jsonl")
+            while ContinuousClock.now < deadline {
+                if let line = ChaosEnv.readJSONL(log).first(where: { $0["ev"] as? String == event }),
+                   let time = line["t"] as? NSNumber { return time.int64Value }
+                await run.sleep(0.05)
+            }
+            throw RehearsalFailure.missingEvent(instance, event)
+        }
+        XCTAssertEqual(run.command("rehearsal")?["ok"] as? Bool, true)
+        let a = try run.startParticipant("primary", token: nodes[0].token, confirmWork: true)
+        _ = try await wait(a, event: "confirmed", timeout: 12)
+        let b = try run.startParticipant("standby", token: nodes[1].token, confirmWork: true)
+        _ = try await wait(b, event: "candidate", timeout: 8)
+        _ = try await wait(b, event: "standby", timeout: 8)
+        XCTAssertEqual(run.command("confirmations")?["confirmed"] as? [String], ["primary/1"])
+        let crash = ChaosTime.nowNs()
+        run.signal(a, SIGKILL)
+        let owner = try await wait(b, event: "owner", timeout: 45)
+        let confirmed = try await wait(b, event: "confirmed", timeout: 8)
+        let effects = ChaosEnv.readJSONL(URL(fileURLWithPath: run.effectsPath))
+        let first = try XCTUnwrap(effects.first { $0["inst"] as? String == b }?["land"] as? NSNumber)
+        XCTAssertTrue(crash < owner && owner <= first.int64Value && first.int64Value <= confirmed)
+        XCTAssertEqual(run.currentOwners(), [b])
+        XCTAssertEqual(run.command("confirmations")?["confirmed"] as? [String], ["primary/1", "standby/2"])
+        run.extra = ["crashToGrantSeconds": s(crash, owner), "crashToAcknowledgementSeconds": s(crash, confirmed)]
+        run.stopGracefully(b)
+    }
+
+    private enum RehearsalFailure: Error { case missingEvent(String, String) }
+
     func test00Smoke() async throws {
         let env = try env("00-smoke")
         let a = try env.startParticipant("A")

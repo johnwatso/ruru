@@ -153,11 +153,20 @@ swift Scripts/ruructl.swift scope full
 
 ## Operations
 
-- **Services** opens the current service. Use the name to select or add a
-  service. Invite SwiftBot for Create & Pair, or use Pair a Mac to join an
+The [browser console guide](WEB_UI_OPERATIONS.md) explains the health summary,
+grant and readiness labels, freshness limits and recent history. When browser
+controls are limited, the header shows the Mac's access setting. Select it
+to review permissions in Remote Access. Full management has no header badge.
+Choose System, Light or Dark on sign-in or in Settings.
+
+- **Services** opens a single service directly or lists the available services.
+  Select the service name to switch services or add another. Invite SwiftBot for Create & Pair, or use Pair a Mac to join an
   existing service. Review the proposed installation, transfer verification
   digits and scope before approval. New or rotated secrets appear once.
-- **Edit priority** manages eligible installations, maintenance, lease
+- **Recovery readiness** opens from each protection badge. Review standby
+  eligibility and the separate active application report. Recovery history
+  distinguishes manual requests and ownership from application recovery.
+- **Edit priority** manages eligible installations, failover exclusions, lease
   sessions, migration from shared access and resource sharing. Selection
   requires individual pairing, session leases and compatible reports.
   Automatic return is independent per service.
@@ -173,6 +182,10 @@ swift Scripts/ruructl.swift scope full
   from the Ruru Mac. UniFi presence uses the vendor API and cannot establish
   reachability of a private application at another site. Hostnames, custom
   paths, arbitrary ports and other local checks require native review.
+- **Plan maintenance** in Monitors mutes new notifications for one check
+  under Full management with a fresh passkey. Use UTC for scheduled starts.
+  Failover eligibility and lease state are unaffected. See the
+  [resilience guide](RESILIENCE.md) for limits and delivery timing.
 - **Incidents** acknowledges a problem without declaring recovery. **Activity**
   separates administrator commands, service events and alert history. Refresh after a
   lost response and inspect the actual state before retrying. A recorded

@@ -146,6 +146,17 @@ func handle(_ line: String) async {
         case "snapshot":
             try await authority.store!.makeSnapshotData().write(to: URL(fileURLWithPath: argument))
             ack(true)
+        case "rehearsal":
+            // Only the disposable two-node fixture uses managed selection.
+            _ = try await authority.store!.setControl(.init(priority: ["primary", "standby"]),
+                                                      for: "bot", operationID: UUID())
+            ack(true)
+        case "confirmations":
+            let snapshot = try await authority.store!.snapshot()
+            let terms = snapshot.participantActivity.compactMap { event in
+                event.confirmedTerm.map { event.nodeID + "/" + String($0) }
+            }
+            ack(true, ["confirmed": terms.sorted()])
         case "terms":
             let terms = try await authority.store!.checkpointedTerms()
             ack(true, ["terms": terms.mapValues { NSNumber(value: $0) }])

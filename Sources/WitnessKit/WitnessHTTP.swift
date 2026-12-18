@@ -310,6 +310,25 @@ struct WitnessRouter: Sendable {
             return await ownerLocation(request)
         }
         if request.path.hasPrefix("/v1/participants/") { return await participants.route(request) }
+        if request.method == "POST", request.path == "/v1/operational-status/application-ready" {
+            guard let identity = authorization.identity(for: request.headers["authorization"]) else {
+                return .error("unauthorized", status: 401)
+            }
+            guard let node = identity.nodeID, !identity.usedPrevious else {
+                return .error("current_node_credential_required", status: 403)
+            }
+            guard let report = try? JSONDecoder().decode(LeaseRequest.self, from: request.body),
+                  report.hasValidSession, report.term > 0 else { return .error("invalid_request", status: 400) }
+            guard identity.clusterID == report.clusterID, node == report.nodeID else {
+                return .error("forbidden_node", status: 403)
+            }
+            do {
+                guard try await store.recordApplicationReady(report) else {
+                    return .error("confirmation_unavailable", status: 409)
+                }
+                return LeaseReply(status: 200, body: Data(#"{"version":1,"accepted":true}"#.utf8))
+            } catch { return .error("authority_unavailable", status: 503) }
+        }
         if request.path.hasPrefix("/v1/operational-status/") { return await operationalStatus.route(request) }
         if request.path.hasPrefix("/v1/coordination/") { return await catalogue.route(request) }
         if request.method == "GET", request.path == "/health" || request.path.hasPrefix("/health?") {

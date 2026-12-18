@@ -435,3 +435,57 @@ final class AlertLatencyTests: XCTestCase {
         XCTAssertFalse(TriggerCatalogue.descriptor(for: .monitorSlow)!.thresholds.contains(.sourceDefault))
     }
 }
+
+extension AlertEngineTests {
+    func testMaintenanceOnlyMutesMatchingMonitorAndWaitsForFreshEvidence() throws {
+        var engine = core([rule()])
+        let window = MonitorWindow(monitor: site.id, start: base + 10, end: base + 310, reason: "Network work")
+        engine.maintenance[site.id] = window
+        XCTAssertFalse(window.active(at: base))
+        XCTAssertTrue(window.active(at: base + 10))
+        XCTAssertFalse(window.active(at: base + 310))
+        let results = engine.ingest(down(at: base + 10), now: base + 10)
+        XCTAssertTrue(notes(results).isEmpty)
+        XCTAssertEqual(entries(results).first?.suppressedReason, "planned maintenance")
+        XCTAssertEqual(engine.openIncidents.count, 1)
+        XCTAssertEqual(notes(engine.ingest(down(nas, at: base + 20), now: base + 20)).count, 1)
+        XCTAssertTrue(notes(engine.tick(now: base + 310)).isEmpty)
+        _ = engine.ingest(down(at: base + 315), now: base + 315)
+        XCTAssertEqual(notes(engine.tick(now: base + 316)).map(\.kind), [.opened])
+        XCTAssertTrue(notes(engine.tick(now: base + 317)).isEmpty)
+        XCTAssertEqual(notes(engine.ingest(up(at: base + 325), now: base + 325)).map(\.kind), [.recovered])
+    }
+
+    func testMaintenanceSuppressesRecoveriesAndRemindersWithoutClosingConditions() {
+        var engine = core([rule(repeat: 60)])
+        engine.maintenance[site.id] = MonitorWindow(monitor: site.id, start: base + 1, end: base + 180, reason: "Network work")
+        XCTAssertEqual(notes(engine.ingest(down(at: base), now: base)).count, 1)
+        XCTAssertTrue(notes(engine.tick(now: base + 61)).isEmpty)
+        XCTAssertEqual(engine.openIncidents.count, 1)
+        let closed = engine.ingest(up(at: base + 90), now: base + 90)
+        XCTAssertTrue(notes(closed).isEmpty)
+        XCTAssertEqual(entries(closed).first?.suppressedReason, "planned maintenance")
+        XCTAssertTrue(engine.openIncidents.isEmpty)
+        XCTAssertTrue(notes(engine.tick(now: base + 190)).isEmpty)
+    }
+
+    func testEscalationRequiresFreshEvidenceAndSurvivesRestartOnce() throws {
+        var warning = rule(severity: .warning)
+        warning.escalateSeconds = 90
+        var engine = core([warning])
+        _ = engine.ingest(down(at: base), now: base)
+        XCTAssertTrue(notes(engine.tick(now: base + 89)).isEmpty)
+        _ = engine.ingest(unknown(base + 90), now: base + 90)
+        XCTAssertTrue(notes(engine.tick(now: base + 91)).isEmpty)
+        _ = engine.ingest(down(at: base + 94), now: base + 94)
+        let escalation = notes(engine.tick(now: base + 95))
+        XCTAssertEqual(escalation.map(\.severity), [.critical])
+        XCTAssertEqual(escalation.map(\.kind), [.reminder])
+        let data = try JSONEncoder().encode(engine.openIncidents)
+        var restored = core([warning])
+        _ = restored.restore(incidents: try JSONDecoder().decode([AlertIncident].self, from: data), evidence: [], now: base + 96)
+        _ = restored.ingest(down(at: base + 200), now: base + 200)
+        XCTAssertTrue(notes(restored.tick(now: base + 201)).isEmpty)
+        XCTAssertEqual(notes(restored.ingest(up(at: base + 202), now: base + 202)).count, 1)
+    }
+}

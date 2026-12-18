@@ -241,7 +241,10 @@ final class FaultProxy: @unchecked Sendable {
         let line = String(decoding: request.prefix(200), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
         record["line"] = line
         let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-        let body = String(decoding: Sock.body(of: request), as: UTF8.self)
+        // Keep only the join keys used by ChaosAnalysis. Session secrets stay off disk.
+        let fields = (try? JSONSerialization.jsonObject(with: Sock.body(of: request))) as? [String: Any]
+        let keys = fields?.filter { ["clusterID", "nodeID", "term"].contains($0.key) } ?? [:]
+        let body = String(decoding: (try? JSONSerialization.data(withJSONObject: keys)) ?? Data(), as: UTF8.self)
         record["path"] = path
         record["reqBody"] = body
         record["tRead"] = ChaosTime.nowNs()

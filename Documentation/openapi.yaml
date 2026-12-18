@@ -12,6 +12,41 @@ servers:
 security:
   - bearer: []
 paths:
+  /v1/operational-status/application-ready:
+    post:
+      summary: Record active application readiness for one lease term
+      description: >
+        Discover applicationConfirmation v1. Requires the current individual node credential,
+        active lease term and matching session. This acknowledgement has no lease effect.
+        Retry only while the same worker holds the same valid grant.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/requestBodies/Lease/content/application~1json/schema"
+                - type: object
+                  required: [instanceID, leaseID]
+                  properties:
+                    term: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Confirmation recorded or previously accepted for this term
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, accepted]
+                properties:
+                  version: { type: integer, const: 1 }
+                  accepted: { type: boolean, const: true }
+        "400": { description: Invalid report or missing session fields }
+        "401": { description: Missing or invalid credential }
+        "403": { description: Requires current matching paired node and service }
+        "409": { description: Active session cannot be verified }
+        "429": { description: Diagnostic request budget exhausted }
+        "503": { description: History unavailable }
   /v1/participants/owner-location:
     get:
       summary: Look up the current owner's reported HTTPS origin

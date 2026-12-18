@@ -459,6 +459,7 @@ public struct AlertRule: Codable, Identifiable, Equatable, Sendable {
     public var severity: AlertSeverity?
     public var cooldownSeconds: Int
     public var repeatSeconds: Int?
+    public var escalateSeconds: Int?
     public var quietHours: QuietHours?
     /// Identifies a rule Ruru provisioned from a template; nil for user-created rules.
     public var templateID: String?
@@ -504,6 +505,9 @@ public struct AlertRule: Codable, Identifiable, Equatable, Sendable {
             return "Event triggers fire immediately."
         }
         guard Self.cooldownRange.contains(cooldownSeconds) else { return "Choose a cooldown up to 24 hours." }
+        if let escalateSeconds, descriptor.lifecycle != .condition || !Self.repeatRange.contains(escalateSeconds) {
+            return "Escalation requires a condition and a delay of 1 minute to 24 hours."
+        }
         if let repeatSeconds {
             guard descriptor.lifecycle == .condition, Self.repeatRange.contains(repeatSeconds) else {
                 return "Repeat reminders apply to conditions, every 1 minute to 24 hours."
@@ -526,7 +530,7 @@ public struct AlertRule: Codable, Identifiable, Equatable, Sendable {
         guard let descriptor else { return rule }
         rule.limit = descriptor.limit == nil ? nil : (rule.limit ?? descriptor.limit?.defaultValue)
         if descriptor.lifecycle == .event {
-            rule.threshold = .immediately; rule.notifyOnRecovery = false; rule.repeatSeconds = nil
+            rule.threshold = .immediately; rule.notifyOnRecovery = false; rule.repeatSeconds = nil; rule.escalateSeconds = nil
         } else if !descriptor.thresholds.contains(rule.threshold.kind) {
             rule.threshold = descriptor.defaultThreshold
         }
@@ -579,6 +583,8 @@ public struct AlertIncident: Codable, Identifiable, Equatable, Sendable {
     public var stateChangedAt: Date
     public var resolvedAt: Date?
     public var lastNotifiedAt: Date?
+    public var escalatedAt: Date?
+    var heldForMaintenance: Bool?
     public var notificationCount: Int
     public var flapCount: Int
     public var flapping: Bool

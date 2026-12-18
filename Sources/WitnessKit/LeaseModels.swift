@@ -112,6 +112,15 @@ public struct ParticipantActivityRecord: Identifiable, Sendable, Equatable {
     public let kind: String
     public let detail: String
 
+    // The existing bounded participant journal carries the term without a schema change.
+    static func confirmationDetail(_ term: Int64) -> String { "Lease term \(term)" }
+
+    public var confirmedTerm: Int64? {
+        guard kind == "applicationReady", let term = Int64(detail.dropFirst("Lease term ".count)),
+              term > 0, detail == Self.confirmationDetail(term) else { return nil }
+        return term
+    }
+
     public init(id: Int64, clusterID: String, nodeID: String, nodeName: String,
                 time: Date, kind: String, detail: String) {
         self.id = id; self.clusterID = clusterID; self.nodeID = nodeID

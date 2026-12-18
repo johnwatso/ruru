@@ -55,13 +55,50 @@ extension WitnessAppModel {
             return .init(
                 message: alertDeliveryError == nil
                     ? "Test sent." : "A destination failed. Check its settings.")
+        case "planWindow", "cancelWindow":
+            guard configuration.monitorTargets.contains(where: { $0.id == c.target }),
+                  c.revision == windowRevision(c.target, base: consoleRevision) else { throw ConsoleError.conflict }
+            let previous = alertSnapshot.maintenance[c.target]
+            if c.action == "cancelWindow" {
+                guard previous != nil else { throw ConsoleError.conflict }
+                try await setMonitorWindow(c.target, window: nil, expected: previous)
+                return .init(message: "Maintenance cancelled.")
+            }
+            guard previous == nil, let minutes = Int(c["minutes"]), [15, 30, 60, 240, 1440, 10080].contains(minutes),
+                  MonitorWindow.reasons.contains(c["reason"]) else { throw ConsoleError("Choose a valid duration and reason.") }
+            var start = Date()
+            if !c["start"].isEmpty {
+                let format = DateFormatter()
+                format.locale = Locale(identifier: "en_US_POSIX")
+                format.timeZone = TimeZone(secondsFromGMT: 0)
+                format.dateFormat = "yyyy-MM-dd'T'HH:mm"
+                guard let date = format.date(from: c["start"]), format.string(from: date) == c["start"],
+                      date > start, date <= start + 90 * 86400 else {
+                    throw ConsoleError("Choose a future UTC time within 90 days or leave the start blank.")
+                }
+                start = date
+            }
+            let window = MonitorWindow(monitor: c.target, start: start, end: start + Double(minutes * 60), reason: c["reason"])
+            try await setMonitorWindow(c.target, window: window, expected: nil)
+            return .init(message: "Monitor maintenance saved.")
         case "alert":
             guard c.revision == String(alertSnapshot.revision),
                 var item = alertSnapshot.rules.first(where: { $0.id.uuidString == c.target })
             else { throw ConsoleError.conflict }
             item.enabled = c["on"] == "on"
             item.notifyOnRecovery = c["recover"] == "on"
+            guard c["repeat"].isEmpty || Int(c["repeat"]) != nil else { throw ConsoleError("Choose a reminder interval in seconds.") }
             item.repeatSeconds = Int(c["repeat"])
+            if c.fields["escalate"] != nil {
+                guard c["escalate"].isEmpty || Int(c["escalate"]) != nil else { throw ConsoleError("Choose an escalation delay in seconds.") }
+                item.escalateSeconds = Int(c["escalate"])
+            }
+            if item.trigger == .protectionImpaired, c.fields["grace"] != nil {
+                guard let seconds = Int(c["grace"]), seconds == 0 || Threshold.secondsRange.contains(seconds) else {
+                    throw ConsoleError("Use zero or a delay of 5 to 86400 seconds.")
+                }
+                item.threshold = seconds == 0 ? .immediately : .after(seconds)
+            }
             if c["quiet"] == "on" {
                 guard let start = Self.minute(c["from"]), let end = Self.minute(c["to"]), start != end
                 else {
@@ -267,13 +304,19 @@ extension WitnessAppModel {
         var alerts =
             "<p>Leave individual destinations unchecked to use your defaults. Critical alerts can bypass quiet hours.</p>"
         for item in alertSnapshot.rules {
-            var fields =
-                UI.check("Enabled", "on", item.enabled)
-                + UI.check("Notify on recovery", "recover", item.notifyOnRecovery)
-            fields += UI.field(
-                "Reminder interval in seconds · blank for none", "repeat",
-                item.repeatSeconds.map(String.init) ?? "",
-                type: "number")
+            var fields = UI.check("Enabled", "on", item.enabled)
+            if item.trigger == .protectionImpaired {
+                fields += "<p>Stale standby reports already have a 60-second grace period. This adds a delay after a confirmed loss.</p>"
+                fields += UI.field("Additional delay · seconds, 0 for immediate", "grace", String(item.threshold.value), type: "number")
+            }
+            if item.descriptor?.supportsRecovery == true {
+                fields += UI.check("Notify on recovery", "recover", item.notifyOnRecovery)
+                fields += UI.field("Reminder interval · 60–86400 seconds, blank for none", "repeat",
+                                   item.repeatSeconds.map(String.init) ?? "", type: "number")
+                fields += UI.field("Escalate once after · 60–86400 seconds, blank for none", "escalate",
+                                   item.escalateSeconds.map(String.init) ?? "", type: "number")
+                fields += "<small>Send one critical reminder to the same destinations if still open and unacknowledged. Quiet hours and any monitor notification mute still apply.</small>"
+            }
             fields += UI.check("Quiet hours · Ruru Mac time", "quiet", item.quietHours != nil)
             let start = item.quietHours?.startMinute ?? 1320
             let end = item.quietHours?.endMinute ?? 420

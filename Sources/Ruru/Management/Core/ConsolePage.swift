@@ -18,7 +18,8 @@ enum ConsolePage {
         "M4 12h16M12 4v16", "M4 12h1m6 0h1m6 0h1",
         "M2 4h20v13H2zM8 21h8M12 17v4",
         "M2 8h20v9H2zM6 12h.3M10 12h.3M18 12h.3",
-        "M3 11a9 9 0 0 1 17-3l1 3-4-2M21 13a9 9 0 0 1-17 3l-1-3 4 2",
+        // Lucide 0.469.0 rotate-cw. See Lucide-LICENSE.txt.
+        "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
         "M4 12l5 6L20 5", "M5 5h14v14H5z", "M4 7h16l-4-4M20 17H4l4 4",
         "M6 9l6 6 6-6", "M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM7 11l4 4 6-7",
         // SwiftBot WebUI · Lucide 0.469.0 fingerprint. See Lucide-LICENSE.txt.
@@ -32,6 +33,9 @@ enum ConsolePage {
             + "M8.65 22c.21-.66.45-1.32.57-2"
             + "M9 6.8a6 6 0 0 1 9 5.2v2",
         "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4",
+        "M9 6l6 6-6 6", "M4 12h16M10 6l-6 6 6 6",
+        "M12 9v4m0 4h.01M12 3L2 21h20z", "M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14m5 12 6 6",
+        "M5 5h10v4M15 15v4H5V5m6 7h10m-4-4 4 4-4 4",
     ]
     static let passkeyIcon = icon(19)
     static func icon(_ n: Int) -> String {
@@ -40,31 +44,77 @@ enum ConsolePage {
     static func link(_ page: String, _ text: String, _ service: String = "", css: String = "link") -> String {
         "<button class='\(css)' data-page='\(page.escaped)' data-service='\(service.escaped)'>\(text)</button>"
     }
-    static func nav(_ page: String, bottom: Bool = false) -> String {
-        let primary = ["Overview", "Services", "Incidents"]
-        let items = bottom ? primary + ["More"] : names
-        return items.map { name in
-            let selected = name == page || (name == "Activity" && page == "Audit Log")
-                || (name == "More" && !primary.contains(page))
-            let divider = !bottom && ["Incidents", "Remote Access"].contains(name) ? "<hr>" : ""
-            let symbol = switch name {
-            case "Users": 20
-            case "Settings": 8
-            case "More": 10
-            default: names.firstIndex(of: name) ?? 0
-            }
-            return divider + link(name, icon(symbol) + name, css: selected ? "selected" : "")
+    static let groups = [
+        ("Main", ["Overview", "Services", "Incidents"]),
+        ("Monitoring", ["Monitors", "Locations", "Internet", "Activity"]),
+        ("Administration", ["Remote Access", "Users", "Settings"])
+    ]
+    static func parent(_ page: String) -> String {
+        switch page {
+        case "Manage", "Choose": "Services"
+        case "Audit Log": "Activity"
+        case "Notifications", "Passkeys", "Storage": "Settings"
+        default: page
+        }
+    }
+    static func nav(_ page: String, bottom: Bool = false, more: Bool = false, incidents: Int = 0) -> String {
+        let current = parent(page)
+        func item(_ name: String) -> String {
+            let selected = current == name || (name == "More" && !groups[0].1.contains(current))
+            let symbol = ["Users": 20, "Settings": 8, "More": 10][name] ?? names.firstIndex(of: name) ?? 0
+            let count = name == "Incidents" && incidents > 0
+                ? "<span class=incidentCount>\(incidents)<span class=sr> open \(incidents == 1 ? "incident" : "incidents")</span></span>" : ""
+            let label = icon(symbol) + "<span>\(name)</span>" + count + (more ? icon(21) : "")
+            return "<button class='\(selected ? "selected" : "")' data-page='\(name)'"
+                + (selected ? " aria-current=page" : "") + ">\(label)</button>"
+        }
+        if bottom { return (groups[0].1 + ["More"]).map(item).joined() }
+        return groups.dropFirst(more ? 1 : 0).map { title, pages in
+            "<div class=navGroup><b>\(title)</b>" + pages.map(item).joined() + "</div>"
         }.joined()
     }
     static let wordmark = "<span>Ruru<span class=brand-dot aria-hidden=true>.</span></span>"
     static let brand = "<b class=brand><img src=/owl.png alt=''>\(wordmark)</b>"
-    static func shell(_ page: String, _ content: String, title: String = "", user: ConsoleIdentity? = nil) -> String {
-        let crumb = title.isEmpty ? page : "\(page)　›　<strong>\(title.escaped)</strong>"
+    static let appearance = """
+        <label class=appearance>Appearance<select id=appearance>
+        <option value=system>System</option><option value=light>Light</option><option value=dark>Dark</option>
+        </select></label>
+        """
+    static func shell(_ page: String, _ content: String, title: String = "", user: ConsoleIdentity? = nil, incidents: Int = 0) -> String {
+        let scope = permission?.scope ?? .read
+        let account = "<i>\(passkeyIcon)</i><span>\(user?.name.escaped ?? "Owner")<small>\(user?.isOwner == false ? "Admin" : "Owner") · Passkey</small></span>"
+        let access = scope == .full ? "" : link("Remote Access", icon(18) + scope.title, css: "access")
+        let context = parent(page)
+        let crumb = context == page ? "" : link(context, context) + icon(21) + page.escaped
         return """
-            <aside>\(brand)<nav>\(nav(page))</nav>
-            <footer><hr>\(link("Settings", "<i>\(passkeyIcon)</i><span>\(user?.name.escaped ?? "Owner")<small>\(user?.isOwner == false ? "Admin" : "Owner") · Passkey</small></span>", css: "profile"))</footer></aside>
-            <main><header><span>\(crumb)</span>\(brand)<small id=fresh>Updated just now</small></header>
-            \(content)</main><nav class=bottom>\(nav(page,bottom:true))</nav>
+            <a class=skip tabindex=0 href=#content>Skip to content</a>
+            <aside>\(brand)<nav aria-label=Main>\(nav(page, incidents: incidents))</nav>
+            <footer>\(link("Settings", account, css: "profile"))\(form("logout", icon(25) + "<span class=sr>Sign out</span>"))</footer></aside>
+            <main><header>\(brand)<span class=crumb>\(crumb)</span>
+            \(access)<div class=connection><b id=connection>Management connected</b><small id=fresh>Just updated</small></div>
+            <button id=refresh aria-label="Refresh view" title="Refresh view">\(icon(13))</button></header>
+            <div id=warning role=status></div><div id=content tabindex=-1>\(content)</div>
+            </main><nav class=bottom aria-label=Mobile>\(nav(page, bottom: true, incidents: incidents))</nav>
+            """
+    }
+
+    enum Tone: String { case good, warn, bad, quiet, accent }
+    static func badge(_ text: String, _ tone: Tone = .quiet) -> String {
+        "<span class='badge \(tone.rawValue)'>\(text.escaped)</span>"
+    }
+    static func empty(_ title: String, _ detail: String, _ symbol: Int, _ action: String = "") -> String {
+        "<div class=empty><i>\(icon(symbol))</i><div><b>\(title.escaped)</b><small>\(detail.escaped)</small></div>\(action)</div>"
+    }
+    static func section(_ title: String, _ action: String, _ content: String) -> String {
+        "<section><div class=row><h2>\(title.escaped)</h2>\(action)</div>\(content)</section>"
+    }
+    static func filters(_ placeholder: String, _ options: [String], sort: Bool = false) -> String {
+        let category = options.isEmpty ? "" : select("Show", "category", (["All"] + options).map { ($0, $0) })
+        let order = sort ? select("Sort by", "sort", [("status","Status"), ("name","Name"), ("latency","Latency"), ("recent","Last check")]) : ""
+        return """
+            <div class=filters><label class=search>\(icon(24))<input type=search id=filter aria-label="\(placeholder.escaped)" placeholder="\(placeholder.escaped)"></label>
+            \(category)\(order)</div>
+            <p id=noResults hidden>No matching results. Try another search or filter.</p>
             """
     }
     static func asset(_ path: String, invitationAvailable: Bool = false) -> ConsoleReply {
@@ -91,15 +141,16 @@ enum ConsolePage {
         """
         <!doctype html><html lang=en><head><meta charset=utf-8>
         <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
-        <title>Ruru</title><link rel=icon href=/owl.png><link rel=stylesheet href=/console.css>
+        <meta name=apple-mobile-web-app-capable content=yes><link rel=apple-touch-icon href=/owl.png>\n        <title>Ruru</title><link rel=icon href=/owl.png><link rel=stylesheet href=/console.css>
         <script defer src=/console.js></script></head><body>
-        <div id=app></div><div id=notice role=status></div><dialog id=box></dialog>
-        <template id=login><div class=welcome><section>
+        <div id=app><div class=loading role=status>Connecting to Ruru…</div></div>
+        <div id=notice role=status></div><dialog id=box aria-labelledby=dialogTitle></dialog>
+        <template id=login><main class=welcome><section>
         <img src=/owl.png alt=""><h1>\(wordmark)</h1><p>Sign in to manage your services.</p>
         <button class=primary id=signin>\(passkeyIcon) Sign in with passkey</button>
         <details><summary>Trouble signing in?</summary><p>Use a device or security key with your passkey. Check the address and unlock your device. For recovery, use Remote Access on the Ruru Mac.</p></details>
         <div id=invitation>\(invitationAvailable ? invitationForm : "")</div>
-        </section></div></template></body></html>
+        \(appearance)</section></main></template></body></html>
         """
     }
 }

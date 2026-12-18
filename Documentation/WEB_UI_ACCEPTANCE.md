@@ -6,6 +6,85 @@ the outcome independently. Test on a phone and desktop with Ruru's native
 window closed and no VNC session. Use disposable credentials, services and
 backups. Record the build pair, host OS, browser, result and evidence.
 
+## Ruru 2.2 · 18 December 2026 · Local only
+
+All examples use synthetic data in the development build on macOS 27.2.1 with Xcode 27. See the [resilience guide](RESILIENCE.md) for evidence limits.
+
+| Area | Captures |
+| --- | --- |
+| Dashboard | [Overview](Audit/2026-12/webui-2.2/Overview-1440-light.png) · [Observation](Audit/2026-12/webui-2.2/Observation-430-dark.png) |
+| Recovery | [Ready](Audit/2026-12/webui-2.2/Readiness-1440-dark.png) · [Degraded standby](Audit/2026-12/webui-2.2/Unavailable-375-light.png) · [History](Audit/2026-12/webui-2.2/Recovery-768-dark.png) |
+| Notifications | [Plan](Audit/2026-12/webui-2.2/Maintenance-375-light.png) · [Active window](Audit/2026-12/webui-2.2/Scheduled-430-dark.png) · [Escalation](Audit/2026-12/webui-2.2/Escalation-768-light.png) |
+| Native SwiftUI test host | [Light](Audit/2026-12/webui-2.2/Native-light.png) · [Dark](Audit/2026-12/webui-2.2/Native-dark.png) |
+
+- Xcode passed 407 WitnessKit and 23 RuruClient tests with zero failures or skips. Two earlier runs hit an address-in-use race in the same-process listener restart test. The harness now waits up to three seconds for the loopback socket to be released before recreating the host. All original assertions passed in the full run and five additional repetitions. Production socket handling is unchanged.
+- Chromium and WebKit passed the interaction suite and 840 layout checks across 35 screens and states, both appearances and widths of 375, 430, 768, 1024, 1440 and 1920 CSS pixels. The 140 Chromium axe scans at 375 and 1440 found no violations of the selected WCAG A and AA rules. This covers automated checks only. Visual review included phone observation focus, long names, stale and restricted views, dashboard density, topology, maintenance and escalation. Adjusted cancellation spacing and native result alignment before recapture.
+- The isolated loopback run passed virtual CTAP2 registration and sign-in, readiness inspection, disconnect with expired evidence and disabled controls, reconnect, passkey step-up, Stop, backup and sign-out. The rehearsal verified 24 transfers and 116 concurrent renewals during the browser session. These local counts do not predict field performance.
+- Regression coverage includes the original lease and identity tests, grant preservation during assessment, multiple candidates, loss and restoration, inconclusive evidence, restart deduplication, and the scope and step-up requirements for notification windows. No changes to WitnessKit lease logic or the RuruClient protocol.
+- The shared readiness and history views and active monitor policy label were rendered with SwiftUI ImageRenderer. Native captures are component tests in an unhosted test target. They do not establish full application launch, native editing or distribution readiness.
+- The browser assets total 49,756 bytes before compression. The sample Overview response was 31,105 bytes. The synthetic 44-service, 48-monitor stress case produced 25,667 bytes of Overview and 173,518 bytes of Monitors HTML. The stress fixture exceeds the production monitor scheduler limit of 32. No new script, runtime dependency, transport, background probe or chart package is required.
+- The universal Release build passed with debug symbols and indexing disabled to limit temporary disk usage. Verified the macOS 15.0 minimum, both arm64 and x86_64 in all ten binaries, local signature integrity, the cloudflared digest and Sparkle configuration. The app is ad hoc signed without a team. Library validation blocks launch. Physical Safari, hardware passkeys, VoiceOver, Intel Sequoia runtime, real notification delivery and two-site failover remain unverified.
+
+## WebUI 2.1 · 18 December 2026 · Local only
+
+The review used synthetic data on macOS 27.2.1 with Xcode 27. The [operator guide](WEB_UI_OPERATIONS.md)
+explains the status rules, reporting limits, response change and reproduction commands.
+
+| Screen | Local browser evidence |
+| --- | --- |
+| Overview | [2.0](Audit/2026-12/webui-2/overview-after.png) · [2.1](Audit/2026-12/webui-2.1/Overview-1440-light.png) |
+| Failover topology | [2.0](Audit/2026-12/webui-2/service.png) · [2.1](Audit/2026-12/webui-2.1/Services-1440-dark.png) · [Multiple standbys](Audit/2026-12/webui-2.1/Standbys-768-light.png) |
+| Node and control | [Phone detail](Audit/2026-12/webui-2.1/Node-375-light.png) · [Handover review](Audit/2026-12/webui-2.1/Handover-375-light.png) |
+| Observations | [History](Audit/2026-12/webui-2.1/Availability-430-dark.png) · [Activity](Audit/2026-12/webui-2.1/Activity-1024-dark.png) |
+
+- Debug and universal Release builds passed. The app declares macOS 15.0. Deep strict signature verification and `Scripts/validate_release.swift` passed, including arm64 and x86_64 slices, the cloudflared digest and Sparkle preflight. The local Release is ad hoc signed. Library validation blocks launch without a signing team. Browser tests used the isolated development build.
+- Xcode ran 400 WitnessKit and 23 RuruClient tests with no failures. The 28 view scenarios include application degradation on either node, absent or stale reports, multiple eligible standbys, switch timeout, expired grants, partial coverage and a 44-service, 48-monitor installation.
+- The passkey test rejected a history command without CSRF and checked the authenticated aggregate response. Existing role, scope, identity, request replay, grant fencing, term, restart quarantine and failover eligibility tests passed.
+- A separate virtual CTAP2 run used the real loopback listener. It enrolled and signed in, disconnected for 16 seconds, verified protection was hidden and Stop blocked, then reconnected and stopped the disposable service after confirmation and a fresh passkey. Backup, sign-out and renewal refusal passed. An independent loopback workload verified 28 transfers. Its 136 concurrent browser-period renewals had a 34 ms p95 on this development machine. This is not an Intel deployment benchmark.
+- Chromium and WebKit each checked 22 page or interaction states in light and dark appearances at 375, 430, 768, 1024, 1440 and 1920 pixels. All 528 combinations passed the overflow checks. Manual review caught the topology remaining above an open detail and a global SVG size overriding the history segment proportions. Both were corrected and covered with browser assertions.
+- Interaction checks include node Back and Forward, keyboard entry and cancellation, filtered lists, changed Mac permissions, stale evidence during confirmation, refused and accepted but unconfirmed switches, and 150% text with long names. Axe found no violations in 88 Chromium scans at phone and desktop widths using the WCAG 2 A, 2 AA, 2.1 AA and 2.2 AA tags. Automated checks cannot certify accessibility.
+- Combined embedded CSS and JavaScript grew from 36,547 to 45,835 bytes before compression. The fixture Overview HTML was 23,749 bytes. The larger installation produced 46,959 bytes for Overview and 106,108 bytes for Monitors. The six-row dashboard cap limits chart work. Historical aggregation runs only on demand.
+- Still open are physical phones, Safari with hardware passkeys, assistive technology, Intel Sequoia operation and the full remote two-site drill. No production infrastructure was contacted for this rehearsal.
+
+## WebUI 2.0 · 18 December 2026 · Local only
+
+[Health rules, component inventory and reproduction steps](WEB_UI_OPERATIONS.md)
+
+This review uses synthetic services and observations in a development build
+on macOS 27.2.1 with Xcode 27. The screenshots show fixture data. The local
+rehearsal used a temporary database, a disposable invitation and the real
+loopback management listener. It did not connect to a deployment.
+
+- Debug and Release builds passed. The Release app and its embedded frameworks contain x86_64 and arm64.
+  The app declares macOS 15.0 and passed deep strict signature verification.
+- Xcode passed 400 WitnessKit and 23 RuruClient tests. Coverage includes
+  passkey expiry, service scope, stale Start refusal, monitor permissions,
+  node identity, lease fencing, restart quarantine and standby eligibility.
+  The test-only view export exercises 17 scenarios.
+- The virtual CTAP2 rehearsal registered an owner, signed in separately,
+  lost connectivity for 16 seconds and suppressed the protection claim and
+  Stop command. After reconnecting, it confirmed Stop with a fresh passkey,
+  observed Stopping, downloaded a test backup and signed out. The store
+  refused renewal. A separate workload verified 27 transfers during the run.
+- Chromium and WebKit each passed 216 layout checks across 18 destinations,
+  both appearances and widths of 375, 430, 768, 1024, 1440 and 1920 pixels.
+  The three-node fixture also passed landscape and 150% text checks.
+  Axe reported no violations in 72 Chromium scans of the phone and desktop
+  views using the WCAG 2 A, 2 AA, 2.1 AA and 2.2 AA tags.
+- The browser checks cover narrow navigation, keyboard entry and dismissal,
+  search, sorting, incident history, appearance, draft preservation, scope
+  restrictions including a policy change during editing, failed commands,
+  retry and lease freshness.
+- Physical iPhone and iPad Safari, Android devices, Firefox, Edge, VoiceOver,
+  hardware passkeys, Intel Sequoia and real two-site recovery remain open.
+  Browser automation alone cannot establish WCAG conformance.
+
+| View | Development evidence |
+| --- | --- |
+| Overview | [Before](Audit/2026-12/webui-2/overview-before.png) · [After](Audit/2026-12/webui-2/overview-after.png) |
+| Service relationships | [Protected](Audit/2026-12/webui-2/service.png) · [Limited redundancy](Audit/2026-12/webui-2/single.png) · [Handover requested](Audit/2026-12/webui-2/switching.png) |
+| Monitoring | [Phone](Audit/2026-12/webui-2/monitors.png) |
+
 ## Local development evidence · 16 December 2026
 
 [Browser captures and test record](Audit/2026-12/webui-local/README.md) ·

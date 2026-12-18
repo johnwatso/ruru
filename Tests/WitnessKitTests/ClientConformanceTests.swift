@@ -30,6 +30,40 @@ final class ClientConformanceTests: XCTestCase {
                         session: URLSession(configuration: .ephemeral))
     }
 
+    func testApplicationConfirmationIsOptInAndFollowsTheGrant() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("recovery.duckdb"))
+        let nodes = ["one", "two"].map { WitnessNodeToken(nodeID: $0, token: UUID().uuidString) }
+        let server = try WitnessHTTPServer(store: store, services: [
+            .init(clusterID: "bot", token: token, nodeTokens: nodes, requireLeaseSessions: true)
+        ])
+        let port = try await server.start(bindAddress: "127.0.0.1", port: 0)
+        defer { Task { await server.stop() } }
+        let endpoint = URL(string: "http://127.0.0.1:\(port)")!
+        let a = client(endpoint, node: "one", token: nodes[0].token)
+        let b = client(endpoint, node: "two", token: nodes[1].token)
+        let description = try await a.describe()
+        XCTAssertTrue(description.supports("applicationConfirmation"))
+        let first = try await a.acquire()
+        try await b.reportOperationalStatus(state: .ready, components: [])
+        try await a.release(first)
+        let second = try await b.acquire()
+        let before = try await store.snapshot()
+        XCTAssertTrue(before.participantActivity.isEmpty)
+        for client in [a, b] {
+            do { try await client.confirmApplicationReady(for: first); XCTFail("Accepted stale grant") }
+            catch { XCTAssertEqual(error as? RuruError, .invalidRequest) }
+        }
+        try await b.confirmApplicationReady(for: second)
+        let renewed = try await b.renew(second)
+        try await b.confirmApplicationReady(for: renewed)
+        try await b.release(renewed)
+        let after = try await store.snapshot()
+        XCTAssertEqual(after.participantActivity.map(\.nodeID), ["two"])
+        XCTAssertEqual(after.participantActivity.first?.confirmedTerm, second.term)
+    }
+
     func testPublicHealthIsUnauthenticatedAndContainsReadinessOnly() async throws {
         let (server, endpoint, _) = try await authority()
         defer { Task { await server.stop() } }

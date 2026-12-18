@@ -536,3 +536,45 @@ final class AlertLeaseIsolationTests: XCTestCase {
         await service.shutdown()
     }
 }
+
+extension AlertServiceTests {
+    func testMaintenancePersistsLocallyExpiresAndCanBeCancelled() async throws {
+        let clock = AlertTestClock(start)
+        let transport = FakeTransport()
+        var service = makeService(transport: transport, clock: clock)
+        _ = await service.start(capabilities: .init(monitoring: true), legacy: .defaults)
+        let window = MonitorWindow(monitor: site.id, start: start + 10, end: start + 110, reason: "Network work")
+        try await service.setMaintenance(window, monitor: site.id, expected: nil)
+        let portable = await service.rulesFile()
+        XCTAssertNil(portable.maintenance)
+        do {
+            try await service.setMaintenance(nil, monitor: site.id, expected: nil)
+            XCTFail("A stale cancel must not clear a replacement window")
+        } catch {}
+        await service.shutdown()
+        clock.advance(11)
+        service = makeService(transport: transport, clock: clock)
+        _ = await service.start(capabilities: .init(monitoring: true), legacy: .defaults)
+        let current = await service.snapshot()
+        XCTAssertEqual(current.maintenance[site.id], window)
+        await service.ingest([down(clock.date)])
+        let active = await service.snapshot()
+        XCTAssertFalse(active.openIncidents.isEmpty)
+        XCTAssertEqual(active.history.first?.suppressedReason, "planned maintenance")
+        XCTAssertTrue(transport.sent.isEmpty)
+        clock.advance(100)
+        await service.tick()
+        let expired = await service.snapshot()
+        XCTAssertTrue(expired.maintenance.isEmpty)
+        let replacement = MonitorWindow(monitor: site.id, start: clock.date, end: clock.date + 120, reason: "Recovery drill")
+        try await service.setMaintenance(replacement, monitor: site.id, expected: nil)
+        try await service.setMaintenance(nil, monitor: site.id, expected: replacement)
+        let cancelled = await service.snapshot()
+        XCTAssertTrue(cancelled.maintenance.isEmpty)
+        do {
+            try await service.setMaintenance(window, monitor: site.id, expected: nil)
+            XCTFail("Expired windows must be rejected")
+        } catch {}
+        await service.shutdown()
+    }
+}

@@ -79,6 +79,22 @@ digits, `.`, `_`, `-`), not user-provided prose. Clients must call
 authorities remain compatible. The typed `RuruLeaseClient.reportOperationalStatus`
 method is the supported Swift integration boundary.
 
+## Application confirmation (v1)
+
+Discover `applicationConfirmation` first. After a worker has verified its workload
+under the current term, use `RuruLeaseClient.confirmApplicationReady(for:)` from
+that worker, independently of renewal. Continue enforcing the original local
+deadline. Reporting must never delay stopping or releasing. A failed report
+leaves recovery unconfirmed and has no effect on grants or candidate selection.
+
+`POST /v1/operational-status/application-ready` takes the same session fields as
+renewal, including the exact positive term, instance ID and lease secret. The
+current individual node bearer credential is mandatory. Shared and previous
+credentials cannot confirm readiness. Keep both the request body and headers
+out of logs. The acknowledgement is `{"version":1,"accepted":true}`. A retry
+for an already recorded live term is idempotent. A stopped, expired, mismatched
+or unverified session cannot confirm. See the [wire reference](openapi.yaml).
+
 ## Register a service
 
 In **Guarding → Add Service**, choose a template (SwiftBot or Other app), a

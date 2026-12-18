@@ -28,7 +28,7 @@ struct ServiceProtection: View {
                 move.start.duration(to: .now) < .seconds(180)
             {
                 let destination = model.consoleNode(move.node, service)
-                let confirmed = screen.available && screen.owner?.id == move.node
+                let confirmed = screen.granted && screen.owner?.id == move.node
                 Label(
                     confirmed
                         ? "Permission granted to \(destination.name)."
@@ -36,6 +36,13 @@ struct ServiceProtection: View {
                             ? "Waiting for \(destination.name) to take over…"
                             : "Switch to \(destination.name) unconfirmed. Review the active device."),
                     systemImage: confirmed ? "checkmark.circle" : "clock")
+            }
+            DisclosureGroup("Recovery readiness · \(screen.recoveryState)") {
+                NativeAssessment(screen: screen)
+            }
+            DisclosureGroup("Recovery history") {
+                let rows = model.recoveryHistory(service)
+                NativeRecoveryHistory(rows: rows)
             }
             DisclosureGroup("Lease Details") {
                 if screen.available || renewal == .recovering {
@@ -56,7 +63,7 @@ struct ServiceProtection: View {
     private func device(active: Bool, node: ConsoleService.Node?) -> some View {
         let live = screen.available && screen.running
         let ready = live && node?.ready == true
-        let title = active ? (live ? "Active" : "Last grant") : "Standby"
+        let title = active ? (screen.granted ? "Lease holder" : "Last grant") : "Standby"
         return VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: active ? "desktopcomputer" : "rectangle.connected.to.line.below")
                 .font(.headline).foregroundStyle(active ? Color.ruruPurple : Color.secondary)

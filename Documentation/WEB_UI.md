@@ -2,7 +2,8 @@
 
 16 December 2026 · Development build · Off by default
 
-See [setup, operation and recovery](REMOTE_ACCESS.md) and the
+See the [current dashboard, status rules and component inventory](WEB_UI_OPERATIONS.md),
+[setup, operation and recovery](REMOTE_ACCESS.md) and the
 [validation record](WEB_UI_ACCEPTANCE.md). The original checklist below
 tracks release criteria. Implemented controls still need the on-device
 and two-site exercises before sign-off.

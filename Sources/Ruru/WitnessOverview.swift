@@ -120,10 +120,8 @@ extension ConsoleService {
     var summary: String {
         guard available else { return "Waiting for a fresh update from Ruru." }
         guard running else { return remaining > 0 ? "The last permission is expiring." : "All renewals are paused." }
-        let active = owner.map { "\($0.name) is active." } ?? "No active owner."
-        guard managed else { return active }
-        guard let standby else { return active + " No standby in the priority list." }
-        return active + " " + (standby.ready ? "\(standby.name) is ready to take over." : "\(standby.name) · \(standby.reason)")
+        let active = owner.map { "\($0.name) holds the lease. " + (readinessWarning ?? "Active role reported.") } ?? "No current lease holder."
+        return active + " " + explanation
     }
 }
 

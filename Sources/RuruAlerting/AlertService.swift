@@ -4,6 +4,7 @@ public struct AlertSnapshot: Sendable, Equatable {
     public var revision = 0
     public var started = false
     public var rules: [AlertRule] = []
+    public var maintenance: [String: MonitorWindow] = [:]
     public var openIncidents: [AlertIncident] = []
     public var history: [AlertHistoryEntry] = []
     public var lastTriggered: [UUID: Date] = [:]
@@ -108,6 +109,9 @@ public actor AlertService {
             problems.append(moved.map { "Your alert rules file couldn't be read. It was kept as \($0) and Ruru's default rules were restored." }
                             ?? "Your alert rules file couldn't be read.")
         }
+        let valid = (file.maintenance ?? []).prefix(128).filter { $0.valid(at: now) }
+        core.maintenance = Dictionary(valid.map { ($0.monitor, $0) }, uniquingKeysWith: { first, _ in first })
+        file.maintenance = valid.isEmpty ? nil : Array(core.maintenance.values)
         let added = AlertTemplates.provision(into: &file, capabilities: capabilities, legacy: legacy)
         do { try AlertRuleStorage.save(file, to: configuration.rulesURL); rulesActive = true }
         catch { rulesActive = false }
@@ -177,6 +181,7 @@ public actor AlertService {
         let now = configuration.clock()
         guard now.timeIntervalSince(lastTick) >= 1 || now < lastTick else { return }
         lastTick = now
+        pruneMaintenance(now: now)
         await apply(core.tick(now: now))
         await flushRollups(force: false)
         if now.timeIntervalSince(lastPrune) >= Self.pruneInterval {
@@ -194,7 +199,9 @@ public actor AlertService {
     /// Discards availability history for monitors that no longer exist. A paused
     /// monitor keeps its history, so this takes every configured ID.
     public func forgetMonitoringHistory(keeping ids: Set<String>) async {
-        guard started, let store else { return }
+        guard started else { return }
+        if rulesActive { pruneMaintenance(now: configuration.clock(), keeping: ids) }
+        guard let store else { return }
         try? await store.removeRollups(keeping: ids)
     }
 
@@ -241,7 +248,50 @@ public actor AlertService {
     }
 
     /// The saved rules and which defaults were provisioned, for backups.
-    public func rulesFile() -> AlertRulesFile { file }
+    public func rulesFile() -> AlertRulesFile {
+        var portable = file
+        portable.maintenance = nil
+        return portable
+    }
+
+    public func setMaintenance(_ window: MonitorWindow?, monitor: String, expected: MonitorWindow?) throws {
+        guard started, rulesActive else { throw AlertServiceError.notStarted }
+        let now = configuration.clock()
+        pruneMaintenance(now: now)
+        guard expected == core.maintenance[monitor] else { throw AlertServiceError.invalid("Maintenance changed. Refresh and review.") }
+        if let window {
+            guard window.monitor == monitor, window.valid(at: now), window.start >= now - 60,
+                  core.maintenance.count < 128, expected == nil else {
+                throw AlertServiceError.invalid("Choose a start within 90 days and a duration from one minute to seven days.")
+            }
+        }
+        var next = core.maintenance
+        next[monitor] = window
+        try saveMaintenance(next)
+    }
+
+    private func pruneMaintenance(now: Date, keeping: Set<String>? = nil) {
+        let next = core.maintenance.filter { $0.value.end > now && keeping?.contains($0.key) != false }
+        guard next.count != core.maintenance.count else { return }
+        do { try saveMaintenance(next) }
+        catch {
+            // Expiry still applies on every delivery even when the settings disk is full.
+            core.maintenance = next
+            file.maintenance = next.isEmpty ? nil : Array(next.values)
+            notice = "Could not save expired maintenance windows."
+            revision += 1
+        }
+    }
+
+    private func saveMaintenance(_ windows: [String: MonitorWindow]) throws {
+        var next = file
+        next.maintenance = windows.isEmpty ? nil : Array(windows.values)
+        do { try AlertRuleStorage.save(next, to: configuration.rulesURL) }
+        catch { throw AlertServiceError.persistence }
+        core.maintenance = windows
+        file = next
+        revision += 1
+    }
 
     /// Replaces the rules with those from a backup. The record of provisioned defaults
     /// comes with them, so defaults the user deleted are not created again.
@@ -250,6 +300,7 @@ public actor AlertService {
         var next = AlertRulesFile()
         next.rules = Array(restored.rules.prefix(AlertRule.maxRules)).map { $0.normalized() }
         next.provisioned = restored.provisioned
+        next.maintenance = file.maintenance
         try await commit(next)
     }
 
@@ -291,6 +342,7 @@ public actor AlertService {
     public func snapshot() -> AlertSnapshot {
         var snapshot = AlertSnapshot()
         snapshot.revision = revision; snapshot.started = started; snapshot.rules = file.rules
+        snapshot.maintenance = core.maintenance
         snapshot.openIncidents = core.openIncidents; snapshot.history = history; snapshot.lastTriggered = lastTriggered
         snapshot.storage = storage; snapshot.notice = notice; snapshot.deliveryProblems = deliveryProblems
         return snapshot

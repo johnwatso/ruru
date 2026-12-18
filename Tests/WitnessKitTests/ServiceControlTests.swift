@@ -66,6 +66,87 @@ final class ServiceControlTests: XCTestCase {
         XCTAssertEqual(controls["bot"]?.running, false)
     }
 
+    func testApplicationConfirmationSurvivesRestartWithoutEndingQuarantine() async throws {
+        let url = location()
+        let instance = UUID().uuidString, secret = UUID().uuidString
+        let session = LeaseRequest(clusterID: "app", nodeID: "A", term: 1, instanceID: instance, leaseID: secret)
+        do {
+            let store = try LeaseStore(databaseURL: url, clock: { 0 })
+            let grant = await store.apply(.acquire, request: .init(
+                clusterID: "app", nodeID: "A", term: 0, instanceID: instance, leaseID: secret), paired: true)
+            XCTAssertEqual(grant.status, 200)
+            let confirmed = try await store.recordApplicationReady(session)
+            XCTAssertTrue(confirmed)
+        }
+        let reopened = try LeaseStore(databaseURL: url, clock: { 0 })
+        let before = try await reopened.snapshot()
+        XCTAssertGreaterThan(before.recoverySeconds, 0)
+        let blocked = try await reopened.recordApplicationReady(session)
+        XCTAssertFalse(blocked)
+        let after = try await reopened.snapshot()
+        XCTAssertEqual(before.recoverySeconds, after.recoverySeconds)
+        XCTAssertEqual(before.leases, after.leases)
+        let renewed = await reopened.apply(.renew, request: session, paired: true)
+        XCTAssertEqual(renewed.status, 200)
+        let duplicate = try await reopened.recordApplicationReady(session)
+        XCTAssertTrue(duplicate)
+        let resumed = try await reopened.snapshot()
+        XCTAssertEqual(resumed.participantActivity.compactMap(\.confirmedTerm), [1])
+        let released = await reopened.apply(.release, request: session, paired: true)
+        XCTAssertEqual(released.status, 200)
+        let stale = try await reopened.recordApplicationReady(session)
+        XCTAssertFalse(stale)
+    }
+
+    func testApplicationConfirmationRequiresTheCurrentNodeSession() async throws {
+        let clock = TestClock(0)
+        let store = try LeaseStore(databaseURL: location(), clock: clock.now)
+        let token = UUID().uuidString, previous = UUID().uuidString, secret = UUID().uuidString
+        let other = UUID().uuidString, shared = UUID().uuidString, instance = UUID().uuidString
+        let router = try WitnessRouter(store: store, services: [
+            .init(clusterID: "bot", token: shared, nodeTokens: [
+                .init(nodeID: "A", token: token, previousToken: previous, previousExpires: Date() + 600),
+                .init(nodeID: "B", token: other)
+            ])
+        ])
+        let grant = await store.apply(.acquire, request: .init(clusterID: "bot", nodeID: "A",
+            term: 0, instanceID: instance, leaseID: secret), paired: true)
+        XCTAssertEqual(grant.status, 200)
+        func check(_ expected: Int, credential: String, node: String = "A", cluster: String = "bot",
+                   term: Int64 = 1, session: String? = nil, process: String? = nil) async throws {
+            let body = LeaseRequest(clusterID: cluster, nodeID: node, term: term,
+                                    instanceID: process ?? instance, leaseID: session ?? secret)
+            let result = await router.route(.init(method: "POST", path: "/v1/operational-status/application-ready",
+                headers: ["authorization": "Bearer " + credential], body: try JSONEncoder().encode(body)))
+            XCTAssertEqual(result.status, expected)
+            XCTAssertFalse(String(decoding: result.body, as: UTF8.self).contains(secret))
+        }
+        try await check(401, credential: UUID().uuidString)
+        try await check(403, credential: previous)
+        try await check(403, credential: shared)
+        try await check(403, credential: other)
+        try await check(403, credential: token, cluster: "elsewhere")
+        try await check(409, credential: other, node: "B")
+        try await check(409, credential: token, term: 2)
+        try await check(400, credential: token, session: "bad")
+        try await check(409, credential: token, session: UUID().uuidString)
+        try await check(409, credential: token, process: UUID().uuidString)
+        clock.advance(5)
+        let before = try await store.snapshot()
+        XCTAssertTrue(before.participantActivity.isEmpty)
+        try await check(200, credential: token)
+        try await check(200, credential: token)
+        let after = try await store.snapshot()
+        XCTAssertEqual(after.leases, before.leases)
+        XCTAssertEqual(after.events, before.events)
+        XCTAssertEqual(after.participantActivity.compactMap(\.confirmedTerm), [1])
+        let backup = try await store.makeSnapshot()
+        try backup.validate()
+        XCTAssertFalse(String(decoding: try backup.encoded(), as: UTF8.self).contains(secret))
+        clock.advance(31)
+        try await check(409, credential: token)
+    }
+
     func testSelectionAcrossTheRealClientAndListener() async throws {
         let clock = TestClock(0)
         let store = try LeaseStore(databaseURL: location(), clock: clock.now)

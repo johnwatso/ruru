@@ -54,6 +54,7 @@ final class ConsoleHost: ObservableObject {
     var devices = [UniFiReader.Item]()
     var unifiConsole = ""
     var siteID: UUID?
+    var attempts: [HandoverAttempt] = []
     var moves = [String: (node: String, start: ContinuousClock.Instant)]()
     struct Trial {
         let id: UUID

@@ -1,3 +1,58 @@
+# Future direction
+
+Ruru should coordinate services across Macs while remaining a lightweight
+lease authority on the Intel Mac mini. Guarding, availability, recovery and
+monitoring come first. Idle installations could later volunteer for interruptible
+work that runs in participating apps.
+
+| Phase | Suggested priority | Decision before proceeding |
+| --- | --- | --- |
+| 1. Reliability and foundations | First | Prove fencing, verified sync, secure adoption and recovery across sites on target hardware. |
+| 2. Managed Tailscale | Optional research | Demonstrate isolated enrolment, independent HTTPS recovery and universal macOS 15 support. |
+| 3. Instance capabilities | Next foundation | Show that opt-in capacity reports expire cheaply and never affect takeover decisions. |
+| 4. Distributed workloads | Conditional | Prove that bounded pull-based work yields to failover even under faults. |
+| 5. SwiftBot Rewind | First candidate | Validate local factual retrieval, permissions, deletion and Discord policy before distributing work. |
+| 6. Distributed AI and media | Exploratory | Show a benefit over local execution within privacy, resource and transfer limits. |
+
+The [six-phase plan](FUTURE_COORDINATION.md) records existing building blocks,
+research findings, open decisions and validation for each phase. Phase 2 is
+optional throughout. This planning update changes no runtime behaviour and
+does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
+No new transport, scheduler or distributed processing has been tested.
+
+## 2026-12-18 — Stable release candidate 0.4.1 (2026121816)
+
+- Prepared a universal macOS 15 build of the management, monitoring and recovery changes below. The app version avoids the existing SwiftPM 0.4.0 tag. ShipHook owns the stable archive, signing, notarisation and appcast.
+- The release snapshot passed 411 WitnessKit tests, 25 RuruClient tests and four lease example tests. The full fault suite and final distribution checks must finish before publication. Separate physical hosts, a live Discord cutover and an installed Sparkle upgrade remain unverified for this build.
+
+## 2026-12-18 — Application-confirmed recovery
+
+- Added optional applicationConfirmation v1 reporting through RuruClient. The authority validates a live paired lease session and records a bounded, deduplicated participant event. Native and web history distinguish workload confirmation from grants, renewals and standby readiness. Existing failover policy and lease protocol are unchanged.
+- The [signed local rehearsal](Audit/2026-12/APPLICATION_RECOVERY.md) passed with two independent client processes and one disposable authority. The standby received term 2 after 30.85 seconds and its simulated workload acknowledgement after 31.05 seconds. No overlap or late effects were observed.
+- The [SwiftBot rerun](Audit/2026-12/APPLICATION_RECOVERY.md#swiftbot-integration-rerun) used SwiftBot’s Gateway parser and confirmation observer with in-memory Discord frames. Term 2 arrived at 30.44 seconds and the participant logged confirmation at 30.65 seconds. Each owner reported once. Both SwiftBot client configurations passed 86 focused tests.
+- Published [RuruClient 0.4.0](https://github.com/johnwatso/ruru/tree/0.4.0/Clients/RuruClient) as a package-only tag at `4fba99833d804216a1fbaf280040d9faa3945fd2`. SwiftBot now pins that revision. The [signed rehearsal](Audit/2026-12/APPLICATION_RECOVERY.md#published-ruruclient-040) recorded a term 2 grant at 30.34 seconds and confirmation at 30.49 seconds. Each owner reported once. All 411 WitnessKit and 25 client tests passed. Neither app was deployed. Live Discord, separate physical hosts and cross-site recovery remain unverified.
+
+## 2026-12-18 — Ruru 2.2 resilience and operational intelligence
+
+- Added an observational readiness inspector, native disclosures, monitor evidence inspection, status explanations, and service recovery history. The existing Mac poll supplies protection changes, including disabled automatic failover, to the existing notification engine.
+- Added finite monitor notification windows, cancellation, configurable protection delay and optional once-per-incident escalation. Notification windows do not modify monitoring or lease policy. Related incidents show same-location context only.
+- All 430 Xcode tests passed. Verified the universal Release bundle and loopback passkey flow. Local ad hoc signing still prevents Release launch under library validation.
+- See the [operational guide](RESILIENCE.md) for evidence, permissions, retention and limitations. [Local validation](WEB_UI_ACCEPTANCE.md) includes browser and SwiftUI captures. Still outstanding are hardware passkeys, physical Intel and mobile execution, VoiceOver, real delivery endpoints and a two-site recovery drill. No deployment or publication.
+
+## 2026-12-18 — WebUI 2.1 operational clarity
+
+- Kept the existing console shell. Refined the multi-node topology, added service-scoped node details, distinguished grant ownership from active role and application readiness, and added target-specific handover review. Expired evidence cannot confirm a switch.
+- Added drill-down check history to Overview, incident counts, expandable activity records, tab-local Back and Forward navigation and compact account controls. Documented [status meanings and the optional history response](WEB_UI_OPERATIONS.md). No new endpoint, persisted telemetry, production dependency or change to failover policy.
+- Debug and universal Release builds, package validation, 400 WitnessKit and 23 RuruClient tests passed. The ad hoc Release cannot launch under library validation without a signing team. Rehearsed sign-in, a lost connection, Stop and backup on loopback. Chromium and WebKit passed six widths in both appearances. The [local verification record](WEB_UI_ACCEPTANCE.md) includes captures and remaining physical device, assistive technology and live site checks. No deployment or release.
+
+## 2026-12-18 — WebUI 2.0
+
+- Reworked the Swift-embedded console, including sign-in and all administration pages. The grouped sidebar becomes a compact tablet rail or four phone destinations. Shared views support light, dark and system appearance.
+- Aligned the visible SwiftBot and Ruru icon sizes, replaced the hand-drawn refresh glyph with Lucide rotate-cw and limited the header badge to restricted browser controls. Rechecked 17 console and management tests and the Chromium and WebKit layouts after this adjustment. Physical device checks remain pending.
+- Separated management reachability, authority evidence, service activity and failover protection. Added a service catalogue, multi-node lease diagram, check history, incident timelines and searchable Activity. The [console guide](WEB_UI_OPERATIONS.md) documents precedence, telemetry limits and shared components.
+- Paused refreshes in hidden tabs, guarded stale commands and preserved drafts across routine updates. The Mac continues to own permissions. No new API, client contract, lease decision, privileged cache or production dependency.
+- Debug and universal Release builds passed, along with 400 WitnessKit and 23 RuruClient tests. Added isolated console scenarios, Chromium and WebKit checks and a virtual passkey rehearsal. See the [validation record](WEB_UI_ACCEPTANCE.md) for local evidence. Physical Safari and passkeys, assistive technology, Intel Sequoia operation and the two-site rehearsal remain open. No deployment or release.
+
 ## 2026-12-17 — Users and single-use WebUI invitations
 
 - Prepared build `2026121719` for private ShipHook testing against the existing 0.3.0 installation. The public release and Sparkle feeds are unchanged.

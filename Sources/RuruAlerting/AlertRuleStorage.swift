@@ -9,6 +9,8 @@ public struct AlertRulesFile: Codable, Equatable, Sendable {
     public var version = AlertRulesFile.currentVersion
     public var rules: [AlertRule] = []
     public var provisioned: [String] = []
+    // Local scheduling policy. Excluded from portable rules backups.
+    var maintenance: [MonitorWindow]?
 
     public init() {}
 }
@@ -53,5 +55,34 @@ public enum AlertRuleStorage {
             .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-damaged-\(stamp).json")
         do { try FileManager.default.moveItem(at: url, to: target); return target.lastPathComponent }
         catch { return nil }
+    }
+}
+
+/// UTC instants, half-open intervals. A finite deadline is mandatory.
+public struct MonitorWindow: Codable, Sendable, Equatable {
+    public static let reasons = ["Scheduled upgrade", "Network work", "Hardware service", "Recovery drill", "Other planned work"]
+    public let monitor: String
+    public let start: Date
+    public let end: Date
+    public let reason: String
+
+    public init(monitor: String, start: Date, end: Date, reason: String) {
+        self.monitor = monitor
+        self.start = start
+        self.end = end
+        self.reason = reason
+    }
+
+    public func active(at now: Date) -> Bool { start <= now && now < end }
+
+    func valid(at now: Date) -> Bool {
+        !monitor.isEmpty && monitor.utf8.count <= 256 && Self.reasons.contains(reason)
+            && start <= now + 90 * 86400 && end > now && (60...604800).contains(end.timeIntervalSince(start))
+    }
+
+    public func summary(at now: Date) -> String {
+        let dates = start.formatted(date: .abbreviated, time: .shortened) + " – " + end.formatted(date: .abbreviated, time: .shortened)
+        let status = active(at: now) ? "Maintenance · notifications muted" : end <= now ? "Maintenance ended" : "Maintenance scheduled"
+        return "\(status) · \(reason) · \(dates) \(TimeZone.current.identifier)"
     }
 }

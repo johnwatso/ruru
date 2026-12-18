@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import RuruClient
 import Synchronization
 import XCTest
@@ -6,7 +7,11 @@ import XCTest
 @testable import WitnessKit
 
 private let testActions = ConsoleActions(
-    render: { _, _, _ in "signed-in" }, execute: { _ in .init() })
+    render: { _, _, _ in "signed-in" },
+    execute: { command in
+        guard command.action == "history" else { return .init() }
+        return .init(periods: [.init(label: "24 hours", checks: 4, ok: 3, unknown: 2, latency: nil)])
+    })
 
 final class ManagementTests: XCTestCase {
     let host = "manage.example.net"
@@ -443,6 +448,30 @@ final class ManagementTests: XCTestCase {
             _ = await site.handle(try answer(pending, session: session, csrf: csrf))
             return await site.handle(op)
         }
+        var history = try request("/command", cookie: session)
+        history.body = try JSONEncoder().encode(
+            ConsoleCommand(id: UUID(), action: "history", target: "check", revision: "1", fields: [:]))
+        let deniedHistory = await site.handle(history)
+        XCTAssertEqual(deniedHistory.status, 401)
+        for action in ["planWindow", "cancelWindow"] {
+            let body = try JSONEncoder().encode(
+                ConsoleCommand(id: UUID(), action: action, target: "check", revision: "1", fields: [:]))
+            var withoutCSRF = try request("/command", cookie: session)
+            withoutCSRF.body = body
+            let denied = await site.handle(withoutCSRF)
+            XCTAssertEqual(denied.status, 401)
+            var withCSRF = try request("/command", cookie: session, csrf: csrf)
+            withCSRF.body = body
+            let challenge = await site.handle(withCSRF)
+            XCTAssertEqual(challenge.status, 428)
+        }
+        let report = try await perform("history", [:], target: "check")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: report.body) as? [String: Any])
+        let period = try XCTUnwrap((payload["periods"] as? [[String: Any]])?.first)
+        XCTAssertEqual(period["checks"] as? Int, 4)
+        XCTAssertEqual(period["ok"] as? Int, 3)
+        XCTAssertEqual(period["unknown"] as? Int, 2)
+        XCTAssertNil(period["latency"])
         let unvalidated = try await perform("restore", ["digest": digest])
         XCTAssertEqual(unvalidated.status, 400)
         let validated = try await perform("validate", ["digest": digest])
@@ -914,7 +943,33 @@ extension ManagementTests {
         XCTAssertFalse(first.invitation.isEmpty)
         await first.shutdown()
 
+        // A real process restart releases the socket. Here NWListener.cancel()
+        // runs asynchronously in the same process as the next launch.
+        func loopbackReleased() throws -> Bool {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            defer { close(fd) }
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = UInt16(port).bigEndian
+            address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+            let result = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if result == 0 { return true }
+            if errno == EADDRINUSE { return false }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+
         func relaunch() async throws -> ConsoleHost {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while try !loopbackReleased() {
+                guard ContinuousClock.now < deadline else { throw POSIXError(.EADDRINUSE) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
             let host = ConsoleHost(storage: storage)
             host.attach(model)
             for _ in 0..<150 {

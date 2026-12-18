@@ -33,6 +33,21 @@ let client = RuruLeaseClient(configuration: configuration, session: URLSession(c
 
 log.write(["ev": "start", "inst": instance, "node": nodeID, "pid": Int(getpid()), "retryMs": retryMs, "effectMs": effectMs])
 
+let confirmWork = args["confirm-work"] == "yes"
+if confirmWork {
+    Task {
+        while true {
+            do {
+                _ = try await client.reportCandidate(ready: true)
+                try await client.reportPresence(role: box.get()?.isValid == true ? .active : .standby)
+                try await client.reportOperationalStatus(state: .ready, components: [])
+                log.write(["ev": "candidate", "inst": instance])
+            } catch { log.write(["ev": "report_failed", "inst": instance]) }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        }
+    }
+}
+
 let maintainTask = Task {
     await client.maintain(retryInterval: .milliseconds(retryMs)) { state in
         let now = ChaosTime.nowNs()
@@ -57,6 +72,7 @@ let maintainTask = Task {
 // always record the outcome, including late arrivals after a process pause.
 let worker = Thread {
     var sequence = 0
+    var reportedTerm: Int64?
     let required = Duration.milliseconds(effectMs) + .milliseconds(periodMs)
     while true {
         if let lease = box.get(), ContinuousClock.now + required < lease.deadline {
@@ -66,6 +82,17 @@ let worker = Thread {
             sequence += 1
             effects.write(["t": land, "begin": begin, "land": land, "inst": instance, "node": nodeID,
                            "term": lease.term, "deadline": ChaosTime.ns(lease.deadline), "seq": sequence])
+            // Only the worker can attest to a completed test effect. No HTTP
+            // request blocks the lease maintenance callback or the worker.
+            if confirmWork, reportedTerm != lease.term, lease.isValid {
+                reportedTerm = lease.term
+                Task {
+                    do {
+                        try await client.confirmApplicationReady(for: lease)
+                        log.write(["ev": "confirmed", "inst": instance, "term": lease.term])
+                    } catch { log.write(["ev": "confirmation_failed", "inst": instance]) }
+                }
+            }
         }
         usleep(useconds_t(periodMs * 1000))
     }

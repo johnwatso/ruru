@@ -78,7 +78,22 @@ struct ConsoleCommand: Codable, Sendable {
     }
 }
 
+struct ConsolePeriod: Sendable {
+    let label: String
+    let checks: Int
+    let ok: Int
+    let unknown: Int
+    let latency: Int?
+
+    var json: [String: Any] {
+        var values: [String: Any] = ["label": label, "checks": checks, "ok": ok, "unknown": unknown]
+        values["latency"] = latency
+        return values
+    }
+}
+
 struct ConsoleResult: Sendable {
+    var periods: [ConsolePeriod]?
     var message = "Saved."
     var secret: String?
     var file: Data?

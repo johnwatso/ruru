@@ -102,6 +102,7 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
             "primaryPreference": .init(version: 1, enabled: true),
             "participantPresence": .init(version: 1, enabled: true),
             "ownerLocation": .init(version: 1, enabled: true),
+            "applicationConfirmation": .init(version: 1, enabled: true),
             "operationalStatus": .init(version: 1, enabled: true),
             "coordination": .init(version: 1, enabled: service.coordinationPolicy.enabled),
             "leaseSessions": .init(version: 1, enabled: true),

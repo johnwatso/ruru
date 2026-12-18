@@ -191,6 +191,7 @@ struct RuruAlert: Equatable {
 enum ParticipantActivityKind: String, Equatable {
     case onBattery, lowBattery, powerRestored, sessionEnding
     case operationalReady, operationalSynchronizing, operationalOutdated, operationalDegraded, operationalUnavailable
+    case applicationReady
     case failoverProtectionImpaired, failoverProtectionRestored
 
     var title: String {
@@ -199,6 +200,7 @@ enum ParticipantActivityKind: String, Equatable {
         case .lowBattery: "Battery low"
         case .powerRestored: "Power restored"
         case .sessionEnding: "Session ending soon"
+        case .applicationReady: "Application confirmed ready"
         case .operationalReady: "Operationally ready"
         case .operationalSynchronizing: "Synchronising"
         case .operationalOutdated: "Needs synchronisation"
@@ -214,6 +216,7 @@ enum ParticipantActivityKind: String, Equatable {
         case .lowBattery: "battery.0percent"
         case .powerRestored: "powerplug"
         case .sessionEnding: "bolt.shield"
+        case .applicationReady: "checkmark.seal.fill"
         case .operationalReady: "checkmark.seal"
         case .operationalSynchronizing: "arrow.triangle.2.circlepath"
         case .operationalOutdated: "arrow.clockwise"
@@ -226,6 +229,7 @@ enum ParticipantActivityKind: String, Equatable {
 
     var source: String {
         switch self {
+        case .applicationReady: "Application-reported"
         case .onBattery, .lowBattery, .powerRestored, .sessionEnding: "SwiftBot-reported"
         case .operationalReady, .operationalSynchronizing, .operationalOutdated, .operationalDegraded:
             "SwiftBot-reported"
@@ -325,11 +329,15 @@ struct OperationalAlertMonitor {
     // Missing evidence leaves an open incident intact across inconclusive polls.
     private var protectionReadings: [String: ProtectionReading] = [:]
     private var protectionImpaired: [String: Date] = [:]
+    private var lastStandby: [String: String] = [:]
+    private var lostContactAt: [String: TimeInterval] = [:]
+    private var protectionDetail: [String: String] = [:]
 
     mutating func observe(_ observations: [OperationalStatusObservation], participants: [ParticipantObservation],
                           owners: [String: String], serviceNames: [String: String], at now: Date,
                           uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                          eligibleStandbys: [String: Set<String>] = [:])
+                          eligibleStandbys: [String: Set<String>] = [:],
+                          assessments: [String: ConsoleService] = [:])
         -> (alerts: [RuruAlert], events: [ParticipantActivityTransition]) {
         let roles = Dictionary(uniqueKeysWithValues: participants.filter(\.fresh).map {
             (NodeKey(clusterID: $0.clusterID, nodeID: $0.nodeID), $0.role)
@@ -403,29 +411,64 @@ struct OperationalAlertMonitor {
         }
 
         protectionReadings.removeAll(keepingCapacity: true)
+        protectionDetail.removeAll(keepingCapacity: true)
+        lastStandby = lastStandby.filter { serviceNames[$0.key] != nil }
+        lostContactAt = lostContactAt.filter { serviceNames[$0.key] != nil }
         for (clusterID, service) in serviceNames.sorted(by: { $0.key < $1.key }) {
-            guard let owner = owners[clusterID], !owner.isEmpty else { continue }
-            if !protectedServices.contains(clusterID) {
+            guard let owner = owners[clusterID], !owner.isEmpty else { lostContactAt[clusterID] = nil; continue }
+            let screen = assessments[clusterID]
+            if let screen {
+                guard screen.granted, screen.managed, screen.owner?.id == owner else {
+                    lostContactAt[clusterID] = nil
+                    continue
+                }
+                let holder = screen.owner?.name ?? "Unknown"
+                if screen.protected, let next = screen.eligible.first {
+                    lastStandby[clusterID] = next.id
+                    lostContactAt[clusterID] = nil
+                    protectionDetail[clusterID] = "Lease holder · \(holder). \(next.name) is eligible for automatic takeover."
+                } else if let id = lastStandby[clusterID] {
+                    let prior = screen.otherNodes.first { $0.id == id }
+                    // Missing heartbeat/candidate data uses the same monotonic grace as stale app reports.
+                    // Explicit policy changes and fresh negative reports are actionable immediately.
+                    if screen.auto, let prior, prior.paired, prior.priority != nil, !prior.excluded,
+                       !(prior.reportFresh == true && prior.reportIssue), prior.candidate != false,
+                       (!prior.contactFresh || prior.reportFresh != true || prior.candidate == nil) {
+                        let start = lostContactAt[clusterID] ?? uptime
+                        lostContactAt[clusterID] = start
+                        if protectionImpaired[clusterID] == nil && uptime - start < Self.staleAlertGrace { continue }
+                    } else {
+                        lostContactAt[clusterID] = nil
+                    }
+                    lostStandby.insert(clusterID)
+                    let reason = screen.auto ? prior.map { "\($0.name) · \($0.reason)" } ?? screen.explanation : screen.explanation
+                    protectionDetail[clusterID] = "Lease holder · \(holder). \(reason) Review recovery readiness in Services."
+                } else {
+                    // No observed protected baseline. Never invent a loss on first startup.
+                    continue
+                }
+            }
+            if !(screen?.protected ?? protectedServices.contains(clusterID)) {
                 guard lostStandby.contains(clusterID) else { continue }
                 protectionReadings[clusterID] = .impaired(since: protectionImpaired[clusterID] ?? now)
                 guard protectionImpaired[clusterID] == nil else { continue }
                 protectionImpaired[clusterID] = now
                 events.append(.init(clusterID: clusterID, nodeID: "ruru", nodeName: "Ruru", date: now,
                                     kind: .failoverProtectionImpaired,
-                                    detail: "Ruru can no longer confirm a ready standby."))
+                                    detail: protectionDetail[clusterID] ?? "Ruru can no longer confirm a ready standby."))
                 alerts.append(.init(kind: .failoverProtectionImpaired, key: "protection|\(clusterID)",
                                     title: "\(service) failover protection is impaired",
-                                    detail: "The service has an owner, but Ruru can no longer confirm a ready standby.",
+                                    detail: protectionDetail[clusterID] ?? "The service has an owner, but Ruru can no longer confirm a ready standby.",
                                     context: .init(service: service)))
             } else {
                 protectionReadings[clusterID] = .protected
                 guard protectionImpaired.removeValue(forKey: clusterID) != nil else { continue }
                 events.append(.init(clusterID: clusterID, nodeID: "ruru", nodeName: "Ruru", date: now,
                                     kind: .failoverProtectionRestored,
-                                    detail: "Ruru observed an operationally ready standby."))
+                                    detail: protectionDetail[clusterID] ?? "Ruru observed an operationally ready standby."))
                 alerts.append(.init(kind: .failoverProtectionRestored, key: "protection|\(clusterID)",
                                     title: "\(service) failover protection is restored",
-                                    detail: "Ruru observed an operationally ready standby again.",
+                                    detail: protectionDetail[clusterID] ?? "Ruru observed an operationally ready standby again.",
                                     context: .init(service: service)))
             }
         }
@@ -471,13 +514,13 @@ struct OperationalAlertMonitor {
                     trigger: .protectionImpaired, subject: subject,
                     shape: .condition(.active(.init(since: since, confirmed: true, maxGap: 30))),
                     title: "\(subject.name) failover protection is impaired",
-                    detail: "The service has an owner, but Ruru can no longer confirm a ready standby.",
+                    detail: protectionDetail[clusterID] ?? "The service has an owner, but Ruru can no longer confirm a ready standby.",
                     basis: .ruruObserved, observedAt: now))
             case .protected:
                 signals.append(AlertSignal(
                     trigger: .protectionImpaired, subject: subject, shape: .condition(.clear),
                     title: "\(subject.name) failover protection is restored",
-                    detail: "Ruru observed an operationally ready standby again.", basis: .ruruObserved, observedAt: now))
+                    detail: protectionDetail[clusterID] ?? "Ruru observed an operationally ready standby again.", basis: .ruruObserved, observedAt: now))
             case nil:
                 signals.append(AlertSignal(
                     trigger: .protectionImpaired, subject: subject, shape: .condition(.inconclusive),

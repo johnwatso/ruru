@@ -10,6 +10,11 @@ opt-in resource catalogue is now implemented; see [the v1 client contract](COORD
 Routing, replication and work assignment remain future work. Existing lease
 clients remain compatible.
 
+The [long-term plan](FUTURE_COORDINATION.md) builds on these boundaries.
+Private networking is optional. A participating Mac could volunteer spare
+capacity over an existing authenticated connection. SwiftBot Rewind is the
+first proposed workload, separate from the recording directory already in use.
+
 ## Shared concepts
 
 Keep the shared model small and application-neutral. Introduce these concepts
@@ -96,6 +101,22 @@ alone cannot prove execution or exactly-once effects. Exclusive work needs
 resource-appropriate fencing and cooperating clients; retain the existing lease
 terms and deadlines wherever the lease capability is used.
 
+For future capabilities, keep four decisions independent.
+
+| Question | Evidence required |
+| --- | --- |
+| Can the installation connect? | An approved transport to the intended endpoint. Network membership confers no Ruru privileges. |
+| May it receive work? | An authenticated installation, service permission, local consent, fresh capacity and application approval for the data. |
+| May this result be accepted? | A current job attempt, matching inputs and permissions, and application validation. A workload lease covers that attempt only. |
+| May it take over or perform exclusive work? | Existing managed selection and verified synchronisation govern takeover. Only a current service grant permits fenced effects. |
+
+Capacity, workload history and path quality must never feed eligibility,
+readiness, promotion or renewal. A standby must be able to stop work locally
+without waiting for a scheduler. Keep payloads and results with the apps.
+For each new public capability, ship authenticated discovery, a typed
+[RuruClient](../Clients/RuruClient/README.md) API, documentation and real-server
+conformance tests together. Preserve old clients and lease JSON.
+
 ## Safety and capacity
 
 Keep the lease store, its lifetime locks, fencing terms and restart quarantine
@@ -104,10 +125,10 @@ Broad coordination may degrade independently; authority readiness and capability
 readiness must be distinguished without changing the current `/health` contract.
 
 Bound reports, catalogue pages, retained metadata, concurrent requests and
-background work. The current listener's 4 KiB body limit and shared 32-request
-admission budget suit lease traffic. Catalogue reporting needs an explicit
-pagination/batch contract and an admission/storage execution strategy that keeps
-long reports or scans from delaying renewals. Changes to shared limits require
+background work. Preserve [listener admission limits](ARCHITECTURE.md#wire-compatibility)
+and the [catalogue's bounded batches and pages](COORDINATION_API.md).
+The larger encrypted checkpoint envelope is specific to the relay. New work
+needs independent limits so scans cannot delay renewals. Changes to shared limits require
 lease-focused load and failure validation on the target Mac.
 
 Keep capability storage and migrations distinct from the lease schema and commit
@@ -116,10 +137,11 @@ provide sufficient isolation when implementing a real capability. Each store
 needs explicit ownership, recovery and migration rules; existing authority data
 must never be silently replaced or restored to older terms.
 
-Authorize access by service, capability and operation. The current shared service
-token trusts participants within that group; a reported node ID is not separately
-authenticated identity. Define participant authentication and operator permissions
-before introducing per-node restrictions or destructive cross-server operations.
+Authorize access by service, capability and operation. The shared service
+token trusts participants within that group. A reported node ID alone cannot
+authenticate an installation. Build restricted operations on the individual
+pairing and revocation model in [managed services](MANAGED_SERVICES.md),
+with explicit permissions for each new operation.
 Keep secrets in Keychain and out of resource metadata, advertised URLs and logs.
 Validate advertised origins and scope any probes to configured destinations.
 

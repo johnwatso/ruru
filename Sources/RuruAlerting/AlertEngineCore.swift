@@ -36,6 +36,14 @@ public struct AlertEngineCore: Sendable {
         var incidentID: String?
         var lastOpenNoticeAt: Date?
         var lastEventNoticeAt: Date?
+        var validThrough: Date?
+    }
+
+    // Suppress only notifications. Monitoring, conditions, evidence and incidents continue.
+    var maintenance: [String: MonitorWindow] = [:]
+
+    private func muted(_ subject: SubjectRef, _ now: Date) -> Bool {
+        subject.source == .monitoring && maintenance[subject.id]?.active(at: now) == true
     }
 
     public var policy: Policy
@@ -183,7 +191,7 @@ public struct AlertEngineCore: Sendable {
             var track = tracks[key] ?? Track(subject: incident.subject)
             defer { tracks[key] = track }
             let severity = incident.severity
-            let quiet = isQuiet(rule, severity, now)
+            let quiet = muted(incident.subject, now) || isQuiet(rule, severity, now)
 
             if incident.isOpen {
                 if incident.flapping {
@@ -200,10 +208,23 @@ public struct AlertEngineCore: Sendable {
                     continue
                 }
                 if incident.needsOpenNotice, !incident.flapping, !quiet,
+                   incident.heldForMaintenance != true || now <= (track.validThrough ?? .distantPast),
                    cooldownElapsed(rule, track.lastOpenNoticeAt, now) {
                     effects += notify(.opened, rule, descriptor, &incident, severity: severity, now: now,
                                       title: incident.title, body: incident.detail + " It is still unresolved.", track: &track)
                     incident.needsOpenNotice = false
+                    incident.heldForMaintenance = nil
+                } else if incident.noticeOutstanding, !incident.flapping, !quiet, incident.escalatedAt == nil,
+                          let delay = rule.escalateSeconds, let last = incident.lastNotifiedAt,
+                          let validThrough = track.validThrough, now <= validThrough,
+                          now.timeIntervalSince(incident.stateChangedAt) >= Double(delay),
+                          now.timeIntervalSince(last) >= 60,
+                          cooldownElapsed(rule, track.lastOpenNoticeAt, now) {
+                    incident.escalatedAt = now
+                    effects += notify(.reminder, rule, descriptor, &incident, severity: .critical, now: now,
+                                      title: "Escalation · " + incident.title,
+                                      body: incident.detail + " Unresolved since " + incident.stateChangedAt.ISO8601Format(),
+                                      track: &track)
                 } else if incident.noticeOutstanding, !incident.flapping, !quiet, let interval = rule.repeatSeconds,
                           now.timeIntervalSince(incident.lastNotifiedAt ?? incident.openedAt) >= TimeInterval(interval) {
                     let elapsed = Threshold.durationText(Int(now.timeIntervalSince(incident.openedAt)))
@@ -246,6 +267,10 @@ public struct AlertEngineCore: Sendable {
         let severity = rule.effectiveSeverity(descriptor)
         var entry = makeEntry(.event, rule, signal.subject, incident: nil, title: signal.title, detail: signal.detail,
                               severity: severity, now: now)
+        if muted(signal.subject, now) {
+            entry.suppressedReason = "planned maintenance"
+            return [.history(entry, nil)]
+        }
         if rule.cooldownSeconds > 0, let last = track.lastEventNoticeAt, now.timeIntervalSince(last) < TimeInterval(rule.cooldownSeconds) {
             entry.suppressedReason = "cooldown"
             return [.history(entry, nil)]
@@ -288,6 +313,7 @@ public struct AlertEngineCore: Sendable {
 
         switch state {
         case .inconclusive:
+            track.validThrough = nil
             // No evidence either way: keep pending evidence and unverified incidents as they are.
             return []
 
@@ -304,6 +330,7 @@ public struct AlertEngineCore: Sendable {
             }
 
         case .active(let evidence):
+            track.validThrough = min(now, signal.observedAt).addingTimeInterval(evidence.maxGap)
             var run: Run
             if var current = track.run, now >= current.lastFreshAt, now.timeIntervalSince(current.lastFreshAt) <= evidence.maxGap {
                 current.count += 1; current.lastFreshAt = now; run = current
@@ -387,7 +414,14 @@ public struct AlertEngineCore: Sendable {
         incident.title = signal.title; incident.detail = signal.detail; incident.subject = signal.subject
         incident.verification = .verified; incident.stateChangedAt = now
 
-        if incident.flapCount >= policy.flapThreshold {
+        incident.escalatedAt = nil
+        incident.heldForMaintenance = nil
+        if muted(incident.subject, now) {
+            incident.heldForMaintenance = true
+            incident.needsOpenNotice = true
+            effects.append(.history(makeEntry(.opened, rule, signal.subject, incident: incident, title: signal.title,
+                                              detail: signal.detail, severity: severity, now: now, suppressed: "planned maintenance"), nil))
+        } else if incident.flapCount >= policy.flapThreshold {
             if !incident.flapping {
                 incident.flapping = true
                 effects += notify(.flapping, rule, descriptor, &incident, severity: severity, now: now,
@@ -431,7 +465,10 @@ public struct AlertEngineCore: Sendable {
             .history(makeEntry(.recovered, rule, incident.subject, incident: incident, title: signal.title,
                                detail: signal.detail, severity: .info, now: now, suppressed: reason), notification)
         }
-        if incident.flapping {
+        if muted(incident.subject, now) {
+            effects.append(record("planned maintenance", notification: nil))
+            incident.noticeOutstanding = false
+        } else if incident.flapping {
             // Stabilisation in tick() sends one "stable again" notice later.
             effects.append(record("flapping", notification: nil))
         } else if !rule.notifyOnRecovery {

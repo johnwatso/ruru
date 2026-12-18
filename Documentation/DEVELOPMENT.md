@@ -39,11 +39,12 @@ and [acceptance record](WEB_UI_ACCEPTANCE.md) as capabilities change.
 The optional ManagementTests browser fixture requires a private empty
 scratch directory. With TEST_RUNNER_RURU_FIXTURE set to its path, run
 `xcodebuild -project Ruru.xcodeproj -scheme Ruru -only-testing:WitnessKitTests/ManagementTests/testBrowserFixture test`.
+See the [browser console guide](WEB_UI_OPERATIONS.md#local-verification) for
+the automated rehearsal and isolated visual fixtures.
 Only the unit test target accepts localhost for WebAuthn. The fixture writes
 a ready file with an ephemeral port and disposable invitation. Visit
 http://localhost on that port in a fresh browser profile with a virtual
-user-verifying CTAP2 authenticator. Register, write the matching digits
-without a newline to the approve file, wait for approved, sign in and
+user-verifying CTAP2 authenticator. Register, sign in separately and
 open Services. Check that the AKL owner and IVC standby appear. Take the
 browser offline for 16 seconds. The protection badge should disappear and
 Stop should become unavailable. Reconnect, select Services, confirm Stop

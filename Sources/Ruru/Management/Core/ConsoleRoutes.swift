@@ -176,7 +176,8 @@ extension ConsoleAuthority {
                 sweep()
                 guard enabled, sessions[sid] != nil else { throw ConsoleError.denied }
                 if command.action == "validate" { upload?.validated = command["digest"] }
-                var payload: [String: String] = ["message": result.message]
+                var payload: [String: Any] = ["message": result.message]
+                if command.action == "history" { payload["periods"] = result.periods?.map(\.json) }
                 payload["secret"] = result.secret
                 payload["file"] = result.file?.base64EncodedString()
                 payload["name"] = result.name

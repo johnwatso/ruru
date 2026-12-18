@@ -1,0 +1,68 @@
+{
+  "authorityDefiniteOverlaps" : 0,
+  "authorityDisjointByDecision" : 0,
+  "authorityMatchedGrants" : 2,
+  "authorityOverlapExamples" : [
+
+  ],
+  "authorityPossibleExamples" : [
+
+  ],
+  "authorityPossibleOverlaps" : 0,
+  "authorityTermReuse" : 0,
+  "crashToAcknowledgementSeconds" : 30.648668832999999,
+  "crashToGrantSeconds" : 30.438685750000001,
+  "distinctTerms" : 2,
+  "durationS" : 33.162698624999997,
+  "effects" : 11,
+  "effectsAfterDeadline" : 0,
+  "fencedAccepted" : 11,
+  "fencedAcceptedAfterDeadline" : 0,
+  "fencedRejected" : 0,
+  "fencedSameTermOtherInstance" : 0,
+  "grantsSeen" : 2,
+  "maxEffectLatenessMs" : 0,
+  "maxNoOwnerGapS" : 30.425972083000001,
+  "maxOverlapMs" : 0,
+  "noOwnerTimeS" : 30.553805292,
+  "oscillations" : 0,
+  "overlapExamples" : [
+
+  ],
+  "overlaps" : 0,
+  "ownershipLosses" : 1,
+  "participantIntervals" : 2,
+  "releasesOrderedByAuthority" : 0,
+  "renewClientLatency" : {
+    "n" : 0
+  },
+  "renewFailures" : 0,
+  "renewServerLatency" : {
+    "n" : 0
+  },
+  "renewTotal" : 0,
+  "safetyHolds" : true,
+  "scenario" : "application-confirmed",
+  "seed" : 1,
+  "statusCounts" : {
+    "\/v1\/operational-status\/application-ready:200" : 2,
+    "\/v1\/operational-status\/report:200" : 16,
+    "\/v1\/participants\/report:200" : 16,
+    "\/v1\/service:200" : 4,
+    "\/v1\/service\/candidate:200" : 16,
+    "acquire:200" : 2,
+    "acquire:409" : 29,
+    "release:200" : 1
+  },
+  "termViolationExamples" : [
+
+  ],
+  "termViolations" : 0,
+  "transitions" : 1,
+  "unfencedConcurrentExamples" : [
+
+  ],
+  "unfencedConcurrentPairs" : 0,
+  "unfencedStaleLandings" : 0,
+  "validTimeS" : 0.64534766700000001
+}

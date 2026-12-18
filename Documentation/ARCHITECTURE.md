@@ -42,6 +42,11 @@ credential-free and unprobed, independently of resource catalogue opt-in.
 Fresh UPS, battery and planned-session transitions are also edge-triggered;
 their alert category is opt-in. A bounded DuckDB participant activity history
 is separate from ownership history and is never an authority input.
+The opt-in applicationConfirmation v1 report binds a workload acknowledgement
+to a live paired lease session. The store reuses its existing owner validation
+and writes one bounded participant event. This evidence is used exclusively
+by history and activity. See [integration requirements](INTEGRATIONS.md#application-confirmation-v1).
+
 The versioned operational-status capability is an additional bounded,
 in-memory diagnostic channel. It uses authenticated node reports with stable
 component codes, expires after restart, and is never an authority input.
@@ -50,8 +55,12 @@ history: SwiftBot-reported ready/synchronising/outdated/degraded states are
 labelled separately from Ruru-observed stale reports and failover-protection
 changes. A previously ready standby becoming degraded or stale can alert the
 operator even while the current owner remains healthy. Ruru confirms protection
-only when a service has a current lease owner and a different node in that
-service has both a fresh standby role and a fresh ready report. A promoted
+only for managed running policy with automatic failover, current authority
+evidence, a current lease owner and a different paired, ranked, non-excluded
+candidate with fresh positive eligibility, standby role and application readiness.
+The native and browser consoles and the existing poll detector use the same
+sampled predicate. See [resilience](RESILIENCE.md) for check definitions,
+monitor-only maintenance and recovery measurements. A promoted
 standby cannot count itself. Losing the owner or starting without evidence
 leaves protection unverified and any open incident unresolved.
 Stale/unavailable readiness reports must remain unavailable

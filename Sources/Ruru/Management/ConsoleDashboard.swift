@@ -81,70 +81,40 @@ extension WitnessAppModel {
         let services = configuration.guardedServices
         let current = services.first(where: { $0.id == id }) ?? services.first
         let rev = consoleRevision
-        let incidents = alertSnapshot.openIncidents
         var html = "<div class=title><h1>\(page.escaped)</h1></div>"
         switch page {
-        case "Overview":
-            var attention = ""
-            if console.scope != .full {
-                html +=
-                    "<p>Browser controls · " + console.scope.title
-                    + ". The Mac’s Remote Access settings control which actions are available.</p>"
-            }
-            if state != .running || isRecovering {
-                attention += UI.row("Client listener · " + statusText, UI.link("Remote Access", "Review"))
-            }
-            if legacyStorageNeedsReplacement || snapshotError != nil {
-                attention += UI.row("Storage needs attention", UI.link("Storage", "Review"))
-            }
-            if alertDeliveryError != nil || !alertSnapshot.deliveryProblems.isEmpty {
-                attention += UI.row("Alert delivery failed", UI.link("Notifications", "Review"))
-            }
-            if !incidents.isEmpty {
-                attention += UI.row("\(incidents.count) open incidents", UI.link("Incidents", "Review"))
-            }
-            if !pairingRequests.isEmpty {
-                attention += UI.row("Pairing requests", UI.link("Choose", "Review"))
-            }
-            if !attention.isEmpty { html += UI.panel("Needs attention", attention) }
-            var list = ""
-            for s in services {
-                let v = serviceScreen(s, summaryRevision: rev)
-                list +=
-                    UI.row(s.name, UI.link("Services", UI.observation(v.status), s.id))
-                    + "<small>\(v.available && v.running ? "Active" : "Last grant") · \(v.owner?.name.escaped ?? "None")　 Standby · \(v.standby?.name.escaped ?? "None")</small>"
-            }
-            html += UI.panel("Services", list + UI.link("Choose", "Manage services"))
-            let down = monitorStates.values.filter { $0.status == .down }.count
-            html += UI.panel(
-                "Monitors",
-                UI.row(
-                    "\(configuration.monitorTargets.count) checks · \(down) down",
-                    UI.link("Monitors", "View all")))
-            html += UI.panel(
-                "Ruru Mac",
-                UI.row("Authority · \(statusText)", UI.link("Settings", "Settings"))
-                    + "<p>Client route · \(internetStatus.state.rawValue)　 Management · Connected</p>")
+        case "Overview": html += overviewPage()
         case "Services", "Choose", "Manage":
-            if let current, page == "Services" {
-                let view = serviceScreen(current)
+            if let current, page == "Services", services.count == 1 || current.id == id {
+                var view = serviceScreen(current)
+                let history = recoveryHistory(current)
+                view.recoveryRows = history.isEmpty ? "<p>No recent recovery or ownership records.</p>" : history.map {
+                    UI.event($0.title, $0.detail, $0.time.formatted(date: .abbreviated, time: .standard), 6)
+                }.joined()
+                let entries = operationalEvents(current, includeAlerts: false)
+                view.activity = entries.prefix(4).map { $0.html(compact: true) }.joined()
+                func activity(_ id: String) -> String {
+                    entries.lazy.filter { $0.node == id }.prefix(6).map { $0.html(compact: false) }.joined()
+                }
+                if let owner = view.owner { view.owner?.activity = activity(owner.id) }
+                for i in view.nodes.indices { view.nodes[i].activity = activity(view.nodes[i].id) }
                 return UI.shell(
                     page,
-                    UI.service(view) + transferProgress(current, screen: view) + pairingPanel(current)
-                        + pairingPanel(nil), title: current.name, user: user)
+                    UI.service(view, transfer: transferProgress(current, screen: view),
+                               switching: pendingHandover(current, screen: view)) + pairingPanel(current)
+                        + pairingPanel(nil), title: current.name, user: user, incidents: alertSnapshot.openIncidents.count)
             }
             if let current, page == "Manage", current.id == id {
-                html += manageService(current)
+                html = "<div class=title><h1>Manage \(current.name.escaped)</h1></div>" + manageService(current)
                 break
             }
             var list = ""
             for s in services {
-                list +=
-                    UI.row(s.name, UI.link("Services", "View", s.id) + UI.link("Manage", "Manage", s.id))
-                    + pairingPanel(s)
+                list += UI.serviceCard(serviceScreen(s, summaryRevision: rev)) + pairingPanel(s)
             }
             html = "<div class=title><h1>Services</h1></div>" + pairingPanel(nil)
-            if !list.isEmpty { html += UI.panel("Guarded services", list) }
+            if !list.isEmpty { html += UI.panel("Guarded services", UI.filters("Search services", ["Running", "Protected", "Unprotected", "Unverified"]) + list) }
+            else { html += UI.empty("No services configured", "Invite an installation or create a custom service below.", 1) }
             html += UI.panel(
                 "Add Service",
                 UI.form("invite", "Invite SwiftBot", css: "primary")
@@ -154,44 +124,15 @@ extension WitnessAppModel {
                             "create", "Create", "", "\(rev)",
                             UI.field("Name", "name") + UI.field("Cluster identifier", "cluster")
                                 + UI.field("Lease seconds", "seconds", "30", type: "number"))))
-        case "Incidents":
-            if incidents.isEmpty {
-                html += UI.panel("No open incidents", "<p>Check Activity for past recoveries.</p>")
-            }
-            for item in incidents {
-                let ack =
-                    item.acknowledgedAt == nil
-                    ? UI.form(
-                        "ack", "Acknowledge", item.id, "", "",
-                        "Stop reminders? The incident stays open until recovery."
-                    ) : "Acknowledged"
-                html += UI.panel(
-                    item.ruleName,
-                    "<p>\(item.subject.name.escaped) · \(item.verification.rawValue)</p>"
-                        + "<p>Check the latest report, the device and its network. Acknowledge to stop reminders.</p>"
-                        + ack)
-            }
-        case "Activity":
-            html += UI.link("Audit Log", "View Audit Log →")
-            html += UI.field("Search recent activity", "query").replacingOccurrences(
-                of: "<input", with: "<input id=filter")
-            let ownershipEvents =
-                current.flatMap { $0.id == id ? self.events(for: $0.clusterID) : nil } ?? snapshot?.events ?? []
-            html += UI.panel("Ownership", ownershipEvents.prefix(80).map(consoleEvent).joined())
-            html += UI.panel(
-                "Monitoring & notifications",
-                alertSnapshot.history.prefix(60).map {
-                    UI.event(
-                        $0.subjectName, $0.ruleName + " · " + $0.kind.title,
-                        UI.age(-$0.time.timeIntervalSinceNow), 5)
-                }.joined())
+        case "Incidents": html += incidentsPage()
+        case "Activity": html += activityPage(id)
         case "Audit Log":
-            html += UI.link("Activity", "← Activity")
-            html += UI.field("Search audit log", "query").replacingOccurrences(
-                of: "<input", with: "<input id=filter")
+            html += UI.link("Activity", UI.icon(22) + "Back to Activity")
+            html += UI.filters("Search audit log", [])
             html += UI.panel(
                 "Recent changes",
                 "<p>Last 500 entries on this Mac. Accepted requests may still need confirmation in Services.</p>"
+                    + (user.audit.isEmpty ? "<p>No audit entries yet.</p>" : "")
                     + auditRows(user.audit).map { row in
                         let parts = row.components(separatedBy: "  ")
                         return UI.event(parts.dropFirst().joined(separator: "  "), parts.first ?? "", "", 19)
@@ -200,11 +141,17 @@ extension WitnessAppModel {
         case "Users":
             html += usersPage(user)
         case "Remote Access":
+            let selected = services.first { $0.id == console.serviceID }
+            let scope = console.scope == .service ? selected.map { "Only " + $0.name } ?? "No selected service" : console.scope.title
+            html += UI.panel("Browser permissions",
+                UI.row("Mac policy", UI.badge(scope, .accent))
+                + "<p>Only the Ruru Mac can change this limit. It applies to every browser. Only the owner can manage membership and address trials.</p>"
+                + "<p>Service controls and host maintenance depend on this policy. Your own passkeys and sessions remain available.</p>")
             html += UI.panel(
                 "Management",
                 "<p>\(user.origin.escaped) · Passkeys only</p><p>Dedicated loopback port \(console.port) · \(console.scope.title). Use the Mac or an existing SSH session to repair this route.</p>"
                     + UI.link("Passkeys", UI.passkeyIcon + "Manage passkeys"))
-            html += UI.panel("Users", UI.link("Users", "View users and invitations"))
+            html += UI.link("Users", UI.icon(20) + "Users and invitations")
             if user.isOwner {
                 if let trial = console.trial {
                     var details =
@@ -246,8 +193,12 @@ extension WitnessAppModel {
             var route =
                 "<p>\(configuration.publicEndpoint.escaped) · \(internetStatus.state.rawValue)</p>"
             if let checks = transportDiagnostics {
-                route += UI.row("Local listener", checks.localListener.health.rawValue)
-                route += UI.row("Public health", checks.publicHealth.health.rawValue)
+                func probe(_ hop: WitnessTransportDiagnostics.Hop) -> String {
+                    guard let date = hop.checkedAt else { return "Not checked" }
+                    return hop.health.rawValue.capitalized + " · " + date.formatted().escaped
+                }
+                route += UI.row("Last local test", probe(checks.localListener))
+                route += UI.row("Last public test", probe(checks.publicHealth))
                 route += UI.row("Connector retries", String(checks.connector.retryAttempts))
             }
             route += UI.form("inspect", "Test route", "", rev)
@@ -265,11 +216,12 @@ extension WitnessAppModel {
                         + UI.field("Cloudflare API token", "token", type: "password"), impact))
             html += UI.panel("Client Internet Access", route)
         case "Settings":
+            html += UI.panel("Display", UI.appearance)
             let links = ["Passkeys", "Users", "Notifications", "Remote Access", "Storage"].map {
                 UI.row($0, UI.link($0, ($0 == "Passkeys" ? UI.passkeyIcon : "") + "Manage"))
             }.joined()
             html += UI.panel(
-                user.name + (user.isOwner ? " · Owner" : " · Admin"), links + UI.form("logout", "Sign out"))
+                user.name == "Owner" ? "Owner" : user.name + (user.isOwner ? " · Owner" : " · Admin"), links + UI.form("logout", "Sign out"))
             var startup = UI.form(
                 "startup", "Save startup settings", "", rev,
                 UI.check(
@@ -327,7 +279,7 @@ extension WitnessAppModel {
                 user.sessions.map { item in
                     UI.row(
                         item.name + " · " + item.since.formatted(),
-                        item.current ? "This browser" : UI.form("sessionEnd", "End session", item.ref))
+                        item.current ? "This browser" : UI.form("sessionEnd", "End session", item.ref, "", "", "Sign out this browser session?"))
                 }.joined()
                     + UI.form(
                         "logoutAll", "Sign out everywhere", "", "", "", "End every session including this one?")
@@ -355,9 +307,8 @@ extension WitnessAppModel {
                 + UI.panel("Support", UI.form("diagnostics", "Download redacted report"))
         case "Notifications": html += notificationsPage()
         default:
-            html += UI.panel(
-                "Ruru", UI.names.map { UI.link($0, $0) }.joined() + UI.form("logout", "Sign out"))
+            html += "<nav class=more aria-label=More>\(UI.nav(page,more:true))</nav>" + UI.form("logout", "Sign out")
         }
-        return UI.shell(page, html, user: user)
+        return UI.shell(page, html, user: user, incidents: alertSnapshot.openIncidents.count)
     }
 }

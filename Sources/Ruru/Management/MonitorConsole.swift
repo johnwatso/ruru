@@ -1,8 +1,76 @@
 import CryptoKit
 import Foundation
+import RuruAlerting
 import WitnessKit
 
+/// Presentation only. Never feed inferred freshness back to monitoring or alerts.
+enum CheckDisplay: String, CaseIterable {
+    case down = "Down", degraded = "Degraded", stale = "Stale", unknown = "Unknown"
+    case pending = "Pending", healthy = "Healthy", paused = "Paused"
+
+    init(_ target: MonitorTarget, _ state: MonitorState?, slow: Bool = false) {
+        guard target.enabled else { self = .paused; return }
+        guard !target.needsAttention else { self = .unknown; return }
+        guard let state, let last = state.last else { self = .pending; return }
+        let age = -last.time.timeIntervalSinceNow
+        if age < -5 || age > Double(2 * target.intervalSeconds + target.timeoutSeconds) { self = .stale }
+        else if last.inconclusive { self = .unknown }
+        else if state.status == .down { self = .down }
+        else if !last.ok || last.uplink == .likelyCellular || slow { self = .degraded }
+        else if target.enhancedStatus {
+            if !state.statusDocumentIsCurrent || state.statusDocument?.state == .unknown { self = .unknown }
+            else { self = state.statusDocument?.state == .ready ? .healthy : .degraded }
+        } else { self = state.status == .up ? .healthy : .unknown }
+    }
+
+    var tone: UI.Tone {
+        switch self {
+        case .down: .bad
+        case .healthy: .good
+        case .degraded, .stale: .warn
+        default: .quiet
+        }
+    }
+}
+
 extension WitnessAppModel {
+    func checkDisplay(_ t: MonitorTarget) -> CheckDisplay {
+        CheckDisplay(t, monitorStates[t.id], slow: latencyIncident(t))
+    }
+
+    private func latencyIncident(_ t: MonitorTarget) -> Bool {
+        alertSnapshot.openIncidents.contains {
+            $0.trigger == .monitorSlow && $0.subject.id == t.id && $0.verification == .verified
+        }
+    }
+
+    func checkReason(_ t: MonitorTarget) -> String {
+        let state = monitorStates[t.id]
+        switch checkDisplay(t) {
+        case .paused: return "Paused. Past results only."
+        case .pending: return "Waiting for the first observation."
+        case .stale: return "No current result within the expected check window."
+        case .unknown:
+            if t.needsAttention { return "Review configuration on the Ruru Mac." }
+            if state?.last?.inconclusive == true { return "Inconclusive check. No change confirmed." }
+            return "Current application status unavailable."
+        case .down: return "Failure threshold reached · \(state?.consecutiveFailures ?? 0) consecutive failures."
+        case .degraded:
+            if state?.last?.ok == false {
+                return "Failed check · \(state?.consecutiveFailures ?? 0) of \(t.failureThreshold) before Down."
+            }
+            var reasons = [String]()
+            if state?.last?.uplink == .likelyCellular { reasons.append("Likely cellular uplink") }
+            if latencyIncident(t) { reasons.append("Open latency warning") }
+            if t.enhancedStatus, state?.statusDocumentIsCurrent == true,
+                let report = state?.statusDocument, report.state != .ready {
+                reasons.append("Application reported " + report.state.rawValue)
+            }
+            return reasons.joined(separator: " · ")
+        case .healthy: return ""
+        }
+    }
+
     static func portable(_ target: MonitorTarget) -> Bool {
         guard !target.url.isEmpty else { return true }
         guard let u = URL(string: target.url) else { return false }
@@ -66,50 +134,192 @@ extension WitnessAppModel {
         return UI.form("monitor", "Save check", id, rev, fields, css: "primary")
     }
 
+    /// Preserve gaps. Never interpolate missing readings or use a synthetic zero.
+    private func latencyTrend(_ samples: [MonitorResult]) -> String {
+        let readings = samples.map { $0.inconclusive ? nil : $0.latencyMilliseconds }
+        let measured = readings.compactMap { $0 }
+        guard measured.count >= 3, let high = measured.max(), let low = measured.min() else { return "" }
+        var path = ""
+        var contiguous = false
+        for (index, reading) in readings.enumerated() {
+            guard let reading else { contiguous = false; continue }
+            let x = index * 96 / (samples.count - 1) + 2
+            let y = 22 - Int(20 * Double(reading) / Double(max(high, 1)))
+            path += "\(contiguous ? "L" : "M")\(x) \(y)"
+            contiguous = true
+        }
+        guard path.contains("L") else { return "" }
+        return """
+            <div class=spark><svg aria-hidden=true viewBox="0 0 100 24"><path d="\(path)"/></svg>
+            <small>Latency · \(low)–\(high) ms</small></div>
+            """
+    }
+
+    private func observation(_ sample: MonitorResult, target: MonitorTarget) -> String {
+        let result = sample.inconclusive ? "Unknown" : !sample.ok ? "Failed" :
+            sample.uplink == .likelyCellular ? "Passed · Likely cellular" : "Passed"
+        let kind = target.uniFiSite != nil ? "UniFi" : target.purpose == .heartbeat ? "Heartbeat" : target.kind.rawValue.uppercased()
+        var parts = [sample.time.formatted(date: .abbreviated, time: .standard), kind, result]
+        if let latency = sample.latencyMilliseconds { parts.append("\(latency) ms") }
+        // Only expose fixed probe diagnostics, never remote payloads, URLs or credentials.
+        let safe = ["Connection refused", "Timed out", "Host unreachable", "Connection failed",
+                    "Name could not be resolved", "Network unavailable", "TLS certificate problem",
+                    "Request failed", "This Mac has no network connection", "Check ran late (Mac was asleep or busy)",
+                    "Certificate expired", "Certificate expiry unavailable", "Waiting for the reporting source"]
+        if safe.contains(sample.detail) || sample.detail.wholeMatch(of: /HTTP [0-9]{3}/) != nil {
+            parts.append(sample.detail)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func historyStrip(_ samples: [MonitorResult], target: MonitorTarget) -> String {
+        guard !samples.isEmpty else { return "<small>Waiting for observations</small>" }
+        let known = samples.filter { !$0.inconclusive }
+        let ok = known.filter(\.ok).count
+        let unknown = samples.count - known.count
+        let bars = samples.map { sample in
+            let label = sample.inconclusive ? "Unknown" : !sample.ok ? "Failed" : sample.uplink == .likelyCellular ? "Cellular" : "Passed"
+            return "<span class='\(label)' data-reading='\(observation(sample, target: target).escaped)'></span>"
+        }.joined()
+        let caption = "\(ok) passed · \(known.count - ok) failed · \(unknown) unknown"
+        let cellular = samples.filter { $0.uplink == .likelyCellular && $0.ok }.count
+        let hint = cellular > 0 ? " · \(cellular) on likely cellular" : ""
+        let newest = observation(samples[samples.count - 1], target: target)
+        return """
+            <span class=history role=slider tabindex=0 data-strip='\(target.id.escaped)'
+            aria-label='\(target.name.escaped) observations, oldest first' aria-valuemin=1
+            aria-valuemax=\(samples.count) aria-valuenow=\(samples.count) aria-valuetext='\(newest.escaped)'>\(bars)</span>
+            <small>\(caption)\(hint)</small><small class=reading hidden></small>
+            """
+    }
+
+    func recentChecks() -> String {
+        let targets = configuration.monitorTargets
+        guard !targets.isEmpty else { return "" }
+        // Limit the dashboard to the six most actionable checks. The monitor list shows all.
+        let groups = Dictionary(grouping: targets) { checkDisplay($0) }
+        let rows = CheckDisplay.allCases.flatMap { groups[$0] ?? [] }.prefix(6).map { target in
+            let state = monitorStates[target.id]
+            let status = checkDisplay(target)
+            let chart = historyStrip(Array((state?.history ?? []).suffix(30)), target: target)
+            return """
+                <div class=checkRow>
+                <button class="link resource" data-page=Monitors data-check='\(target.id.escaped)'>
+                <span><b>\(target.name.escaped)</b><small>Every \(target.intervalSeconds)s</small>
+                <small class=warningText>\(checkReason(target).escaped)</small>\(windowNotice(target.id))</span></button>
+                <span>\(chart)</span>\(UI.badge(status.rawValue, status.tone))\(UI.icon(21))</div>
+                """
+        }.joined()
+        let hint = targets.count > 6 ? "Showing 6 of \(targets.count). " : ""
+        return UI.section("Recent checks", UI.link("Monitors", "All monitors" + UI.icon(21)),
+                          "<small>\(hint)Up to 30 observations per check, oldest first. Gaps in time are not counted. Tap a bar or use the arrow keys to inspect.</small>" + rows)
+    }
+
+    func windowRevision(_ id: String, base: String) -> String {
+        let schedule = alertSnapshot.maintenance[id].map { "\($0.start.timeIntervalSince1970)-\($0.end.timeIntervalSince1970)-\($0.reason)" } ?? "none"
+        return base + "." + schedule
+    }
+
+    func windowNotice(_ id: String) -> String {
+        guard let window = alertSnapshot.maintenance[id] else { return "" }
+        return "<small class='warningText observed'>\(window.summary(at: Date()).escaped)</small>"
+    }
+
+    private func maintenanceForm(_ target: MonitorTarget, _ rev: String) -> String {
+        guard alertRulesActive else { return "<small>Maintenance requires the alert rules engine.</small>" }
+        let id = target.id
+        let revision = windowRevision(id, base: rev)
+        if alertSnapshot.maintenance[id] != nil {
+            return UI.form("cancelWindow", "Cancel maintenance", id, revision, "",
+                           "Resume normal notification policy for \(target.name)? Open incidents remain visible.")
+        }
+        let fields = "<p>Mute new notifications for this monitor only. Checks, incidents and failover continue.</p>"
+            + UI.field("Start in UTC · leave blank for now", "start", type: "datetime-local")
+            + UI.select("Duration", "minutes", [("15","15 minutes"), ("30","30 minutes"), ("60","1 hour"), ("240","4 hours"), ("1440","1 day"), ("10080","7 days")], "60")
+            + UI.select("Reason", "reason", MonitorWindow.reasons.map { ($0,$0) })
+        return UI.details("Plan maintenance", UI.form("planWindow", "Schedule maintenance", id, revision, fields,
+            "Mute notifications for \(target.name) during this window? Already queued messages may still arrive."))
+    }
+
+    private func checkCard(_ t: MonitorTarget, _ status: CheckDisplay, _ rev: String) -> String {
+        let state = monitorStates[t.id]
+        let last = state?.last
+        let source: String
+        let address: String
+        if t.uniFiSite != nil || t.presence != nil || t.purpose == .heartbeat {
+            source = t.address
+            address = t.purpose.rawValue
+        } else {
+            source = "Ruru Mac · \(t.kind.rawValue.uppercased())"
+            // Suppress credentials, queries and private URL paths, including host-created checks.
+            address = t.kind == .http ? (URLComponents(string: t.url)?.host ?? "Website") : t.address
+        }
+        let samples = Array((state?.history ?? []).suffix(30))
+        let history = samples.reversed().map { sample in
+            "<p class=line>" + observation(sample, target: t).escaped + "</p>"
+        }.joined()
+        let success = state?.history.last(where: { $0.ok && !$0.inconclusive })?.time.formatted() ?? "None recorded"
+        let location = t.location.isEmpty ? "Unassigned" : t.location
+        let latency = last?.latencyMilliseconds.map { "\($0) ms" } ?? "No latency"
+        var actions = UI.form("history", "Availability", t.id, rev)
+        if t.enabled { actions += UI.form("check", "Check now", t.id, rev) }
+        actions += UI.form("pauseCheck", t.enabled ? "Pause" : "Resume", t.id, rev, "",
+                           t.enabled ? "Pause \(t.name)? Checks and related alerts will stop." : "")
+        var settings = Self.safeMonitor(t) ? UI.details("Edit check", monitorForm(t)) : ""
+        if t.purpose == .heartbeat {
+            settings += UI.form("heartbeat", "Issue heartbeat key", t.id, rev, "", "Replace the current key?")
+        }
+        settings += UI.form("removeCheck", "Remove check", t.id, rev, "", "Delete \(t.name)?", css: "danger")
+        var note = t.uniFiSite != nil ? last?.detail ?? "" : ""
+        let reason = checkReason(t)
+        if !reason.isEmpty { note = [reason, note].filter { !$0.isEmpty }.joined(separator: " · ") }
+        var chart = historyStrip(samples, target: t)
+        if let start = samples.first, let end = samples.last {
+            chart += "<small>\(start.time.formatted()) – \(end.time.formatted()) · Sample order</small>"
+        }
+        let rank = CheckDisplay.allCases.firstIndex(of: status) ?? 0
+        return """
+            <article data-id='\(t.id.escaped)' data-category='\(status.rawValue)' data-name='\(t.name.escaped)' data-status='\(rank)'
+            data-recent='\(last?.time.timeIntervalSince1970 ?? 0)' data-latency='\(last?.latencyMilliseconds ?? -1)'>
+            <div class=row><h3>\(t.name.escaped)</h3>\(UI.badge(status.rawValue,status.tone))</div>
+            <p>\(address.escaped) · \(location.escaped)</p><small>\(source.escaped) · every \(t.intervalSeconds)s</small>
+            \(windowNotice(t.id))\(chart)\(latencyTrend(samples))<p>\(note.escaped)</p>
+            <small>Last check · \(last?.time.formatted() ?? "Pending") · \(latency)</small>
+            <small>Last success · \(success)</small>
+            \(history.isEmpty ? "" : "<details data-results><summary>Recent results</summary>\(history)</details>")
+            <div class=actions>\(actions)</div>\(maintenanceForm(t, rev))\(UI.details("Manage check",settings))</article>
+            """
+    }
+
     func monitorPage(_ page: String) -> String {
         let rev = consoleRevision
-        var result = ""
-        let list = configuration.monitorTargets.filter { page != "Internet" || $0.purpose == .internet }
+        let list = configuration.monitorTargets.filter { page != "Internet" || $0.purpose == .internet || $0.uniFiSite != nil }
         let groups = Dictionary(grouping: list) { $0.location.isEmpty ? "Unassigned" : $0.location }
-        for group in groups.keys.sorted() {
-            var html = ""
-            for t in groups[group] ?? [] {
-                let state = monitorStates[t.id]
-                let source =
-                    t.uniFiSite != nil ? "UniFi Site Manager" : t.presence != nil
-                    ? "UniFi presence" : t.purpose == .heartbeat ? "Incoming heartbeat" : "From Ruru Mac"
-                var status = t.enabled ? state?.status.rawValue.capitalized ?? "Unknown" : "Paused"
-                if t.enabled, state?.last?.inconclusive == true { status = "Unknown" }
-                if t.enabled, state?.last?.uplink == .likelyCellular { status = "Likely cellular" }
-                html +=
-                    UI.row(t.name, "<strong>\(status)</strong>")
-                    + "<p>\(source) · \(t.purpose.rawValue) · every \(t.intervalSeconds)s</p>"
-                if let last = state?.last {
-                    if t.uniFiSite != nil { html += "<p>\(last.detail.escaped)</p>" }
-                    html +=
-                        "<small>\(last.time.formatted()) · \(last.latencyMilliseconds.map { "\($0) ms" } ?? "No latency")</small>"
-                }
-                var actions = UI.form("history", "Availability", t.id, rev)
-                if t.enabled { actions += UI.form("check", "Check now", t.id, rev) }
-                actions += UI.form("pauseCheck", t.enabled ? "Pause" : "Resume", t.id, rev)
-                if t.purpose == .heartbeat {
-                    actions += UI.form("heartbeat", "Issue heartbeat key", t.id, rev, "", "Replace the current key?")
-                }
-                actions += UI.form("removeCheck", "Remove", t.id, rev, "", "Delete this check?", css: "danger")
-                html += "<div class=actions>\(actions)</div>"
-                if let state {
-                    let history = state.history.suffix(15).reversed().map { sample in
-                        let label = sample.inconclusive ? "Unknown" : sample.ok ? "Up" : "Down"
-                        let reading = t.uniFiSite != nil ? sample.detail.escaped : sample.latencyMilliseconds.map { "\($0) ms" } ?? "—"
-                        return UI.row(sample.time.formatted(), "\(label) · \(reading)")
-                    }.joined()
-                    html += UI.details("Recent results", history)
-                }
-                if Self.safeMonitor(t) { html += UI.details("Edit check", monitorForm(t)) }
+        var result = ""
+        if list.isEmpty {
+            let title = page == "Internet" ? "No internet checks configured" : "No checks configured"
+            result += UI.panel(title, "<p>Choose Add check, select a purpose and assign a location. You can also discover devices on the Ruru Mac’s network.</p>")
+        } else {
+            if page == "Internet" { result += "<p>Internet checks and UniFi site observations. The management connection is independent.</p>" }
+            if page == "Locations" { result += "<p>Locations group checks by their configured label. Expand a location to inspect individual results.</p>" }
+            result += UI.filters("Search checks or locations", CheckDisplay.allCases.map(\.rawValue), sort: true)
+            func cards(_ targets: [MonitorTarget]) -> String {
+                "<div class=checks>" + targets.map { checkCard($0, checkDisplay($0), rev) }.joined() + "</div>"
             }
-            result += UI.panel(group, html)
+            if page == "Locations" {
+                for name in groups.keys.sorted() {
+                    let targets = groups[name] ?? []
+                    let states = targets.map { checkDisplay($0) }
+                    let worst = CheckDisplay.allCases.first { states.contains($0) } ?? .unknown
+                    let internet = targets.filter { $0.purpose == .internet || $0.uniFiSite != nil }
+                    let wan = internet.map { checkDisplay($0).rawValue }.joined(separator: ", ")
+                    let time = targets.compactMap { monitorStates[$0.id]?.last?.time }.max()?.formatted() ?? "Pending"
+                    let info = "\(states.filter { $0 == .healthy }.count)/\(states.count) healthy · Internet \(wan.isEmpty ? "not configured" : wan)"
+                    result += "<section class=location><div class=row><h2>\(name.escaped)</h2>\(UI.badge(worst.rawValue,worst.tone))</div>"
+                        + "<p>\(info)</p><small>Last check · \(time)</small>" + UI.details("View checks", cards(targets)) + "</section>"
+                }
+            } else { result += cards(list) }
         }
-        if list.isEmpty { result += UI.panel("No checks yet", "<p>Add a check or choose a device to monitor.</p>") }
         result += UI.panel("Monitoring", UI.details("Add check", monitorForm(nil)))
         var suggestions = UI.form("discover", "Discover local services", "", rev)
         suggestions += "<p>Only selected local services are checked. Review the resolved address first.</p>"
@@ -145,7 +355,7 @@ extension WitnessAppModel {
                     "addDevice", "Monitor", device.id.uuidString, rev,
                     UI.hidden("site", console.siteID?.uuidString ?? "")))
         }
-        return result + UI.panel("Bonjour", suggestions) + UI.panel("UniFi · network presence", unifi)
+        return result + UI.panel("Device discovery", UI.details("Bonjour", suggestions) + UI.details("UniFi · network presence", unifi))
     }
 
     func executeMonitor(_ c: ConsoleCommand) async throws -> ConsoleResult {
@@ -230,7 +440,11 @@ extension WitnessAppModel {
                 let lines = summaries.map {
                     "\($0.label) · \($0.summary.ok)/\($0.summary.checks) successful · \($0.summary.inconclusive) unknown"
                 }
-                return .init(message: lines.isEmpty ? "No history yet." : lines.joined(separator: "\n"))
+                let periods = summaries.map {
+                    ConsolePeriod(label: $0.label, checks: $0.summary.checks, ok: $0.summary.ok,
+                                  unknown: $0.summary.inconclusive, latency: $0.summary.averageLatencyMilliseconds)
+                }
+                return .init(periods: periods, message: lines.isEmpty ? "No history yet." : lines.joined(separator: "\n"))
             default: throw ConsoleError()
             }
         }

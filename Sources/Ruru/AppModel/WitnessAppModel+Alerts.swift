@@ -217,6 +217,15 @@ extension WitnessAppModel {
 
     // MARK: Alert rules (used by the Alerts page)
 
+    func setMonitorWindow(_ id: String, window: MonitorWindow?, expected: MonitorWindow?) async throws {
+        guard configuration.monitorTargets.contains(where: { $0.id == id }),
+              alertRulesActive, let service = alertState.alertService else { throw AlertServiceError.notStarted }
+        try await service.setMaintenance(window, monitor: id, expected: expected)
+        alertSnapshot = await service.snapshot()
+        let action = window.map { "Monitor maintenance · \($0.reason) · \($0.start.ISO8601Format()) to \($0.end.ISO8601Format())" }
+        console.recordLocal(action ?? "Cancelled monitor maintenance", target: id)
+    }
+
     func saveAlertRule(_ rule: AlertRule) async throws -> AlertRule {
         guard let alertService = alertState.alertService else { throw AlertServiceError.notStarted }
         let saved = try await alertService.saveRule(rule)
@@ -310,18 +319,17 @@ extension WitnessAppModel {
                                      uniquingKeysWith: { first, _ in first }),
             at: now)
         alerts.append(contentsOf: participantTransitions.alerts)
-        let eligibleStandbys = serviceControls.reduce(into: [String: Set<String>]()) { result, item in
-            let (service, control) = item
-            result[service] = Set(control.priority.filter { node in
-                !control.maintenance.contains(node) && candidateStatus[service]?[node] == true
-            })
-        }
+        // Consume the same sampled grant, policy and node evidence as both consoles.
+        // Skip image conversion and configuration hashing on the polling path.
+        let screens = Dictionary(monitored.map { ($0.clusterID, serviceScreen($0, summaryRevision: "")) },
+                                 uniquingKeysWith: { first, _ in first })
         let operationalTransitions = alertState.operationalAlertMonitor.observe(
             operationalObservations, participants: participantObservations,
             owners: observation.serviceRunning ? observation.owners.mapValues(\.nodeID) : [:],
             serviceNames: Dictionary(monitored.map { ($0.clusterID, $0.name) },
                                      uniquingKeysWith: { first, _ in first }),
-            at: now, eligibleStandbys: eligibleStandbys)
+            at: now, eligibleStandbys: screens.mapValues { Set($0.eligible.map(\.id)) },
+            assessments: screens)
         alerts.append(contentsOf: operationalTransitions.alerts)
         for transition in participantTransitions.events + operationalTransitions.events {
             do {
@@ -350,6 +358,12 @@ extension WitnessAppModel {
         let subjects = RuruAlertSubjects(services: configuration.guardedServices)
         var signals = alertState.alertMonitor.conditionSignals(subjects: subjects, at: now)
         if observation.serviceRunning, let failures = await failedTransfers() {
+            for i in console.attempts.indices where console.attempts[i].outcome == nil {
+                let attempt = console.attempts[i]
+                if failures[attempt.cluster] == attempt.destination {
+                    console.attempts[i].observe(nil, now: .now, failed: true)
+                }
+            }
             for (id, subject) in subjects.services where monitoredIDs.contains(id) && serviceControls[id] != nil {
                 if let node = failures[id] {
                     let name = nodeDisplayName(for: node, reportedName: reportedName(for: node, clusterID: id), clusterID: id)

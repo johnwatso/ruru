@@ -41,27 +41,16 @@ extension WitnessAppModel {
     }
 
     func monitorHealth(_ target: MonitorTarget) -> WitnessHealth {
-        guard target.enabled, monitorStates[target.id]?.last?.inconclusive != true else { return .inactive }
-        if monitorStates[target.id]?.last?.uplink == .likelyCellular { return .warning }
-        switch monitorStates[target.id]?.status ?? .unknown {
-        // A reported problem is a warning only; the app still answers, so it is not down.
-        case .up: return monitorReportedState(target).map { $0 == .outdated || $0 == .degraded ? .warning : .healthy } ?? .healthy
-        case .down: return .error
-        case .unknown: return .inactive
+        switch checkDisplay(target) {
+        case .healthy: .healthy
+        case .degraded, .stale: .warning
+        case .down: .error
+        default: .inactive
         }
     }
-    func monitorStatusText(_ target: MonitorTarget) -> String {
-        guard target.enabled else { return "Paused" }
-        if monitorStates[target.id]?.last?.inconclusive == true { return "Unknown" }
-        switch monitorStates[target.id]?.status ?? .unknown {
-        case .up:
-            if monitorStates[target.id]?.last?.uplink == .likelyCellular { return "Likely cellular" }
-            if let reported = monitorReportedState(target), reported == .outdated || reported == .degraded { return reported.title }
-            return "Up"
-        case .down: return "Down"
-        case .unknown: return "Checking…"
-        }
-    }
+
+    func monitorStatusText(_ target: MonitorTarget) -> String { checkDisplay(target).rawValue }
+
     var monitoringSummary: String {
         let count = configuration.monitorTargets.count
         guard count > 0 else { return "No targets" }
@@ -221,6 +210,9 @@ private struct WitnessMonitorRow: View {
                 .fixedSize().frame(width: target.uniFiSite == nil ? 104 : 128, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }
+        if let window = model.alertSnapshot.maintenance[target.id] {
+            NativeMonitorPolicy(window: window)
+        }
         if target.enabled, let last = state?.last, target.uniFiSite != nil || !last.ok || last.inconclusive {
             Text(last.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -293,11 +285,18 @@ private struct WitnessMonitorDetailSheet: View {
                 WitnessStatusBadge(text: model.monitorStatusText(target), health: model.monitorHealth(target))
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 10) {
+                if let window = model.alertSnapshot.maintenance[target.id] {
+                    fact("Maintenance", window.summary(at: Date()))
+                }
+                if !model.checkReason(target).isEmpty { fact("Current state", model.checkReason(target)) }
                 fact("Last check", state?.last.map { $0.time.formatted(date: .omitted, time: .standard) + " · " + $0.detail } ?? "Not checked yet")
                 fact(target.uniFiSite == nil ? "Response time" : "WAN latency", state?.last?.latencyMilliseconds.map { "\($0) ms" } ?? "—")
                 fact(target.uniFiSite == nil ? "Uptime" : "Successful checks", state?.uptime.map { "\(Int(($0 * 100).rounded()))% of last \(state?.history.count ?? 0) checks" } ?? "—")
                 fact("Checks", "Every \(Self.duration(target.intervalSeconds)), \(target.timeoutSeconds) s timeout")
                 fact("Reported down after", "\(target.failureThreshold) failed \(target.failureThreshold == 1 ? "check" : "checks") in a row")
+            }
+            if model.alertRulesActive {
+                MonitorMaintenanceEditor(id: target.id).environmentObject(model)
             }
             if target.purpose == .heartbeat {
                 Text("Send POST to \(model.configuration.publicEndpoint)/v1/monitor/check-in with Authorization: Bearer followed by the key. Send one check-in per interval.")

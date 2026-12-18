@@ -179,7 +179,7 @@ final class ChaosEnv: @unchecked Sendable {
     /// network path (proxy); `node` is the identity sent to Ruru.
     @discardableResult
     func startParticipant(_ label: String, node: String? = nil, token: String = chaosToken, retryMs: Int = 1000,
-                          effectMs: Int = 5, periodMs: Int = 50) throws -> String {
+                          effectMs: Int = 5, periodMs: Int = 50, confirmWork: Bool = false) throws -> String {
         let node = node ?? label
         instanceCounter[label, default: 0] += 1
         let instance = "\(label)#\(instanceCounter[label]!)"
@@ -191,6 +191,7 @@ final class ChaosEnv: @unchecked Sendable {
                              "--log", logDir.appendingPathComponent("p-\(instance).jsonl").path,
                              "--effects", effectsPath, "--retry-ms", "\(retryMs)",
                              "--effect-ms", "\(effectMs)", "--period-ms", "\(periodMs)"]
+        if confirmWork { process.arguments?.append(contentsOf: ["--confirm-work", "yes"]) }
         let stderrPath = logDir.appendingPathComponent("participants.stderr").path
         if !FileManager.default.fileExists(atPath: stderrPath) { FileManager.default.createFile(atPath: stderrPath, contents: nil) }
         let stderr = FileHandle(forWritingAtPath: stderrPath)!

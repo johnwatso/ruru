@@ -26,7 +26,7 @@ extension WitnessAppModel {
         if paired == nil {
             reason = "Not paired"
         } else if control?.maintenance.contains(id) == true {
-            reason = "In maintenance"
+            reason = "Excluded by failover policy"
         } else if control?.priority.contains(id) != true {
             reason = "Outside priority list"
         } else if status == nil {
@@ -35,20 +35,37 @@ extension WitnessAppModel {
             reason = "Not ready to take over"
         } else if info?.fresh != true || info?.role != .standby {
             reason = "Standby role unconfirmed"
-        } else if report?.fresh != true || report?.state != .ready {
-            reason = "Readiness unconfirmed"
+        } else if report?.fresh != true {
+            reason = "Application readiness unconfirmed"
+        } else if report?.state != .ready {
+            reason = "Standby application \(report?.state.rawValue ?? "unknown")"
         } else {
             ready = true
             reason = info.map { "Last contact " + UI.age($0.ageSeconds) + " ago" } ?? "Readiness confirmed"
         }
-        return .init(id: id, name: name, ready: ready, reason: reason)
-    }
-
-    func consoleEvent(_ event: WitnessEvent) -> String {
-        let who = nodeDisplayName(for: event.nodeID, reportedName: event.nodeName, clusterID: event.clusterID)
-        return UI.event(
-            who + " · " + event.action, serviceName(for: event.clusterID) + " · Term \(event.term)",
-            UI.age(-event.time.timeIntervalSinceNow) + " ago")
+        let contact = info.map {
+            ($0.fresh ? "Heartbeat " : "Stale heartbeat ") + UI.age($0.ageSeconds) + " ago"
+        } ?? "Presence unknown"
+        let reported = report.map { ($0.fresh ? "" : "Stale · ") + $0.state.rawValue.capitalized }
+        let presenceWindow = info.flatMap { $0.fresh ? ParticipantPresence.freshSeconds - $0.ageSeconds : nil }
+        let reportWindow = report.flatMap { $0.fresh ? OperationalStatusRegistry.freshSeconds - $0.ageSeconds : nil }
+        var node = ConsoleService.Node(id: id, name: name, ready: ready, reason: reason, contact: contact,
+                     active: info?.fresh == true && info?.role == .active, report: reported,
+                     reportIssue: report.map { !$0.fresh || $0.state != .ready } ?? false,
+                     freshFor: min(presenceWindow ?? .infinity, reportWindow ?? .infinity),
+                     priority: control?.priority.firstIndex(of: id).map { $0 + 1 }, paired: paired != nil)
+        node.role = info.map { $0.fresh ? $0.role.rawValue.capitalized : "Unverified" } ?? "Unknown"
+        node.contactFresh = info?.fresh == true
+        node.standbyRole = info?.role == .standby
+        node.heartbeatSeen = info != nil
+        node.reportFresh = report?.fresh
+        node.candidate = status
+        node.excluded = control?.maintenance.contains(id) == true
+        node.reportAge = report.map { " · " + UI.age($0.ageSeconds) + " ago" } ?? ""
+        if let info, info.fresh, let power = info.powerSource, power != .unknown {
+            node.power = power.rawValue.uppercased() + (info.batteryPercent.map { " · \($0)%" } ?? "")
+        }
+        return node
     }
 
     func serviceScreen(_ s: GuardedService, summaryRevision: String? = nil) -> ConsoleService {
@@ -56,30 +73,50 @@ extension WitnessAppModel {
         let control = serviceControls[cluster]
         let lease = lease(for: cluster)
         let elapsed = consoleSample?.duration(to: .now) ?? .seconds(3600)
-        let active = state == .running && snapshot != nil && elapsed < .seconds(8) && !recovering(cluster)
+        let age = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        let currentGrant = lease.map { $0.remainingSeconds <= 0 || $0.remainingSeconds > age } ?? true
+        let active = state == .running && snapshot != nil && elapsed < .seconds(8) && !recovering(cluster) && currentGrant
         let remaining = max(0, Int(ceil((lease?.remainingSeconds ?? 0) - Double(elapsed.components.seconds))))
         let owner = lease.flatMap { remaining > 0 && !$0.ownerNodeID.isEmpty ? consoleNode($0.ownerNodeID, s) : nil }
         let paired = pairedNodes[cluster] ?? []
         let priority = control?.priority ?? paired.map(\.nodeID)
         let others = priority.filter { $0 != owner?.id }.map { consoleNode($0, s) }
+        var visible = paired.map(\.nodeID)
+        for participant in participantObservations where participant.clusterID == cluster && participant.fresh {
+            if !visible.contains(participant.nodeID) { visible.append(participant.nodeID) }
+        }
+        let additional = visible.filter { !priority.contains($0) && $0 != owner?.id }
         let revision = [
             summaryRevision ?? consoleRevision, String(control?.revision ?? -1), String(lease?.term ?? 0),
             owner?.id ?? "",
             paired.map(\.nodeID).sorted().joined(separator: "|"),
         ].joined(separator: ".")
-        var icon = s.kind == .swiftBot ? "/bot.png" : "/owl.png"
+        var icon = s.kind == .swiftBot ? "/bot.png" : ""
         if summaryRevision == nil, let image = serviceIcons[s.id],
             let data = try? RuruServiceIcons.normalizedPNG(from: image)
         {
             icon = "data:image/png;base64," + data.base64EncodedString()
         }
-        return ConsoleService(
+        var view = ConsoleService(
             id: s.id, name: s.name, rev: revision, icon: icon, running: control?.running ?? true,
             managed: control != nil, available: active, owner: owner,
             standby: others.first(where: \.ready) ?? others.first,
             preferred: priority.first.map { consoleNode($0, s).name } ?? "None", remaining: remaining,
             auto: control?.automaticFailover ?? false, failback: control?.automaticFailback ?? false,
-            activity: summaryRevision == nil ? events(for: cluster).prefix(3).map(consoleEvent).joined() : "")
+            activity: "",
+            nodes: others + additional.map { consoleNode($0, s) },
+            term: lease.map { String($0.term) } ?? "", duration: s.leaseSeconds)
+        // Bound display freshness using the original sample, without changing command eligibility or revision.
+        let grant = owner == nil ? Double.infinity : lease?.remainingSeconds ?? 0
+        let evidence = min(8, grant, owner?.freshFor ?? .infinity, view.eligible.map(\.freshFor).min() ?? .infinity)
+        view.evidenceSeconds = max(0, floor((evidence - age) * 10) / 10)
+        view.authority = active ? "Listener running" : state == .running ? "Evidence unavailable" : statusText
+        return view
+    }
+
+    func pendingHandover(_ service: GuardedService, screen: ConsoleService) -> Bool {
+        guard let move = console.moves[service.clusterID] else { return false }
+        return screen.running && screen.owner?.id != move.node && move.start.duration(to: .now) < .seconds(60)
     }
 
     func transferProgress(_ service: GuardedService, screen: ConsoleService) -> String {
@@ -93,11 +130,8 @@ extension WitnessAppModel {
             title = "Handover unconfirmed"
             detail = "Waiting for fresh authority evidence."
         } else if screen.owner?.id == target.id {
-            title = "New grant observed"
-            let report = operationalStatus(for: target.id, clusterID: service.clusterID)
-            detail =
-                report?.fresh == true
-                ? "Reported state · \(report?.state.rawValue ?? "unknown")" : "Waiting for operational readiness."
+            title = "Target grant observed"
+            detail = "Role · \(target.role). Application · \(target.report ?? "unverified"). Verify service availability independently."
         } else if move.start.duration(to: .now) >= .seconds(60) || !screen.running {
             title = "Handover not confirmed"
             detail = "Review the current owner and the destination’s readiness before trying again."
@@ -152,12 +186,12 @@ extension WitnessAppModel {
             let maintenance = control?.maintenance.contains(node) == true
             ranks += UI.select("Priority \(index+1)", "rank\(index)", order.map { ($0, consoleNode($0, s).name) }, node)
             var fields = UI.form("rename", "Rename", id, rev, h + UI.field("Display name", "name", n.name))
-            if control != nil {
+            if control != nil && screen.available {
                 fields += UI.form(
-                    "maintenance", maintenance ? "Leave maintenance" : "Enter maintenance", id, rev, h,
+                    "maintenance", maintenance ? "Restore eligibility" : "Exclude from failover", id, rev, h,
                     "Change eligibility for \(n.name)? A running owner may have to release its grant.")
-                if n.ready && node != screen.owner?.id && screen.owner != nil {
-                    fields += UI.form("switch", "Switch here", id, rev, h, "Move \(s.name) to \(n.name)?")
+                if screen.granted && n.ready && node != screen.owner?.id && !pendingHandover(s, screen: screen) {
+                    fields += "<div data-window='\(screen.displayWindow)'>" + UI.switchForm(screen, n) + "</div>"
                 }
             }
             fields += UI.form(
@@ -166,15 +200,17 @@ extension WitnessAppModel {
             fields += UI.form(
                 "revoke", "Revoke", id, rev, h, "Remove \(n.name)’s access? An existing grant may still be valid.",
                 css: "danger")
-            nodes += UI.details("\(n.name) · \(n.reason)", "<small>\(node.escaped)</small>" + fields)
+            let role = node == screen.owner?.id ? (screen.granted ? "Lease holder" : "Prior grant") : n.reason
+            nodes += UI.details("\(n.name) · \(role)", "<small>\(node.escaped)</small>" + fields)
         }
-        if !order.isEmpty {
+        if !order.isEmpty && screen.available {
             nodes =
                 UI.form(
                     "priority", control == nil ? "Enable managed selection" : "Save priority", id, rev, ranks,
                     "Use this order for eligible installations? Managed selection requires individual pairing and lease sessions."
                 ) + nodes
         }
+        if !screen.available { nodes += "<p>Priority and failover exclusions require fresh authority data.</p>" }
         nodes += UI.form("pair", "Pair a Mac", id, rev, css: "primary")
         let earlier = groupedKnownNodes(for: cluster).earlier
         if !earlier.isEmpty {
@@ -218,9 +254,11 @@ extension WitnessAppModel {
                 "endGrace", "End key grace", id, rev, "<p>Previous key expires \(previous.expires.formatted())</p>",
                 "Invalidate the previous service key now?")
         }
-        access += UI.form(
-            "removeService", "Remove service", id, rev, "",
-            "Remove \(s.name) and all its access? Stop it and wait for grants to expire first.", css: "danger")
+        let removal = screen.available && screen.remaining == 0 && (!screen.managed || !screen.running)
+            ? UI.form(
+                "removeService", "Remove service", id, rev, "",
+                "Remove \(s.name) and all its access? Stop it and wait for grants to expire first.", css: "danger")
+            : "<p>Removal requires fresh evidence, no remaining grant and a stopped managed service.</p>"
         let policy = configuration.coordinationPolicy(for: id)
         var sharing = UI.form(
             "sharing", "Update sharing", id, rev,
@@ -250,8 +288,10 @@ extension WitnessAppModel {
             }
             sharing += UI.row(resource.title + " · " + (item.nodeName ?? item.nodeID), location)
         }
-        return UI.link("Services", "‹ Back to service", id) + pairingPanel(s) + UI.panel("Macs & priority", nodes)
+        return UI.link("Services", UI.icon(22) + "Back to " + s.name.escaped, id)
+            + transferProgress(s, screen: screen) + pairingPanel(s) + UI.panel("Macs & priority", nodes)
             + UI.panel("Connection settings", access) + UI.panel("Resource sharing", sharing)
+            + UI.panel("Remove service", removal)
     }
 
     func executeService(_ c: ConsoleCommand) async throws -> ConsoleResult {

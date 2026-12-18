@@ -715,6 +715,13 @@ private struct WitnessAlertSettings: View {
                     Toggle("Notify on recovery", isOn: Binding(get: { rule.notifyOnRecovery }, set: { enabled in
                         changeDelivery(rule) { $0.notifyOnRecovery = enabled }
                     }))
+                    Picker("Escalate once if unresolved", selection: Binding(get: { rule.escalateSeconds ?? 0 }, set: { delay in
+                        changeDelivery(rule) { $0.escalateSeconds = delay > 0 ? delay : nil }
+                    })) {
+                        ForEach(Set([0, 900, 3600, 14400, rule.escalateSeconds ?? 0]).sorted(), id: \.self) { seconds in
+                            Text(seconds == 0 ? "Never" : "After " + Threshold.durationText(seconds)).tag(seconds)
+                        }
+                    }
                     Picker("Remind while unresolved", selection: Binding(get: { rule.repeatSeconds ?? 0 }, set: { interval in
                         changeDelivery(rule) { $0.repeatSeconds = interval > 0 ? interval : nil }
                     })) {
