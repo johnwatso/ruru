@@ -70,6 +70,11 @@ final class AdmissionTests: XCTestCase {
         return (response as? HTTPURLResponse)?.statusCode ?? -1
     }
 
+    // Capture only the request and session, never the XCTestCase instance.
+    private static func statusTask(_ request: URLRequest, _ session: URLSession) -> Task<Int, Never> {
+        Task { @Sendable in await AdmissionTests.status(request, session) }
+    }
+
     func testReusedLeaseConnectionDoesNotCarryAuthority() async throws {
         let (server, _, port) = try await start()
         let session = URLSession(configuration: .ephemeral)
@@ -228,9 +233,8 @@ final class AdmissionTests: XCTestCase {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         do {
-            let alpha = alpha, beta = beta
             let entered = blockLeaseActor(for: 2)
-            let blocker = Task { await Self.status(Self.lease(port, "acquire", token: alpha, node: "alpha"), session) }
+            let blocker = Self.statusTask(Self.lease(port, "acquire", token: alpha, node: "alpha"), session)
             await fulfillment(of: [entered], timeout: 5)
             // /health is served from lock-protected state, not the busy actor.
             let started = ContinuousClock.now
@@ -239,11 +243,11 @@ final class AdmissionTests: XCTestCase {
             XCTAssertLessThan(started.duration(to: .now), .milliseconds(500))
             // alpha already has one request in the trusted pool; three more fit.
             let queued = (0..<5).map { _ in
-                Task { await Self.status(Self.lease(port, "renew", token: alpha, node: "alpha", term: 1), session) }
+                Self.statusTask(Self.lease(port, "renew", token: alpha, node: "alpha", term: 1), session)
             }
             // Another identity still has room.
             let otherStarted = ContinuousClock.now
-            let other = Task { await Self.status(Self.lease(port, "acquire", token: beta, node: "beta", cluster: "bot"), session) }
+            let other = Self.statusTask(Self.lease(port, "acquire", token: beta, node: "beta", cluster: "bot"), session)
             var results: [Int] = []
             for task in queued { results.append(await task.value) }
             XCTAssertEqual(results.filter { $0 == 503 }.count, 2, "\(results)")
@@ -266,9 +270,8 @@ final class AdmissionTests: XCTestCase {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         do {
-            let alpha = alpha
             let entered = blockLeaseActor(for: 6.5)
-            let blocker = Task { await Self.status(Self.lease(port, "acquire", token: alpha, node: "alpha"), session) }
+            let blocker = Self.statusTask(Self.lease(port, "acquire", token: alpha, node: "alpha"), session)
             await fulfillment(of: [entered], timeout: 5)
             // Queued behind the stalled write; its connection is closed at the
             // processing deadline, before the actor reaches it.
