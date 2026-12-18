@@ -79,18 +79,21 @@ extension WitnessAppModel {
         let remaining = max(0, Int(ceil((lease?.remainingSeconds ?? 0) - Double(elapsed.components.seconds))))
         let owner = lease.flatMap { remaining > 0 && !$0.ownerNodeID.isEmpty ? consoleNode($0.ownerNodeID, s) : nil }
         let paired = pairedNodes[cluster] ?? []
-        let priority = control?.priority ?? paired.map(\.nodeID)
+        let pairedIDs = paired.map(\.nodeID)
+        let priority = control?.priority ?? pairedIDs
         let others = priority.filter { $0 != owner?.id }.map { consoleNode($0, s) }
-        var visible = paired.map(\.nodeID)
+        var visible = pairedIDs
         for participant in participantObservations where participant.clusterID == cluster && participant.fresh {
             if !visible.contains(participant.nodeID) { visible.append(participant.nodeID) }
         }
         let additional = visible.filter { !priority.contains($0) && $0 != owner?.id }
-        let revision = [
-            summaryRevision ?? consoleRevision, String(control?.revision ?? -1), String(lease?.term ?? 0),
-            owner?.id ?? "",
-            paired.map(\.nodeID).sorted().joined(separator: "|"),
-        ].joined(separator: ".")
+        let policyRevision = String(control?.revision ?? -1)
+        let leaseTerm = String(lease?.term ?? 0)
+        let roster = pairedIDs.sorted().joined(separator: "|")
+        let revisionParts: [String] = [
+            summaryRevision ?? consoleRevision, policyRevision, leaseTerm, owner?.id ?? "", roster,
+        ]
+        let revision = revisionParts.joined(separator: ".")
         var icon = s.kind == .swiftBot ? "/bot.png" : ""
         if summaryRevision == nil, let image = serviceIcons[s.id],
             let data = try? RuruServiceIcons.normalizedPNG(from: image)
@@ -108,7 +111,8 @@ extension WitnessAppModel {
             term: lease.map { String($0.term) } ?? "", duration: s.leaseSeconds)
         // Bound display freshness using the original sample, without changing command eligibility or revision.
         let grant = owner == nil ? Double.infinity : lease?.remainingSeconds ?? 0
-        let evidence = min(8, grant, owner?.freshFor ?? .infinity, view.eligible.map(\.freshFor).min() ?? .infinity)
+        let standbyFreshness = view.eligible.map { $0.freshFor }.min() ?? Double.infinity
+        let evidence = min(8.0, grant, owner?.freshFor ?? Double.infinity, standbyFreshness)
         view.evidenceSeconds = max(0, floor((evidence - age) * 10) / 10)
         view.authority = active ? "Listener running" : state == .running ? "Evidence unavailable" : statusText
         return view
