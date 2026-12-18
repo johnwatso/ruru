@@ -20,10 +20,12 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
-## 2026-12-18 — Stable release candidate 0.4.1 (2026121816)
+## 2026-12-18 — Stable 0.4.1 (2026121816)
 
 - Prepared a universal macOS 15 build of the management, monitoring and recovery changes below. The app version avoids the existing SwiftPM 0.4.0 tag. ShipHook owns the stable archive, signing, notarisation and appcast.
-- The release snapshot passed 411 WitnessKit tests, 25 RuruClient tests and four lease example tests. The full fault suite and final distribution checks must finish before publication. Separate physical hosts, a live Discord cutover and an installed Sparkle upgrade remain unverified for this build.
+- The release snapshot passed 411 WitnessKit tests, 25 RuruClient tests and four lease example tests. The full fault suite was still running when ShipHook published the build. Separate physical hosts, a live Discord cutover and an installed Sparkle upgrade remain unverified for this build.
+- ShipHook published [v0.4.1](https://github.com/johnwatso/ruru/releases/tag/v0.4.1) from `ba7cd40`. Verified the live Sparkle signature and length, x86_64 and arm64 slices, Developer ID signature, Gatekeeper acceptance and stapled ticket on the downloaded archive. Updated website downloads from 0.2.0.
+- GitHub CI rejected three concurrent requests in the admission test harness on its Swift compiler. A test-only helper now captures a prepared URL request and session explicitly. The tagged application is unchanged.
 
 ## 2026-12-18 — Application-confirmed recovery
 
