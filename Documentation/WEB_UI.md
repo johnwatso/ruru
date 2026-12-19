@@ -255,7 +255,7 @@ downstream client as failed when evidence is unavailable.
 ### 5 · Manage the Ruru host, connections and backups
 
 - [ ] Deliver the setup assistant, listener start and pause, bind and port,
-  startup behaviour, Dock preference, login-item request and actual status,
+  startup behaviour, login-item request and actual status,
   diagnostics, version, update channel, checks and supported update actions.
   Report any macOS interaction required. Keep ShipHook responsible for
   distribution and Sparkle responsible for verified updates.

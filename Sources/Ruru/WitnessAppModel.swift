@@ -289,7 +289,6 @@ final class WitnessAppModel: ObservableObject {
         }
         if preview {
             configuration = draft
-            applyDockVisibility()
             return
         }
         let wasRunning = state == .running
@@ -298,7 +297,6 @@ final class WitnessAppModel: ObservableObject {
         try WitnessStorage.save(draft)
         if wasRunning && listenerChanged { await stop() }
         configuration = draft
-        applyDockVisibility()
         if wasRunning && listenerChanged { await start() }
         console.recordLocal("Saved settings")
     }
@@ -328,16 +326,6 @@ final class WitnessAppModel: ObservableObject {
         guard !preview else { return }
         launchAtLogin = SMAppService.mainApp.status == .enabled
         loginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
-    }
-
-    func applyDockVisibility() {
-        let policy: NSApplication.ActivationPolicy = configuration.showInDock ? .regular : .accessory
-        if NSApplication.shared.activationPolicy() != policy {
-            let windows = NSApplication.shared.windows.filter { $0.isVisible && $0.canBecomeMain }
-            NSApplication.shared.setActivationPolicy(policy)
-            for window in windows { window.makeKeyAndOrderFront(nil) }
-            if !windows.isEmpty { NSApplication.shared.activate() }
-        }
     }
 
     // MARK: Service changes

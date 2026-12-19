@@ -5,7 +5,7 @@ including three isolated fault-testing targets.
 
 | Target | Responsibility |
 | --- | --- |
-| `Ruru` | Sequoia-compatible SwiftUI menu bar app, native sidebar console, host settings, Keychain credentials, login control, and Internet Access setup. |
+| `Ruru` | Sequoia-compatible SwiftUI app with a menu bar status item, native sidebar console, host settings, Keychain credentials, login control, and Internet Access setup. |
 | `WitnessKit` | Actor-isolated lease authority, durable DuckDB store through the official Swift API, HTTP parser/router, bounded Network listener, Cloudflare API setup and connector supervision. No SwiftUI dependency. |
 | `RuruAlerting` | UI-free alert rules, incidents, bounded delivery queues and a separate DuckDB history store. No WitnessKit dependency. |
 | `WitnessKitTests` | Unhosted XCTest tests; isolated temporary databases and loopback sockets, no real Keychain or login items. |
@@ -310,11 +310,12 @@ The UI refreshes once per second; lease requests use small DuckDB transactions.
 Resource reporting uses bounded batches and a separate actor with no I/O. Resource usage has not been benchmarked on the Mac mini.
 
 The initial app uses a logged-in user session and optional `SMAppService.mainApp`
-login registration. **Show Ruru in** defaults to Menu Bar and changes activation policy
-immediately without restarting the listener. The menu bar remains available; the
-Dock icon reopens the window. Closing it does not stop the service. A standalone
-pre-login daemon or crash-restarting helper can be added later if required; the
-UI-free WitnessKit boundary leaves that possible without changing lease semantics.
+login registration. Ruru launches as a regular macOS application and keeps its
+Dock icon and owl status item until quit. The menu bar scene observes open
+incidents independently of the console. The app delegate restores the console
+and handles shared menu actions. Closing the window leaves the service running.
+The UI-free WitnessKit boundary leaves room for a standalone pre-login daemon
+or crash-restarting helper without changing lease semantics.
 
 The visible application name and product are Ruru. Bundle identifiers, Keychain
 accounts, storage directory, HTTP protocol and tunnel naming identity remain
@@ -398,8 +399,8 @@ and WebUI panes. Preferences share the lifetime
 app model/updater and apply each change immediately; saves are serialised and
 failures restore the saved value. Each window saves only its own fields, preserving concurrent preference/connection edits. Settings → Backup
 owns snapshots, export and the explicit restore described in STORAGE.md. Ruru follows the
-system appearance; an `appearance` key saved by earlier builds is ignored and
-dropped on the next save. The app menu (⌘,) and menu bar open the same
+system appearance. Ruru ignores the former `appearance` and `showInDock` keys
+and drops them on the next save. The app menu (⌘,) and menu bar open the same
 preferences window without changing console navigation. About Ruru (app menu
 and menu bar) opens the standard About panel. Connection and API
 credentials stay in sheets. Navigation identity follows the selected

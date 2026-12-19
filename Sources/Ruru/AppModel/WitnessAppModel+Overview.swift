@@ -10,10 +10,32 @@ extension WitnessAppModel {
     var activeServiceCount: Int {
         configuration.guardedServices.filter { (lease(for: $0.clusterID)?.remainingSeconds ?? 0) > 0 }.count
     }
-    var menuBarSymbol: String {
-        if attentionItems.isEmpty { return "checkmark.shield" }
-        if attentionItems.contains(where: { $0.health == .error }) { return "xmark.shield.fill" }
-        return "exclamationmark.shield"
+    enum MenuBarIcon: String {
+        case normal = "RuruMenuBar"
+        case attention = "RuruMenuBarAttention"
+        case error = "RuruMenuBarError"
+
+        init(health: [WitnessHealth]) {
+            if health.contains(.error) { self = .error }
+            else { self = health.isEmpty ? .normal : .attention }
+        }
+
+        var description: String {
+            switch self {
+            case .normal: "No issues"
+            case .attention: "Needs attention"
+            case .error: "Error"
+            }
+        }
+    }
+
+    var menuBarIcon: MenuBarIcon { MenuBarIcon(health: attentionItems.map(\.health)) }
+    var menuServiceSummary: String {
+        let services = configuration.guardedServices
+        if services.count == 1, let service = services.first {
+            return service.name + " · " + serviceScreen(service, summaryRevision: "").status
+        }
+        return "Services · " + guardingSummary
     }
 
     var isRecovering: Bool { (snapshot?.recoverySeconds ?? 0) > 0 }

@@ -225,8 +225,7 @@ extension WitnessAppModel {
             var startup = UI.form(
                 "startup", "Save startup settings", "", rev,
                 UI.check(
-                    "Start the client listener automatically", "auto", configuration.startAutomatically)
-                    + UI.check("Show Ruru in the Dock", "dock", configuration.showInDock))
+                    "Start the client listener automatically", "auto", configuration.startAutomatically))
             startup += UI.form(
                 "loginItem", launchAtLogin ? "Disable launch at login" : "Request launch at login", "", rev,
                 UI.hidden("value", launchAtLogin ? "off" : "on"),

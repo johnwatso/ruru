@@ -83,13 +83,23 @@ extension EnvironmentValues {
 /// Receive real pointer movement in Ruru's windows without a global monitor or
 /// hover callbacks that could also be caused by passive layout changes.
 struct RuruMouseActivityWindow: NSViewRepresentable {
+    var onAttach: ((NSWindow) -> Void)?
+
     final class View: NSView {
+        var onAttach: ((NSWindow) -> Void)?
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.acceptsMouseMovedEvents = true
+            guard let window else { return }
+            window.acceptsMouseMovedEvents = true
+            onAttach?(window)
         }
     }
 
-    func makeNSView(context: Context) -> View { View() }
+    func makeNSView(context: Context) -> View {
+        let view = View()
+        view.onAttach = onAttach
+        return view
+    }
     func updateNSView(_ nsView: View, context: Context) { }
 }

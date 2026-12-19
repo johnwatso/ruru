@@ -20,6 +20,13 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
+## 2026-12-19 — Dock, app menus and menu bar owl
+
+- Ruru stays in the Dock and keeps its [owl status item](Images/menu-bar-owl.png) until quit. Removed the native and browser Dock preferences. Older settings and backups ignore the former `showInDock` value.
+- The native File menu opens the console and exports diagnostics. Edit follows keyboard focus and Help opens the setup guide. The Dock shows the open incident count and shares status, shortcuts and pause confirmation with the owl menu.
+- Debug built successfully. All 413 WitnessKit and 25 RuruClient tests passed. Verified all six application menus in an isolated Apple silicon preview, including File and Dock reopening, diagnostic export cancellation and Select All, Delete and Undo in the Activity filter.
+- Checked the compiled owl templates at 1× and 2× in light and dark, minimisation, badge updates, incident navigation and pause cancellation. Physical Intel and Sequoia testing, VoiceOver and live service changes remain unverified.
+
 ## 2026-12-18 — Stable 0.4.1 (2026121816)
 
 - **Release gate failed after publication.** The [full fault campaign](Audit/2026-12/chaos-0.4.1/SUMMARY.md) passed 40 of 41 tests. In 26a a suspended worker's simulated action landed 5.336 seconds after its deadline and a receiver checking only the term accepted it. No ownership overlap or term reuse was observed. The release remains available pending review. Verify in-flight work across suspension before deployment.

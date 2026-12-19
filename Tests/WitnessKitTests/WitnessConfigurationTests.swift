@@ -123,11 +123,10 @@ final class WitnessConfigurationTests: XCTestCase {
     func testRetiredKeysAreIgnoredAndDropped() throws {
         let data = Data(#"{"bindAddress":"127.0.0.1","port":38990,"publicEndpoint":"","startAutomatically":true,"showInDock":true,"appearance":"dark","services":[]}"#.utf8)
         let configuration = try JSONDecoder().decode(WitnessConfiguration.self, from: data)
-        XCTAssertTrue(configuration.showInDock)
         XCTAssertTrue(configuration.isValid)
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(configuration)) as? [String: Any]
         XCTAssertNil(encoded?["appearance"])
-        XCTAssertEqual(encoded?["showInDock"] as? Bool, true)
+        XCTAssertNil(encoded?["showInDock"])
     }
 
     func testSetupProgressDefaultsToUnfinishedAndPersists() throws {
@@ -149,13 +148,11 @@ final class WitnessConfigurationTests: XCTestCase {
     func testRemovingServicesSurvivesRestartAndAllowsAnEmptyCatalog() throws {
         let worker = GuardedService(name: "Worker", clusterID: "worker")
         var configuration = configured(bot, worker)
-        configuration.showInDock = true
         try configuration.removeGuardedService(id: bot.id)
         XCTAssertEqual(configuration.guardedServices, [worker])
         XCTAssertTrue(configuration.isValid)
         let restored = try JSONDecoder().decode(WitnessConfiguration.self, from: JSONEncoder().encode(configuration))
         XCTAssertEqual(restored.guardedServices, [worker])
-        XCTAssertTrue(restored.showInDock)
         try configuration.removeGuardedService(id: worker.id)
         XCTAssertTrue(configuration.guardedServices.isEmpty)
         XCTAssertTrue(configuration.isValid)

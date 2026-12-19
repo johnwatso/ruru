@@ -3,6 +3,30 @@ import XCTest
 
 @MainActor
 final class WitnessAppModelTests: XCTestCase {
+    func testMenuBarOwlPreservesAttentionAndErrorPriority() {
+        typealias Icon = WitnessAppModel.MenuBarIcon
+        XCTAssertEqual(Icon(health: []), .normal)
+        XCTAssertEqual(Icon(health: [.inactive]), .attention)
+        XCTAssertEqual(Icon(health: [.warning]), .attention)
+        XCTAssertEqual(Icon(health: [.warning, .error, .inactive]), .error)
+    }
+
+    func testLegacyMenuBarOnlySettingsPreserveStartupAndServiceSummary() async throws {
+        let model = WitnessAppModel(preview: true)
+        let summary = model.menuServiceSummary
+        XCTAssertTrue(summary.hasPrefix("SwiftBot · "))
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(model.configuration)) as? [String: Any])
+        legacy["showInDock"] = false
+        legacy["startAutomatically"] = false
+        let draft = try JSONDecoder().decode(WitnessConfiguration.self, from: JSONSerialization.data(withJSONObject: legacy))
+        try await model.saveConfiguration(draft)
+        XCTAssertFalse(model.configuration.startAutomatically)
+        XCTAssertEqual(model.menuServiceSummary, summary)
+        XCTAssertEqual(model.menuBarIcon, .attention)
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(model.configuration)) as? [String: Any])
+        XCTAssertNil(saved["showInDock"])
+    }
+
     func testPreviewModesKeepSetupAndRecoverySeparateFromRenewingFixtures() {
         let setup = WitnessAppPreview(arguments: ["--preview-setup"], screenshots: true)
         XCTAssertTrue(setup.showingSetup)

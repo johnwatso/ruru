@@ -88,7 +88,6 @@ struct WitnessConfiguration: Codable, Equatable {
     var port = 38990
     var publicEndpoint = ""
     var startAutomatically = true
-    var showInDock = false
     var tunnel = WitnessTunnelSettings()
     var alerts = RuruAlertPreferences()
     /// Every configured service, in display order. A fresh install has none.
@@ -155,7 +154,7 @@ struct WitnessConfiguration: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case setup, bindAddress, port, publicEndpoint, startAutomatically, showInDock, tunnel, alerts, services, servicePrimaryPreferences, serviceCoordinationPolicies, monitorTargets
+        case setup, bindAddress, port, publicEndpoint, startAutomatically, tunnel, alerts, services, servicePrimaryPreferences, serviceCoordinationPolicies, monitorTargets
     }
 
     init(from decoder: Decoder) throws {
@@ -164,7 +163,6 @@ struct WitnessConfiguration: Codable, Equatable {
         port = try values.decode(Int.self, forKey: .port)
         publicEndpoint = try values.decode(String.self, forKey: .publicEndpoint)
         startAutomatically = try values.decode(Bool.self, forKey: .startAutomatically)
-        showInDock = try values.decodeIfPresent(Bool.self, forKey: .showInDock) ?? false
         tunnel = try values.decodeIfPresent(WitnessTunnelSettings.self, forKey: .tunnel) ?? WitnessTunnelSettings()
         alerts = try values.decodeIfPresent(RuruAlertPreferences.self, forKey: .alerts) ?? RuruAlertPreferences()
         setup = try values.decodeIfPresent(RuruSetupState.self, forKey: .setup) ?? RuruSetupState()

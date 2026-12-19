@@ -38,7 +38,6 @@ extension WitnessAppModel {
         // catalogue before replacing service identities.
         try migrateCredentialIndexes()
         try checkpointConfiguration(imported)
-        applyDockVisibility()
         await monitor.configure(runtimeMonitorTargets(imported.monitorTargets))
         monitorStates = await monitor.snapshot()
         try restoreCredentials(for: imported)

@@ -41,7 +41,6 @@ struct WitnessSettingsView: View {
             }
         }.frame(width: 540)
             .onAppear { model.refreshLoginStatus(); reset() }
-            .onChange(of: configuration.showInDock) { applyPreferences() }
             .onChange(of: configuration.startAutomatically) { applyPreferences() }
             .onChange(of: configuration.alerts) { applyPreferences() }
             .onChange(of: model.configuration.alerts) { _, value in configuration.alerts = value }
@@ -71,20 +70,6 @@ struct WitnessSettingsView: View {
 
     @ViewBuilder private var generalSettings: some View {
         Section {
-            Picker(selection: $configuration.showInDock) {
-                Label("Dock + Menu Bar", systemImage: "menubar.dock.rectangle").tag(true)
-                Label("Menu Bar", systemImage: "menubar.rectangle").tag(false)
-            } label: {
-                Text("Show Ruru in")
-                Text(configuration.showInDock
-                     ? "Keep Ruru easy to reach from both the Dock and the menu bar."
-                     : "Keep Ruru out of the Dock and control it from the menu bar.")
-            }
-        } footer: {
-            Text("Ruru keeps running in the menu bar when its window is closed.")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-        Section {
             Toggle(isOn: $configuration.startAutomatically) {
                 Text("Start service when Ruru opens")
                 Text("Begins listening for ownership requests at launch.")
@@ -98,12 +83,13 @@ struct WitnessSettingsView: View {
             }
         } header: {
             Text("Startup")
+        } footer: {
+            Text("Closing the window keeps Ruru running. Reopen it from the Dock or the owl in the menu bar.")
         }
         Section {
             LabeledContent {
                 Button(diagnostics.isPreparing ? "Preparing…" : "Export Report…") {
-                    // The exporter is hosted by the main window so it always has
-                    // a reliable presenting window, including in menu-bar mode.
+                    // The main window hosts the report exporter.
                     openWindow(id: "witness")
                     NSApplication.shared.activate()
                     diagnostics.begin(model: model)
@@ -223,12 +209,11 @@ struct WitnessSettingsView: View {
         pendingSave = Task {
             await previous?.value
             let saved = model.configuration
-            guard configuration.alerts != saved.alerts || configuration.showInDock != saved.showInDock ||
+            guard configuration.alerts != saved.alerts ||
                   configuration.startAutomatically != saved.startAutomatically else { return }
             // Save only application preferences, preserving connection edits made
             // in the console while this window is open.
             var draft = saved
-            draft.showInDock = configuration.showInDock
             draft.alerts = configuration.alerts
             draft.startAutomatically = configuration.startAutomatically
             do {
@@ -236,7 +221,6 @@ struct WitnessSettingsView: View {
                 error = nil
             } catch {
                 self.error = error.localizedDescription
-                configuration.showInDock = model.configuration.showInDock
                 configuration.alerts = model.configuration.alerts
                 configuration.startAutomatically = model.configuration.startAutomatically
             }

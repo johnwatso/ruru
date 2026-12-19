@@ -1612,7 +1612,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Ruru;
 				INFOPLIST_KEY_CFBundleIconFile = ruru;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_LSUIElement = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1660,7 +1659,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Ruru;
 				INFOPLIST_KEY_CFBundleIconFile = ruru;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_LSUIElement = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

@@ -46,8 +46,8 @@ the owl wordmark. The [WebUI](REMOTE_ACCESS.md) is off by default.
 - Stop/Pause explain their operational effect using native confirmation dialogs.
 - Closing the window preserves the menu bar service and tunnel.
 - Settings is a separate native preferences window, matching SwiftMiner’s compact
-  top icon tabs: General, Notifications, Updates, Backup and WebUI. General groups app presence and startup
-  controls. Connection controls live under Remote Access → Connection Settings.
+  top icon tabs: General, Notifications, Updates, Backup and WebUI. General groups startup
+  controls and diagnostic export. Connection controls live under Remote Access → Connection Settings.
   Each tab is a native grouped `Form` (`.formStyle(.grouped)`, available on
   Sequoia) sized to its content in a 540pt-wide window: plain section headers,
   leading labels with secondary descriptions, trailing controls and footnotes
@@ -109,10 +109,16 @@ the owl wordmark. The [WebUI](REMOTE_ACCESS.md) is off by default.
   credentials are exported.
 - About is the standard About panel (icon, name, version/build and a Release
   Notes link), opened from the app menu and the menu bar menu, not a Settings tab.
-- Settings → General's “Show Ruru in” picker offers Dock + Menu Bar or Menu Bar
-  (default), following Otter's App Presence control, with a description that
-  follows the selection. There is no Dock-only mode, because the menu bar
-  service must remain. Ruru always follows the system appearance.
+- Keep Ruru in the Dock and the [owl](Images/menu-bar-owl.png) in the menu bar
+  until quit. The template owl follows the system appearance. An exclamation
+  mark indicates attention and a cross indicates an error.
+- Use the native Ruru, File, Edit, View, Window and Help menus. File includes
+  Open Ruru (⌘O), Close (⌘W) and Export Diagnostic Report. Leave Edit actions
+  with the focused control. Help opens the setup guide.
+- The Dock icon shows the open incident count, including acknowledged incidents.
+  Clicking it reopens or restores the console even with Settings open.
+  Its shortcut menu shares status, Open Ruru, Review Incidents, Settings and
+  the listener action with the owl menu. Confirm pauses from either menu.
 - Settings → Updates mirrors SwiftMiner's channel and update-check
   controls with Sequoia-native styling. Preferences apply immediately. Missing
   publishing configuration shows a plain unavailable message and disabled
@@ -126,9 +132,9 @@ newer Liquid Glass controls.
 ## Overview composition
 
 Show setup and unresolved issues first, then one line for each service,
-configured monitor totals, recent activity and host status. The menu bar
-owns Pause All Renewals. The Activity search stays above the feed and its
-Audit Log tab shows the most recent 500 management records.
+configured monitor totals, recent activity and host status. The owl and
+Dock menus offer Pause All Renewals. The Activity search stays above
+the feed and its Audit Log tab shows the most recent 500 management records.
 
 ## Guarding
 

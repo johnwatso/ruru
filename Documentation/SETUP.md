@@ -57,14 +57,14 @@ servers must stop exclusive work when their local permission expires. Launch at 
 requires a logged-in user session; this initial app is **not a pre-login daemon**
 and does not install a crash-restarting LaunchDaemon. See [Apple's login-item API](https://developer.apple.com/documentation/servicemanagement/smappservice/mainapp).
 
-Open the separate preferences window from the menu bar or **Ruru → Settings…**
-(⌘,). Overview’s More menu also opens Settings.
-Changes
-apply as soon as you make them. **About Ruru** is in the app menu and the menu bar menu.
+Ruru stays in the Dock and keeps its owl in the menu bar until you quit.
+Click the Dock icon or choose **File → Open Ruru** (⌘O) to reopen the console.
+Right-click the Dock icon or click the owl for status and listener controls.
 
-To show the app icon in the Dock as well, set **Settings → General →
-Show Ruru in** to **Dock + Menu Bar**. Clicking that icon reopens the window. The menu bar
-service remains available in both modes.
+Choose **Ruru → Settings…** (⌘,) to change preferences. The owl and Overview’s
+More menu open the same window. Changes apply immediately. Choose
+**File → Export Diagnostic Report…** to save a report or **Help → Ruru Help**
+to open this guide.
 
 ## Replace old SQLite storage
 

@@ -182,7 +182,6 @@ extension WitnessAppModel {
                     ? "Inspection finished. Review client status." : "Client route needs attention.")
         case "startup":
             settings.startAutomatically = c["auto"] == "on"
-            settings.showInDock = c["dock"] == "on"
             try await saveConfiguration(settings)
         case "loginItem":
             await setLaunchAtLogin(c["value"] == "on")
