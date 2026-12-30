@@ -84,6 +84,15 @@ final class ChaosScenarioTests: ChaosBase {
         XCTAssertEqual(overlap.authorityOverlaps.count, 1)
         XCTAssertFalse(overlap.safetyHolds)
 
+        // A response fitting only the second decision forces the earlier one.
+        try (proxy("A", 1, 0) + proxy("A", 1, 60)).write(to: dir.appendingPathComponent("proxy-a.jsonl"))
+        let sameTerm = try first + decision("A", 1, 80)
+        XCTAssertEqual(try analyse(sameTerm).matchedGrants, 2)
+        XCTAssertEqual(try analyse(first).matchedGrants, 1)
+        try (proxy("A", 1, 0) + proxy("A", 1, 5)).write(to: dir.appendingPathComponent("proxy-a.jsonl"))
+        XCTAssertEqual(try analyse(sameTerm).matchedGrants, 0, "Two possible assignments must remain unverified")
+        XCTAssertEqual(try analyse(first).matchedGrants, 0, "Never use one decision twice")
+
         // The second HTTP request starts before the first one completes.
         // Its serial authority decision must still expose an overlap.
         try (proxy("A", 1, 0) + proxy("B", 2, 20)).write(to: dir.appendingPathComponent("proxy-a.jsonl"))

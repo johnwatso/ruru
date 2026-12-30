@@ -5,13 +5,13 @@ import XCTest
 
 /// Storage faults against stopped or running authority processes.
 final class ChaosStorageTests: ChaosBase {
-    private func run(_ path: String, _ arguments: [String]) -> (Int32, String) {
+    private func run(_ path: String, _ arguments: [String], mergeErrors: Bool = true) -> (Int32, String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = pipe
+        if mergeErrors { process.standardError = pipe }
         // Foundation must collect the status itself. Reaping this child with
         // waitpid can leave terminationStatus unavailable after pipe EOF.
         let finished = DispatchSemaphore(value: 0)
@@ -184,22 +184,32 @@ final class ChaosStorageTests: ChaosBase {
 
     func test21DiskFull() async throws {
         let root = URL(fileURLWithPath: ChaosPaths.root)
-        let image = root.appendingPathComponent("work/chaosfull.dmg"), mount = root.appendingPathComponent("work/chaosfull-mnt")
-        try? FileManager.default.removeItem(at: image)
-        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        let created = run("/usr/bin/hdiutil", ["create", "-size", "24m", "-fs", "HFS+", "-volname", "ChaosFull", "-layout", "NONE", "-ov", image.path])
-        guard created.0 == 0 else { throw XCTSkip("hdiutil create failed: \(created.1)") }
-        let attached = run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, image.path])
-        guard attached.0 == 0 else { throw XCTSkip("hdiutil attach failed: \(attached.1)") }
+        let image = root.appendingPathComponent("work/chaosfull-\(UUID().uuidString).dmg")
+        let volume = "RuruTest-" + UUID().uuidString.prefix(12)
+        let created = run("/usr/bin/hdiutil", ["create", "-size", "24m", "-fs", "HFS+", "-volname", volume,
+                                               "-layout", "NONE", image.path])
+        guard created.0 == 0 else { return XCTFail("hdiutil create failed: \(created.1)") }
+        // Let Disk Arbitration choose its own mount point. A custom mount inside
+        // an external checkout can be denied even when the image is writable.
+        let attached = run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-plist", image.path],
+                           mergeErrors: false)
+        guard attached.0 == 0 else { return XCTFail("Could not attach the disposable test image.") }
+        let plist = try PropertyListSerialization.propertyList(from: Data(attached.1.utf8), format: nil)
+        let entities = try XCTUnwrap((plist as? [String: Any])?["system-entities"] as? [[String: Any]])
+        let entity = try XCTUnwrap(entities.first { $0["mount-point"] != nil })
+        let mount = URL(fileURLWithPath: try XCTUnwrap(entity["mount-point"] as? String))
+        let device = try XCTUnwrap(entity["dev-entry"] as? String)
         defer {
-            let detached = run("/usr/bin/hdiutil", ["detach", "-force", mount.path])
-            print("21 detach \(detached.0) \(detached.1)")
-            try? FileManager.default.removeItem(at: image)
+            let detached = run("/usr/bin/hdiutil", ["detach", device])
+            XCTAssertEqual(detached.0, 0, "Disposable volume did not detach: \(detached.1)")
+            if detached.0 == 0 { try? FileManager.default.removeItem(at: image) }
         }
         let fm = FileManager.default
         let hostDevice = try fm.attributesOfItem(atPath: root.path)[.systemNumber] as? NSNumber
         let testDevice = try fm.attributesOfItem(atPath: mount.path)[.systemNumber] as? NSNumber
-        guard let testDevice, let hostDevice, testDevice != hostDevice else {
+        let size = try fm.attributesOfFileSystem(forPath: mount.path)[.systemSize] as? NSNumber
+        guard let testDevice, let hostDevice, testDevice != hostDevice,
+              mount.lastPathComponent == volume, let size, (1...25 * 1024 * 1024).contains(size.intValue) else {
             return XCTFail("Expected an isolated disk image at the test mount")
         }
         let env = try ChaosEnv("21-disk-full", seed: 21, dbDirectory: mount.appendingPathComponent("db"))
@@ -251,6 +261,7 @@ final class ChaosStorageTests: ChaosBase {
         env.signalAuthority(SIGKILL)
         let reopened = try env.startAuthority()
         env.extra["reopenedAfterFull"] = reopened
+        XCTAssertTrue(reopened, "Authority did not reopen after the disk-full crash")
         let opened = ChaosEnv.readJSONL(env.logDir.appendingPathComponent("authority.jsonl")).last { $0["ev"] as? String == "opened" }
         env.extra["storedTermsAfterReopen"] = opened?["terms"] ?? []
         env.extra["highestAcknowledgedTerm"] = highestAcknowledged

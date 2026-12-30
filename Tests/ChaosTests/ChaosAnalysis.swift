@@ -257,15 +257,31 @@ final class ChaosAnalysis {
 
     private func checkAuthority() {
         let sorted = grants.sorted { $0.forward < $1.forward }
-        // Never infer a match from ordering alone. Concurrent retries can have
-        // identical identities, terms and lifetimes. Fall back to proxy bounds
-        // unless the correspondence is unique in both directions.
-        let exact: [Decision?] = sorted.map { grant in
-            let matches = decisions.filter { $0.matches(grant) }
-            guard matches.count == 1, let decision = matches.first,
-                  sorted.filter({ decision.matches($0) }).count == 1 else { return nil }
+        // A duplicate can overlap two decisions, while its neighbour fits just
+        // one. Resolve only forced one-to-one assignments. Never guess using
+        // file order. On conflict or ambiguity retain the original conservative
+        // bounds for every pair that lacks an independently unique match.
+        let choices = sorted.map { grant in Set(decisions.indices.filter { decisions[$0].matches(grant) }) }
+        var remaining = choices
+        var resolved = [Int: Int]()
+        while resolved.count < sorted.count {
+            var forced = [Int: Int]()
+            for i in remaining.indices where resolved[i] == nil && remaining[i].count == 1 {
+                forced[i] = remaining[i].first
+            }
+            let used = Set(forced.values)
+            guard !forced.isEmpty, used.count == forced.count else { break }
+            for (index, decision) in forced { resolved[index] = decision }
+            for i in remaining.indices where resolved[i] == nil { remaining[i].subtract(used) }
+        }
+        let exact: [Decision?] = sorted.indices.map { index in
+            guard let chosen = resolved[index] else { return nil }
+            if resolved.count != sorted.count {
+                guard choices[index].count == 1,
+                      !choices.indices.contains(where: { $0 != index && choices[$0].contains(chosen) }) else { return nil }
+            }
             matchedGrants += 1
-            return decision
+            return decisions[chosen]
         }
         for i in sorted.indices {
             let g1 = sorted[i]
