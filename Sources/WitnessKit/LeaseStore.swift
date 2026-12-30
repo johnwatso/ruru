@@ -33,11 +33,26 @@ public final class LeaseStoreHealth: @unchecked Sendable {
     /// True only when storage is present and recently confirmed, the last
     /// durable write succeeded, and none of `clusterIDs` is in restart quarantine.
     public func isReady(clusterIDs: [String]) -> Bool {
-        guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else { return false }
+        readiness(clusterIDs: clusterIDs) == .ready
+    }
+
+    /// Local operator evidence. Keep file paths and service IDs off /health.
+    public enum Readiness: String, Sendable {
+        case ready = "Storage confirmed and all services out of quarantine"
+        case missingFile = "An authority storage file is missing"
+        case failedWrite = "Last durable write failed"
+        case staleConfirmation = "Storage confirmation is at least 60 seconds old"
+        case quarantine = "At least one service is in restart quarantine"
+    }
+
+    public func readiness(clusterIDs: [String]) -> Readiness {
+        guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else { return .missingFile }
         let now = clock()
         return locked {
-            writeHealthy && now - lastConfirmed < Self.confirmationFreshness &&
-                !clusterIDs.contains { (recovering[$0] ?? 0) > now }
+            if !writeHealthy { return .failedWrite }
+            if now - lastConfirmed >= Self.confirmationFreshness { return .staleConfirmation }
+            if clusterIDs.contains(where: { (recovering[$0] ?? 0) > now }) { return .quarantine }
+            return .ready
         }
     }
 }
@@ -239,6 +254,8 @@ public actor LeaseStore {
         candidates[cluster]?.failedTarget = nil
         candidates[cluster]?.offer = nil
         if var evidence = candidates[cluster] {
+            evidence.refreshes.removeAll()
+            evidence.checkpoints = evidence.checkpoints.filter { saved.priority.contains($0.key) }
             evidence.reports = evidence.reports.filter { saved.priority.contains($0.key) }
             candidates[cluster] = evidence
         }
@@ -294,18 +311,97 @@ public actor LeaseStore {
         return known.session?.owner
     }
 
-    public func candidateStatus() -> [String: [String: Bool]] {
+    /// Read-only projection for authenticated service discovery. No writes or selection.
+    func standbyEvidence(for service: WitnessServiceCredential, lease: LeaseStatus?,
+                         presence: [ParticipantObservation], reports: [OperationalStatusObservation],
+                         elapsed: Double) -> WitnessServiceDescription.StandbyEvidence? {
+        let cluster = service.clusterID
+        let now = clock()
+        guard let control = highWater.controls?[cluster], control.running,
+              let lease, currentOwner(cluster, now: now) == lease.ownerNodeID,
+              highWater.clusters[cluster]?.term == lease.term, lease.term > control.stoppedThroughTerm,
+              health.recoveryDeadline(cluster) <= now else { return nil }
+        var ttl = min(30, lease.remainingSeconds) - elapsed
+        var ready = 0
+        let paired = Set(service.nodeTokens.map(\.nodeID))
+        for node in control.priority where node != lease.ownerNodeID && paired.contains(node) && !control.maintenance.contains(node) {
+            guard let candidate = candidates[cluster]?.reports[node],
+                  let heartbeat = presence.first(where: { $0.nodeID == node && $0.clusterID == cluster }),
+                  heartbeat.role == .standby, heartbeat.fresh, heartbeat.sessionEnding != true,
+                  let report = reports.first(where: { $0.nodeID == node && $0.clusterID == cluster }),
+                  report.fresh, report.state == .ready else { continue }
+            var checkpointWindow = Double.infinity
+            if service.maximumCheckpointAgeSeconds > 0 {
+                guard let receipt = candidates[cluster]?.checkpoints[node], receipt.term == lease.term else { continue }
+                checkpointWindow = Double(service.maximumCheckpointAgeSeconds) - (now - receipt.began)
+            }
+            let remaining = min(checkpointWindow, CandidateReports.freshness - (now - candidate.received),
+                                ParticipantPresence.freshSeconds - heartbeat.ageSeconds,
+                                OperationalStatusRegistry.freshSeconds - report.ageSeconds) - elapsed
+            guard remaining > 0 else { continue }
+            ttl = min(ttl, remaining)
+            ready += 1
+        }
+        guard ttl > 0 else { return nil }
+        return .init(automaticFailover: control.automaticFailover, readyCount: ready, validForSeconds: ttl)
+    }
+
+    public struct CandidateObservation: Sendable {
+        public let age: Double
+        public let validForSeconds: Double
+        public let ready: Bool
+    }
+
+    /// Last contact remains useful after eligibility has expired. Per-node
+    /// memory stays bounded by the service enrollment limit.
+    public func candidateObservations() -> [String: [String: CandidateObservation]] {
         let now = clock()
         return candidates.mapValues { evidence in
-            var items = [String: Bool]()
-            for (node, time) in evidence.lastContact where now - time < CandidateReports.freshness {
-                items[node] = evidence.reports[node].map { now - $0.received < CandidateReports.freshness } ?? false
+            var observations = [String: CandidateObservation]()
+            for (node, time) in evidence.lastContact {
+                let age = max(0, now - time)
+                let validity = max(0, CandidateReports.freshness - age)
+                let ready = evidence.reports[node].map { now - $0.received < CandidateReports.freshness } ?? false
+                observations[node] = CandidateObservation(age: age, validForSeconds: validity, ready: ready && validity > 0)
             }
-            return items
+            return observations
+        }
+    }
+
+    public func candidateStatus() -> [String: [String: Bool]] {
+        candidateObservations().mapValues { $0.compactMapValues { $0.validForSeconds > 0 ? $0.ready : nil } }
+    }
+
+    public func checkpointAges() -> [String: [String: Double]] {
+        let now = clock()
+        var ages = [String: [String: Double]]()
+        for (cluster, evidence) in candidates where currentOwner(cluster, now: now) != nil {
+            for (node, receipt) in evidence.checkpoints where receipt.term == highWater.clusters[cluster]?.term {
+                ages[cluster, default: [:]][node] = max(0, now - receipt.began)
+            }
+        }
+        return ages
+    }
+
+    func observeRelayRefresh(_ event: ServiceRelay.Refresh, cluster: String, node: String, owner: String, term: Int64) {
+        let now = clock()
+        guard currentOwner(cluster, now: now) == owner, owner != node, highWater.clusters[cluster]?.term == term,
+              let policy = highWater.controls?[cluster], policy.running, policy.priority.contains(node) else { return }
+        if case .acknowledged(let id, let age) = event, candidates[cluster]?.checkpoints[node]?.id != id {
+            candidates[cluster, default: .init()].checkpoints[node] = (id, term, now - age)
+        }
+        guard policy.automaticFailback, policy.priority.first == node, !policy.maintenance.contains(node) else { return }
+        switch event {
+        case .downloaded(let id):
+            candidates[cluster]?.downloaded(node: node, transfer: id, term: term, now: now)
+        case .acknowledged(let id, _):
+            candidates[cluster]?.acknowledged(node: node, transfer: id, term: term, now: now)
         }
     }
 
     public func forgetCandidate(cluster: String, node: String) {
+        candidates[cluster]?.checkpoints[node] = nil
+        candidates[cluster]?.refreshes[node] = nil
         candidates[cluster]?.reports[node] = nil
         candidates[cluster]?.lastContact[node] = nil
         if candidates[cluster]?.requested?.node == node {
@@ -480,6 +576,8 @@ public actor LeaseStore {
                         }
                         candidates[cluster]?.requested = nil
                         candidates[cluster]?.offer = nil
+                        candidates[cluster]?.refreshes.removeAll()
+                        candidates[cluster]?.checkpoints.removeAll()
                         candidates[cluster]?.lastGrant = now
                     }
                     epochExpiry[cluster] = committedExpiry
@@ -715,7 +813,7 @@ public actor LeaseStore {
                                            kind: String, detail: String, at date: Foundation.Date) throws -> ParticipantActivityRecord {
         let allowedKinds: Set<String> = ["applicationReady", "onBattery", "lowBattery", "powerRestored", "sessionEnding",
                                          "operationalReady", "operationalSynchronizing", "operationalOutdated",
-                                         "operationalDegraded", "operationalUnavailable",
+                                         "operationalDegraded", "operationalUnknown", "operationalUnavailable",
                                          "failoverProtectionImpaired", "failoverProtectionRestored"]
         guard !clusterID.isEmpty, clusterID.utf8.count <= 128,
               !nodeID.isEmpty, nodeID.utf8.count <= 128,

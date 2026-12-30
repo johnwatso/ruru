@@ -18,7 +18,7 @@ final class WitnessTransportDiagnosticsTests: XCTestCase {
               consecutivePublicHealthFailures: 0)
     }
 
-    func testInspectionKeepsReadyAndRecoveringDistinct() async {
+    func testReachable503DoesNotInventRestartRecovery() async {
         TransportProbeProtocol.replies = [
             "local.ruru.test": (200, #"{"ready":true}"#),
             "public.ruru.test": (503, #"{"ready":false}"#)
@@ -31,9 +31,35 @@ final class WitnessTransportDiagnosticsTests: XCTestCase {
         )
 
         XCTAssertEqual(result.localListener.health, .ready)
-        XCTAssertEqual(result.publicHealth.health, .recovering)
+        XCTAssertEqual(result.publicHealth.health, .authorityUnavailable)
         XCTAssertEqual(result.connector.state, .enabled)
         XCTAssertEqual(result.publicHealth.checkedAt, Date(timeIntervalSince1970: 1_700_000_000))
+    }
+
+    func testHealthRequiresConsistentStatusAndRealBoolean() {
+        for (code, body) in [(200, "false"), (503, "true"), (500, "false"), (200, "1"), (503, "0")] {
+            XCTAssertFalse(WitnessTransportProbe.validHealth(status: code, data: Data("{\"ready\":\(body)}".utf8)))
+        }
+    }
+
+    func testLocalHealthReportsStorageFaultsBeforeMixedServiceQuarantine() {
+        let clock = TestClock(42)
+        let health = LeaseStoreHealth(clock: clock.now, files: [], recovering: ["a": 48])
+        XCTAssertEqual(health.readiness(clusterIDs: ["a", "b"]), .quarantine)
+        XCTAssertEqual(health.readiness(clusterIDs: ["b"]), .ready)
+        health.failed()
+        health.confirmed(write: false)
+        XCTAssertEqual(health.readiness(clusterIDs: ["a", "b"]), .failedWrite)
+        health.confirmed(write: true)
+        health.endRecovery("a")
+        XCTAssertTrue(health.isReady(clusterIDs: ["a", "b"]))
+        clock.advance(60)
+        XCTAssertEqual(health.readiness(clusterIDs: ["a", "b"]), .staleConfirmation)
+        health.confirmed(write: false)
+        XCTAssertTrue(health.isReady(clusterIDs: ["a", "b"]))
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertEqual(LeaseStoreHealth(clock: { 1 }, files: [missing], recovering: [:])
+            .readiness(clusterIDs: []), .missingFile)
     }
 
     func testInspectionDoesNotTreatMalformedOrMissingEndpointsAsReady() async {

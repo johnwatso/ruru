@@ -64,6 +64,39 @@ final class ClientConformanceTests: XCTestCase {
         XCTAssertEqual(after.participantActivity.first?.confirmedTerm, second.term)
     }
 
+    func testStandbyEvidenceRequiresFreshPairedCandidateWithStandbyRole() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("standby.duckdb"))
+        let nodes = ["one", "two"].map { WitnessNodeToken(nodeID: $0, token: UUID().uuidString) }
+        let server = try WitnessHTTPServer(store: store, services: [
+            .init(clusterID: "bot", token: token, nodeTokens: nodes, requireLeaseSessions: true)
+        ])
+        let port = try await server.start(bindAddress: "127.0.0.1", port: 0)
+        defer { Task { await server.stop() } }
+        let endpoint = URL(string: "http://127.0.0.1:\(port)")!
+        let a = client(endpoint, node: "one", token: nodes[0].token)
+        let b = client(endpoint, node: "two", token: nodes[1].token)
+        _ = try await store.setControl(.init(priority: ["one", "two"]), for: "bot", operationID: UUID())
+        _ = try await a.reportCandidate(ready: true)
+        let grant = try await a.acquire()
+        let initial = try await a.describe()
+        XCTAssertTrue(initial.supports("standbyEvidence"))
+        XCTAssertEqual(initial.standbyEvidence?.readyCount, 0)
+        _ = try await b.reportCandidate(ready: true)
+        try await b.reportPresence(role: .standby)
+        try await b.reportOperationalStatus(state: .ready, components: [])
+        let protected = try await a.describe()
+        XCTAssertEqual(protected.standbyEvidence?.readyCount, 1)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(protected.standbyEvidence).validForSeconds, 30)
+        _ = try await b.reportCandidate(ready: false)
+        let withdrawn = try await a.describe()
+        XCTAssertEqual(withdrawn.standbyEvidence?.readyCount, 0)
+        try await a.release(grant)
+        let released = try await b.describe()
+        XCTAssertNil(released.standbyEvidence)
+    }
+
     func testPublicHealthIsUnauthenticatedAndContainsReadinessOnly() async throws {
         let (server, endpoint, _) = try await authority()
         defer { Task { await server.stop() } }

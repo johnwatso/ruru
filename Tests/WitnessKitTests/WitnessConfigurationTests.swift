@@ -11,6 +11,26 @@ final class WitnessConfigurationTests: XCTestCase {
         return configuration
     }
 
+    func testStandbyTargetIsOptInBoundedAndSurvivesConfigurationRoundTrip() throws {
+        let old = #"{"id":"00000000-0000-4000-8000-000000000001","name":"Worker","clusterID":"worker"}"#
+        var service = try JSONDecoder().decode(GuardedService.self, from: Data(old.utf8))
+        XCTAssertEqual(service.minimumReadyStandbys, 0)
+        XCTAssertEqual(service.maximumCheckpointAgeSeconds, 0)
+        for limit in [-1, 0, 120, 86400, 86401] {
+            service.maximumCheckpointAgeSeconds = limit
+            XCTAssertEqual(configured(service).isValid, (0...86400).contains(limit))
+            let data = try JSONEncoder().encode(service)
+            XCTAssertEqual(try JSONDecoder().decode(GuardedService.self, from: data).maximumCheckpointAgeSeconds, limit)
+        }
+        service.maximumCheckpointAgeSeconds = 0
+        for target in [-1, 0, 1, 31, 32] {
+            service.minimumReadyStandbys = target
+            XCTAssertEqual(configured(service).isValid, (0...31).contains(target))
+            let data = try JSONEncoder().encode(service)
+            XCTAssertEqual(try JSONDecoder().decode(GuardedService.self, from: data).minimumReadyStandbys, target)
+        }
+    }
+
     func testFreshConfigurationHasNoBuiltInService() throws {
         let configuration = WitnessConfiguration()
         XCTAssertTrue(configuration.guardedServices.isEmpty)

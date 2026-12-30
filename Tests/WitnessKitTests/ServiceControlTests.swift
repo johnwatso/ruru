@@ -175,6 +175,12 @@ final class ServiceControlTests: XCTestCase {
         XCTAssertEqual(owner?.selectedNodeID, "ivc")
         try await b.release(grant)
         clock.advance(50)
+        let expired = await store.candidateObservations()["bot"]?["akl"]
+        XCTAssertEqual(expired?.age, 50)
+        XCTAssertEqual(expired?.validForSeconds, 0)
+        XCTAssertEqual(expired?.ready, false)
+        let current = await store.candidateStatus()
+        XCTAssertNil(current["bot"]?["akl"])
         do { _ = try await a.acquire(); XCTFail("A stale candidate was selected") } catch RuruError.ownershipHeld {}
         await server.stop()
     }
@@ -266,6 +272,102 @@ final class ServiceControlTests: XCTestCase {
         XCTAssertEqual(reports.select(policy, owner: nil, now: 21).selectedNodeID, "ivc")
         XCTAssertEqual(reports.select(policy, owner: nil, now: 22).selectedNodeID, "ivc")
         XCTAssertEqual(reports.select(policy, owner: nil, now: 41).selectedNodeID, "akl")
+    }
+
+    func testOnlyConfirmedBriefRefreshRestoresReturnTimer() {
+        let policy = ServiceControl(priority: ["a", "b"], automaticFailback: true)
+        // No lastGrant simulates a same-session renewal after authority restart.
+        for interval in [20, 120] {
+            var reports = CandidateReports()
+            for tick in stride(from: 0, through: 600, by: 20) {
+                let now = Double(tick)
+                if tick > 0, tick.isMultiple(of: interval) {
+                    let id = UUID()
+                    reports.downloaded(node: "a", transfer: id, term: 1, now: now)
+                    reports.update(node: "a", instance: "same", ready: false, now: now)
+                    XCTAssertNil(reports.select(policy, owner: "b", now: now).transferTo)
+                    XCTAssertNil(reports.reports["a"])
+                    reports.update(node: "a", instance: "same", ready: true, now: now + 1)
+                    XCTAssertNil(reports.select(policy, owner: "b", now: now + 1).transferTo)
+                    reports.acknowledged(node: "a", transfer: id, term: 1, now: now + 2)
+                } else {
+                    reports.update(node: "a", instance: "same", ready: true, now: now)
+                }
+                XCTAssertEqual(reports.select(policy, owner: "b", now: now + 2).transferTo, tick == 600 ? "a" : nil)
+            }
+        }
+    }
+
+    func testWithdrawalInterruptedOrUnverifiedRefreshResetsReturnTimer() {
+        for scenario in ["withdrawal", "repeat", "expired", "stale", "different", "replaced", "term", "unconfirmed"] {
+            var reports = CandidateReports()
+            let transfer = UUID()
+            reports.update(node: "a", instance: "one", ready: true, now: 0)
+            let at: Double = scenario == "stale" ? 44 : 20
+            if scenario != "withdrawal" { reports.downloaded(node: "a", transfer: transfer, term: 1, now: at) }
+            reports.update(node: "a", instance: "one", ready: false, now: at)
+            if scenario == "repeat" { reports.update(node: "a", instance: "one", ready: false, now: at) }
+            reports.update(node: "a", instance: scenario == "replaced" ? "two" : "one", ready: true, now: at + 1)
+            if scenario != "unconfirmed" {
+                reports.acknowledged(node: "a", transfer: scenario == "different" ? UUID() : transfer,
+                                     term: scenario == "term" ? 2 : 1, now: at + (scenario == "expired" ? 11 : 2))
+            }
+            XCTAssertEqual(reports.reports["a"]?.readySince, at + 1, scenario)
+        }
+    }
+
+    func testEncryptedRefreshRequiresReceiptBeforeAutomaticReturn() async throws {
+        let clock = TestClock(0)
+        let store = try LeaseStore(databaseURL: location(), clock: clock.now)
+        let keys = try [UInt8(31), 32].map { try RuruTransferIdentity(seed: Data(repeating: $0, count: 32)) }
+        let nodes = zip(["a", "b"], keys).map { id, key in
+            WitnessNodeToken(nodeID: id, token: String(repeating: id, count: 40), transferKey: key.publicKey)
+        }
+        let server = try WitnessHTTPServer(store: store, services: [
+            .init(clusterID: "bot", token: String(repeating: "s", count: 40), nodeTokens: nodes,
+                  leaseSeconds: 300, requireLeaseSessions: true, allowsSharedToken: false, maximumCheckpointAgeSeconds: 10)
+        ])
+        let port = try await server.start(port: 0)
+        defer { Task { await server.stop() } }
+        let clients = nodes.map { node in
+            RuruLeaseClient(configuration: .init(endpoint: URL(string: "http://127.0.0.1:\(port)")!,
+                clusterID: "bot", nodeID: node.nodeID, token: node.token))
+        }
+        try await store.setControl(.init(priority: ["a", "b"], automaticFailback: true), for: "bot", operationID: UUID())
+        let backup = clients[0], owner = clients[1]
+        _ = try await owner.reportCandidate(ready: true)
+        var grant = try await owner.acquire()
+        for _ in 0..<3 {
+            clock.advance(180)
+            grant = try await owner.renew(grant)
+        }
+        _ = try await backup.reportCandidate(ready: true)
+        try await backup.reportPresence(role: .standby)
+        try await backup.reportOperationalStatus(state: .ready, components: [])
+        let missing = try await owner.describe()
+        XCTAssertEqual(missing.standbyEvidence?.readyCount, 0)
+        for _ in 0..<3 {
+            clock.advance(9)
+            let directory = try await owner.relayDirectory(lease: grant)
+            try await owner.publish(Data(count: 35_000), to: "a", using: keys[1], directory: directory, lease: grant)
+            let received = try await backup.receive(using: keys[0], directory: directory)
+            let transfer = try XCTUnwrap(received)
+            let veto = try await backup.reportCandidate(ready: false)
+            XCTAssertNil(veto?.transferTo)
+            let resumed = try await backup.reportCandidate(ready: true)
+            XCTAssertNil(resumed?.transferTo)
+            try await backup.acknowledge(transfer)
+            let fresh = try await owner.describe()
+            XCTAssertEqual(fresh.standbyEvidence?.readyCount, 1)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(fresh.standbyEvidence).validForSeconds, 10)
+            clock.advance(11)
+            try await backup.acknowledge(transfer)
+            let stale = try await owner.describe()
+            XCTAssertEqual(stale.standbyEvidence?.readyCount, 0, "A replay must not refresh a checkpoint.")
+        }
+        let decision = try await owner.reportCandidate(ready: true)
+        XCTAssertEqual(decision?.selectedNodeID, "b")
+        XCTAssertEqual(decision?.transferTo, "a")
     }
 
     func testPriorityMaintenanceAndAutomaticReturn() {

@@ -574,6 +574,8 @@ private struct WitnessEditServiceSheet: View {
     let service: GuardedService
     @State private var name: String
     @State private var leaseSeconds: Int
+    @State private var minimumReadyStandbys: Int
+    @State private var maximumCheckpointAgeSeconds: Int
     @State private var requireLeaseSessions: Bool
     @State private var allowsSharedToken: Bool
     @State private var protocols: [String: Bool] = [:]
@@ -588,6 +590,8 @@ private struct WitnessEditServiceSheet: View {
         self.service = service
         _name = State(initialValue: service.name)
         _leaseSeconds = State(initialValue: service.leaseSeconds)
+        _maximumCheckpointAgeSeconds = State(initialValue: service.maximumCheckpointAgeSeconds)
+        _minimumReadyStandbys = State(initialValue: service.minimumReadyStandbys)
         _requireLeaseSessions = State(initialValue: service.requireLeaseSessions)
         _allowsSharedToken = State(initialValue: service.allowsSharedToken)
     }
@@ -611,6 +615,16 @@ private struct WitnessEditServiceSheet: View {
             Text("Shorter leases fail over faster; longer leases need fewer renewals. A new length applies from the owner’s next renewal, and after a restart Ruru waits for the longest lease it granted.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
+            if model.serviceControls[service.clusterID] != nil {
+                VStack(alignment: .leading, spacing: 2) {
+                    Stepper("Minimum ready standbys · \(minimumReadyStandbys)", value: $minimumReadyStandbys,
+                            in: GuardedService.standbyRange)
+                    TextField("Maximum checkpoint age in seconds", value: $maximumCheckpointAgeSeconds, format: .number)
+                    Text("Zero skips the age check. Age starts at upload and requires a confirmed receipt.").font(.caption)
+                    Text("Warn after 105 seconds below target. Zero disables this warning. Election stays unchanged.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Toggle(isOn: $requireLeaseSessions) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Require lease sessions")
@@ -643,7 +657,9 @@ private struct WitnessEditServiceSheet: View {
                         do {
                             try await model.updateService(id: service.id, name: name, leaseSeconds: leaseSeconds,
                                                           requireLeaseSessions: requireLeaseSessions,
-                                                          allowsSharedToken: allowsSharedToken)
+                                                          allowsSharedToken: allowsSharedToken,
+                                                          minimumReadyStandbys: minimumReadyStandbys,
+                                                          maximumCheckpointAgeSeconds: maximumCheckpointAgeSeconds)
                             if let editedIcon { model.setServiceIcon(editedIcon, for: service.id) }
                             dismiss()
                         }
@@ -1061,10 +1077,8 @@ private struct ServiceSelectionPanel: View {
     }
 
     private func edit() {
-        var value = saved ?? ServiceControl(automaticFailover: false)
-        value.priority = value.priority.filter(nodes.contains) + nodes.filter { !value.priority.contains($0) }
-        value.maintenance.formIntersection(nodes)
-        draft = value
+        expectedRevision = screen.rev
+        draft = (saved ?? ServiceControl(automaticFailover: false)).reconciled(with: nodes)
     }
 
     var body: some View {
@@ -1076,6 +1090,9 @@ private struct ServiceSelectionPanel: View {
         }, content: {
             VStack(alignment: .leading, spacing: 12) {
                 if let saved {
+                    if let notice = saved.reconciliationNotice(paired: nodes) {
+                        Text(notice).font(.caption).foregroundStyle(.orange)
+                    }
                     Text("Priority · " + saved.priority.map(name).joined(separator: " → ")).font(.headline)
                     Text("Automatic failover \(saved.automaticFailover ? "on" : "off") · Automatic return \(saved.automaticFailback ? "on" : "off")")
                         .font(.callout).foregroundStyle(.secondary)
@@ -1107,7 +1124,10 @@ private struct ServiceSelectionPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Failover · " + service.name).font(.title2.bold())
-                                    if let value = draft {
+                    if let notice = saved?.reconciliationNotice(paired: nodes) {
+                        Text(notice).font(.callout).foregroundStyle(.orange)
+                    }
+                    if let value = draft {
                     ForEach(value.priority, id: \.self) { node in
                         let ready = model.candidateStatus[cluster]?[node]
                         HStack {
@@ -1177,6 +1197,10 @@ private struct ServiceSelectionPanel: View {
         let operation = UUID()
         Task {
             do {
+                if draft != nil, expectedRevision != screen.rev || Set(value.priority) != Set(nodes) {
+                    message = "The service or roster changed. Cancel and reopen to review current installations."
+                    return
+                }
                 if let saved, saved.revision != value.revision {
                     message = "The policy changed. Current order is " + saved.priority.map(name).joined(separator: " → ") + ". Cancel and reopen to edit the new order."
                     return

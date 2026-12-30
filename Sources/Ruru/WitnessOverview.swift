@@ -112,7 +112,7 @@ struct WitnessOverview: View {
 
 extension ConsoleService {
     var health: WitnessHealth {
-        if protected { return .healthy }
+        if healthy { return .healthy }
         if !available || !running { return .inactive }
         return managed ? .warning : .inactive
     }
@@ -121,7 +121,7 @@ extension ConsoleService {
         guard available else { return "Waiting for a fresh update from Ruru." }
         guard running else { return remaining > 0 ? "The last permission is expiring." : "All renewals are paused." }
         let active = owner.map { "\($0.name) holds the lease. " + (readinessWarning ?? "Active role reported.") } ?? "No current lease holder."
-        return active + " " + explanation
+        return active + " " + (standbyShortfall ? standbySummary : explanation)
     }
 }
 

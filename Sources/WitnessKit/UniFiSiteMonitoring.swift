@@ -28,6 +28,37 @@ public enum UniFiUplink: Sendable, Equatable {
     case primary, likelyCellular, unidentified
 }
 
+/// A live gateway snapshot and the provider's five-minute periods have different
+/// clocks. A positive link reports activity during the period, never routing.
+public struct UniFiSiteReading: Sendable, Equatable {
+    public struct Link: Sendable, Equatable {
+        public enum State: String, Sendable { case active, down, unknown }
+        public let id: String
+        public let state: State
+        public let latencyMilliseconds: Int?
+        public let lossPercent: Double?
+    }
+    public let receivedAt: Date
+    public let period: Date?
+    public let links: [Link]
+    public let expectedLinks: Int?
+
+    public var summary: String {
+        var parts = ["Received \(receivedAt.formatted(date: .omitted, time: .standard))"]
+        if let period {
+            parts.append("WAN period \(period.formatted(date: .omitted, time: .shortened))")
+            if let expectedLinks { parts.append("\(links.count)/\(expectedLinks) links reported") }
+            else { parts.append("WAN count unknown") }
+            for link in links {
+                let latency = link.latencyMilliseconds.map { " · \($0) ms" } ?? ""
+                let loss = link.lossPercent.map { " · \($0.formatted())% loss" } ?? ""
+                parts.append("\(link.id.uppercased()) \(link.state.rawValue)\(latency)\(loss)")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 public struct UniFiSite: Identifiable, Sendable {
     public let hostID: String
     public let siteID: String
@@ -38,10 +69,12 @@ public struct UniFiSite: Identifiable, Sendable {
     fileprivate let configuredWANs: Int?
     fileprivate let uptime: Double?
     fileprivate let sample: Sample?
+    fileprivate let receivedAt: Date
+    fileprivate let metricsIssue: String?
 
     fileprivate struct Sample: Sendable {
         let date: Date
-        let links: [WAN]
+        let links: [String: WAN]
     }
 
     fileprivate struct WAN: Decodable, Sendable {
@@ -58,22 +91,39 @@ public struct UniFiSite: Identifiable, Sendable {
         guard let gatewayOffline else {
             return .init(time: now, ok: false, detail: "UniFi gateway status unavailable", inconclusive: true)
         }
-        if gatewayOffline { return .init(time: now, ok: false, detail: "UniFi reports the gateway offline") }
+        if gatewayOffline {
+            return .init(time: now, ok: false, detail: "UniFi reports the gateway offline",
+                         siteReading: .init(receivedAt: receivedAt, period: nil, links: [], expectedLinks: configuredWANs))
+        }
         guard let sample, (0...900).contains(now.timeIntervalSince(sample.date)) else {
-            return .init(time: now, ok: false, detail: "Gateway reported online · No recent WAN sample", inconclusive: true)
+            return .init(time: now, ok: false, detail: "Gateway reported online · " + (metricsIssue ?? "No recent WAN sample"),
+                         inconclusive: true)
         }
         let time = sample.date.formatted(date: .omitted, time: .shortened)
-        let live = sample.links.filter { ($0.uptime ?? 0) > 0 }
+        let links = sample.links.sorted { $0.key < $1.key }.map { id, wan -> UniFiSiteReading.Link in
+            let state: UniFiSiteReading.Link.State
+            if (wan.uptime ?? 0) > 0 { state = .active }
+            else if wan.uptime == 0 && (wan.downtime ?? 0) > 0 { state = .down }
+            else { state = .unknown }
+            return .init(id: id, state: state,
+                         latencyMilliseconds: wan.avgLatency.flatMap { (0...60_000).contains($0) ? $0 : nil },
+                         lossPercent: wan.packetLoss.flatMap { (0...100).contains($0) ? $0 : nil })
+        }
+        let reading = UniFiSiteReading(receivedAt: receivedAt, period: sample.date, links: links, expectedLinks: configuredWANs)
+        let live = sample.links.values.filter { ($0.uptime ?? 0) > 0 }
         guard let wan = live.first else {
             // A failed primary alone says nothing about the remaining uplinks.
-            if sample.links.count >= (configuredWANs ?? 1),
-               sample.links.allSatisfy({ $0.uptime == 0 && ($0.downtime ?? 0) > 0 }) {
-                return .init(time: now, ok: false, detail: "UniFi reports no WAN uptime · 5 min at \(time)")
+            if let configuredWANs, configuredWANs > 0, links.count >= configuredWANs,
+               links.allSatisfy({ $0.state == .down }) {
+                return .init(time: now, ok: false, detail: "UniFi reports no WAN uptime · 5 min at \(time)", siteReading: reading)
             }
-            return .init(time: now, ok: false, detail: "WAN state uncertain · 5 min at \(time)", inconclusive: true)
+            return .init(time: now, ok: false, detail: "WAN coverage uncertain · 5 min at \(time)",
+                         inconclusive: true, siteReading: reading)
         }
-        if live.count > 1 {
-            return .init(time: now, ok: true, detail: "Multiple WANs reported uptime · 5 min at \(time)", uplink: .unidentified)
+        if live.count > 1 || links.count < (configuredWANs ?? 1) || links.contains(where: { $0.state == .unknown }) {
+            let detail = live.count > 1 ? "Multiple WANs reported uptime" : "Partial WAN coverage"
+            return .init(time: now, ok: true, detail: "\(detail) · Route uncertain · \(reading.summary)",
+                         uplink: .unidentified, siteReading: reading)
         }
         let isp = WitnessNodeName.normalized(wan.ispName)
         var parts = [String]()
@@ -98,7 +148,8 @@ public struct UniFiSite: Identifiable, Sendable {
         if let loss = wan.packetLoss, (0...100).contains(loss) { parts.append("\(loss.formatted())% loss") }
         if let uptime, (0...100).contains(uptime) { parts.append("\(uptime.formatted())% WAN uptime") }
         let latency = wan.avgLatency.flatMap { (0...60_000).contains($0) ? $0 : nil }
-        return .init(time: now, ok: true, latencyMilliseconds: latency, detail: parts.joined(separator: " · "), uplink: uplink)
+        return .init(time: now, ok: true, latencyMilliseconds: latency, detail: parts.joined(separator: " · "),
+                     uplink: uplink, siteReading: reading)
     }
 }
 
@@ -117,7 +168,7 @@ private struct SitePage: Decodable {
         let meta: Meta?
         let statistics: Statistics?
 
-        func site(sample: UniFiSite.Sample?) -> UniFiSite {
+        func site(sample: UniFiSite.Sample?, receivedAt: Date, metricsIssue: String?) -> UniFiSite {
             let counts = statistics?.counts
             var offline: Bool?
             if let total = counts?.gatewayDevice, total > 0, let down = counts?.offlineGatewayDevice,
@@ -126,7 +177,8 @@ private struct SitePage: Decodable {
                              name: WitnessNodeName.normalized(meta?.desc) ?? WitnessNodeName.normalized(meta?.name) ?? "UniFi site",
                              provider: WitnessNodeName.normalized(statistics?.ispInfo?.name),
                              gatewayOffline: offline, configuredWANs: counts?.wanConfiguration,
-                             uptime: statistics?.percentages?.wanUptime, sample: sample)
+                             uptime: statistics?.percentages?.wanUptime, sample: sample,
+                             receivedAt: receivedAt, metricsIssue: metricsIssue)
         }
     }
     let data: [Row]
@@ -143,14 +195,20 @@ private struct Metrics: Decodable {
         let metricType: String
         let periods: [Period]
     }
-    let data: [Row]
+    private struct SiteMetrics: Decodable {
+        let row: Row?
+        init(from decoder: Decoder) throws { row = try? Row(from: decoder) }
+    }
+    private let data: [SiteMetrics]
 
     func latest() throws -> [String: UniFiSite.Sample] {
         var samples = [String: UniFiSite.Sample]()
+        var invalid = Set<String>()
         let parser = ISO8601DateFormatter()
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions.insert(.withFractionalSeconds)
-        for row in data where row.metricType == "5m" {
+        for item in data {
+            guard let row = item.row, row.metricType == "5m" else { continue }
             let id = row.hostId + "/" + row.siteId
             let periods = row.periods.compactMap { period -> (Date, Row.Period)? in
                 guard let date = parser.date(from: period.metricTime) ?? fractional.date(from: period.metricTime) else { return nil }
@@ -159,11 +217,15 @@ private struct Metrics: Decodable {
             guard let newest = periods.max(by: { $0.0 < $1.0 }), let data = newest.1.data else { continue }
             // Site Manager documents "wan". Extra numbered WANs, when present,
             // must not be mistaken for proof that a particular route is active.
-            let links = data.filter { $0.key.hasPrefix("wan") && $0.key.dropFirst(3).allSatisfy(\.isNumber) }
-            guard !links.isEmpty else { continue }
-            guard samples[id] == nil, periods.filter({ $0.0 == newest.0 }).count == 1 else { throw URLError(.cannotParseResponse) }
-            samples[id] = .init(date: newest.0, links: Array(links.values))
+            let links = data.filter { $0.key.hasPrefix("wan") && $0.key.utf8.count <= 6 && $0.key.dropFirst(3).allSatisfy(\.isNumber) }
+            guard !links.isEmpty, links.count <= 16 else { continue }
+            guard samples[id] == nil, periods.filter({ $0.0 == newest.0 }).count == 1 else {
+                invalid.insert(id)
+                continue
+            }
+            samples[id] = .init(date: newest.0, links: links)
         }
+        for id in invalid { samples[id] = nil }
         return samples
     }
 }
@@ -212,8 +274,14 @@ extension UniFiReader {
             .init(name: "endTimestamp", value: now.ISO8601Format())
         ])
         // Retain explicit gateway failures even if metrics are unavailable.
-        let samples = try? JSONDecoder().decode(Metrics.self, from: await fetch(metricsURL, key: key)).latest()
-        return rows.map { $0.site(sample: samples?[$0.hostId + "/" + $0.siteId]) }
+        var samples = [String: UniFiSite.Sample]()
+        var issue: String?
+        do { samples = try JSONDecoder().decode(Metrics.self, from: await fetch(metricsURL, key: key)).latest() }
+        catch let error as URLError where error.code == .timedOut { issue = "WAN metrics timed out" }
+        catch is DecodingError { issue = "WAN metrics format unavailable" }
+        catch { issue = "WAN metrics request failed" }
+        let receivedAt = Date()
+        return rows.map { $0.site(sample: samples[$0.hostId + "/" + $0.siteId], receivedAt: receivedAt, metricsIssue: issue) }
     }
 
     public func check(_ selection: UniFiSiteSelection, key: String) async -> MonitorResult {

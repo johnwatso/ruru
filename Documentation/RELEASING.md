@@ -79,15 +79,20 @@ installed it or preserved authority state.
 ## Build and validate
 
 1. Update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`, run `xcodegen`, and review the release notes.
-2. Run the Xcode tests and build Release for both architectures:
+2. Commit the candidate and use a clean checkout. Run the local qualification from the repository root. The destination must be a new private directory outside the checkout. The qualification command runs the ordinary Xcode tests and the full process campaign. It performs no publication.
 
    ```sh
-   xcodebuild -project Ruru.xcodeproj -scheme Ruru \
-     -configuration Debug -parallel-testing-enabled NO test
-   xcodebuild -project Ruru.xcodeproj -scheme Ruru \
-     -configuration Release ONLY_ACTIVE_ARCH=NO \
-     -derivedDataPath /tmp/ruru-release build
+   export RURU_QUALIFICATION="/Volumes/Dev/DeveloperStorage/Validation/Ruru-$(git rev-parse HEAD)"
+   Scripts/qualify_release.sh "$RURU_QUALIFICATION"
+   xcodebuild -project Ruru.xcodeproj -scheme Ruru -configuration Release \
+     -onlyUsePackageVersionsFromResolvedFile ONLY_ACTIVE_ARCH=NO \
+     -derivedDataPath "$RURU_QUALIFICATION/ReleaseBuild" \
+     RURU_QUALIFICATION="$RURU_QUALIFICATION" build
    ```
+
+   The release phases check the source revision, version, build, both test bundles, five completed chaos groups, 42 tests and all 84 scenario summaries. The only expected delayed effects are the rejected suspension controls in scenario 16. A late acceptance, term reuse, ambiguous overlap, missing result or unmatched grant blocks qualification. The archived 26a example remains a regression fixture. Run `swift Scripts/test_release_gate.swift` to test rejection and acceptance using synthetic identities.
+
+   For a local universal build with ad hoc signing, use `RURU_VALIDATION_ONLY=YES` on the Xcode build command. Such a bundle has no receipt and cannot pass distribution validation. Archive builds require qualification. Keep evidence from a trusted clean runner outside the source tree. ShipHook must forward the qualification directory to Xcode, retain it for the final distribution check, and require a successful check before publishing. The repository cannot prevent an external publisher serving a previously built archive.
 
 3. Run `validate_release.swift` against the final app. Verify all bundled code, including `RuruAlerting.framework` and Sparkle helpers, has **x86_64 and arm64** slices and supports macOS **15.0**. Check the generated `ruru.icns` fallback and launch an isolated `--preview`.
 4. Run the fault-injection suite on an idle Mac. It runs only against temporary storage on 127.0.0.1, never against live services.

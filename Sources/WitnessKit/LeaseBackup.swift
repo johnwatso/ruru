@@ -103,7 +103,7 @@ public struct LeaseSnapshot: Codable, Equatable, Sendable {
                   && WitnessNodeName.normalized($0.nodeName) == $0.nodeName
                   && ["applicationReady", "onBattery", "lowBattery", "powerRestored", "sessionEnding",
                       "operationalReady", "operationalSynchronizing", "operationalOutdated",
-                      "operationalDegraded", "operationalUnavailable",
+                      "operationalDegraded", "operationalUnknown", "operationalUnavailable",
                       "failoverProtectionImpaired", "failoverProtectionRestored"].contains($0.kind)
                   && $0.time.timeIntervalSince1970.isFinite && !$0.detail.isEmpty
                   && $0.detail.utf8.count <= 1024 && $0.detail.rangeOfCharacter(from: .controlCharacters) == nil }) else {

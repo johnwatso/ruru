@@ -106,6 +106,17 @@ public struct MonitorTarget: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// Alert history and external destinations never need the HTTP request path,
+    /// query, fragment or user information. Keep the actual probe URL local.
+    public static func alertAddress(_ address: String, kind: Kind) -> String {
+        guard kind == .http else { return address }
+        let text = address.contains("://") ? address : "https://" + address
+        guard let components = URLComponents(string: text), let host = components.host, !host.isEmpty else {
+            return "HTTP monitor"
+        }
+        return host + (components.port.map { ":\($0)" } ?? "")
+    }
+
     public var isValid: Bool {
         guard UUID(uuidString: id) != nil,
               location.isEmpty || (WitnessNodeName.normalized(location) == location && location.utf8.count <= 64),
@@ -253,9 +264,11 @@ public struct MonitorResult: Equatable, Sendable {
     /// could not be used. `MonitorState` keeps the latest one, not every copy.
     public let status: MonitorStatusOutcome?
     public let uplink: UniFiUplink?
+    public let siteReading: UniFiSiteReading?
 
     public init(time: Date = Date(), ok: Bool, latencyMilliseconds: Int? = nil, detail: String, inconclusive: Bool = false,
-                status: MonitorStatusOutcome? = nil, uplink: UniFiUplink? = nil) {
+                status: MonitorStatusOutcome? = nil, uplink: UniFiUplink? = nil, siteReading: UniFiSiteReading? = nil) {
+        self.siteReading = siteReading
         self.uplink = uplink
         self.time = time; self.ok = ok && !inconclusive; self.latencyMilliseconds = latencyMilliseconds
         self.detail = detail; self.inconclusive = inconclusive; self.status = status
@@ -264,7 +277,7 @@ public struct MonitorResult: Equatable, Sendable {
     /// The same result without its status document, for retained history.
     var withoutStatus: MonitorResult {
         status == nil ? self : MonitorResult(time: time, ok: ok, latencyMilliseconds: latencyMilliseconds, detail: detail,
-                                             inconclusive: inconclusive, uplink: uplink)
+                                             inconclusive: inconclusive, uplink: uplink, siteReading: siteReading)
     }
 
     /// A confirmed failure: the check ran with working local conditions and failed.
@@ -291,6 +304,9 @@ public struct MonitorState: Equatable, Sendable {
     public private(set) var status: MonitorStatus = .unknown
     public private(set) var consecutiveFailures = 0
     public private(set) var history: [MonitorResult] = []
+    public private(set) var lastPollAt: Date?
+    private var lastWANPeriod: Date?
+    private var lastGatewaySnapshot: Date?
     public private(set) var changes: [MonitorChange] = []
     public var last: MonitorResult? { history.last }
     /// Enhanced monitors: the newest valid status document and when it was read.
@@ -314,26 +330,42 @@ public struct MonitorState: Equatable, Sendable {
     /// Records a result and returns a status change when one occurred.
     @discardableResult
     public mutating func record(_ result: MonitorResult, failureThreshold: Int) -> MonitorChange? {
+        accept(result, failureThreshold: failureThreshold).change
+    }
+
+    /// Cached samples prove the poll completed. Only a new upstream reading
+    /// advances failure counters, feeds alert rules or enters the rollup.
+    fileprivate mutating func accept(_ result: MonitorResult, failureThreshold: Int) -> (accepted: Bool, change: MonitorChange?) {
+        lastPollAt = result.time
+        if let reading = result.siteReading {
+            if let period = reading.period {
+                if let lastWANPeriod, period <= lastWANPeriod { return (false, nil) }
+                lastWANPeriod = period
+            } else {
+                if let lastGatewaySnapshot, reading.receivedAt <= lastGatewaySnapshot { return (false, nil) }
+                lastGatewaySnapshot = reading.receivedAt
+            }
+        }
         if let status = result.status { recordStatus(status, at: result.time) }
         history.append(result.withoutStatus)
         if history.count > Self.historyLimit { history.removeFirst(history.count - Self.historyLimit) }
         // An inconclusive check is kept for display but neither confirms nor
         // clears a failure, so a local outage cannot look like a remote one.
-        if result.inconclusive { return nil }
+        if result.inconclusive { return (true, nil) }
         consecutiveFailures = result.ok ? 0 : consecutiveFailures + 1
 
         let next: MonitorStatus
         if result.ok { next = .up }
         else if consecutiveFailures >= failureThreshold { next = .down }
         else { next = status }
-        guard next != status else { return nil }
+        guard next != status else { return (true, nil) }
         let wasKnown = status != .unknown
         status = next
         let change = MonitorChange(time: result.time, status: next, detail: result.detail)
         changes.append(change)
         if changes.count > Self.changeLimit { changes.removeFirst(changes.count - Self.changeLimit) }
         // Unknown → up is the first observation, not news.
-        return wasKnown || next == .down ? change : nil
+        return (true, wasKnown || next == .down ? change : nil)
     }
 
     private mutating func recordStatus(_ outcome: MonitorStatusOutcome, at time: Date) {
@@ -798,17 +830,19 @@ public actor MonitorEngine {
         // The target may have been edited or removed while the probe ran.
         guard targets[target.id] == target else { return }
         var state = states[target.id] ?? MonitorState()
-        let change = state.record(result, failureThreshold: target.failureThreshold)
+        let (accepted, change) = state.accept(result, failureThreshold: target.failureThreshold)
+        states[target.id] = state
+        guard accepted else { return }
+        let address = MonitorTarget.alertAddress(target.address, kind: target.kind)
         if let change {
-            pending.append(MonitorTransition(targetID: target.id, name: target.name, address: target.address, change: change))
+            pending.append(MonitorTransition(targetID: target.id, name: target.name, address: address, change: change))
             if pending.count > 64 { pending.removeFirst(pending.count - 64) }
         }
         observations.append(MonitorObservation(
-            targetID: target.id, name: target.name, address: target.address, kind: target.kind, result: result,
+            targetID: target.id, name: target.name, address: address, kind: target.kind, result: result,
             status: state.status, consecutiveFailures: state.consecutiveFailures,
             failureThreshold: target.failureThreshold, intervalSeconds: target.intervalSeconds,
             timeoutSeconds: target.timeoutSeconds, change: change, isUniFiSite: target.uniFiSite != nil))
         if observations.count > Self.observationLimit { observations.removeFirst(observations.count - Self.observationLimit) }
-        states[target.id] = state
     }
 }

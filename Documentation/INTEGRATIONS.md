@@ -58,6 +58,33 @@ Keep the existing lease routes and their session fields unchanged.
 See [the wire reference](openapi.yaml) and [Swift examples](../Clients/RuruClient/README.md).
 The legacy preferred-primary hint below applies to unmanaged clients.
 
+## Standby evidence (v1)
+
+Authenticated `GET /v1/service` advertises the optional capability `standbyEvidence`.
+The field is absent when there is no current managed grant. Its object contains
+`automaticFailover`, `readyCount` and `validForSeconds`. Count only enrolled nodes
+other than the holder that remain in priority order, outside maintenance, with
+a fresh positive candidacy, a current standby role, no reported session end
+and fresh ready application status. If the operator has set a checkpoint age
+limit, Ruru also requires a confirmed upload for this term inside that window.
+Count and automatic selection are separate. A count of one with automatic
+failover off represents a possible manual transfer.
+
+Treat missing, malformed or expired evidence as unknown. Subtract elapsed
+monotonic time since sending the request from the advertised lifetime, which
+never exceeds 30 seconds. Keep each observation scoped to its service and
+connection. A later withdrawal can invalidate a fresh snapshot. Only the
+authority's normal lease protocol authorizes work.
+
+The optional minimum ready count and maximum checkpoint age in seconds
+both default to zero. A nonzero minimum warns after 105 seconds of continuous
+shortfall while a managed grant is active. An age limit measures time from
+Ruru receiving the first upload chunk, including transfer time. An acknowledgement
+replay cannot refresh it. This establishes receipt timing only. Ruru cannot
+inspect the contents or prove when the sender sampled its application state.
+The setting affects monitoring and displayed readiness. It leaves the election
+algorithm and lease duration unchanged.
+
 ## Operational status (v1)
 
 `operationalStatus` is a separate, feature-detected diagnostic capability for a
@@ -215,6 +242,15 @@ Ruru grants a lower term, RuruClient releases that temporary lease before
 throwing `ownershipLost`; it never silently discards an acquired lease. If the
 release request has a transport error, that error is returned because ownership
 cannot be ruled out until the lease expires.
+
+Before release, stop new exclusive work and drain outstanding operations.
+Starting `release` retires that term locally on the client even if the request
+fails. Earlier pending acquire and renew calls cannot reinstall a retired
+term. A later grant needs a higher term. Previously returned lease values
+remain immutable. When replacing a client during credential rotation, drain
+the original client and guard callbacks with an application generation. A
+replacement can renew a valid transferred session. Independent clients do
+not share local retirement state.
 
 ## Protocol
 

@@ -207,6 +207,17 @@ public actor AlertStore {
         }
     }
 
+    /// The durable row can outlive the UI mirror. Merge in one actor turn so
+    /// simultaneous destination responses cannot overwrite each other.
+    func recordDelivery(entryID: Int64, _ outcome: DeliveryOutcome) throws {
+        let result = try run("SELECT deliveries FROM history WHERE id = ?") { try $0.bind(entryID, at: 1) }
+        guard result.rowCount == 1 else { return } // Retention already pruned this entry.
+        var outcomes = try decode([DeliveryOutcome].self, result.string(0))
+        outcomes.removeAll { $0.destination == outcome.destination }
+        outcomes.append(outcome)
+        try setDeliveries(entryID: entryID, outcomes)
+    }
+
     public func history(limit: Int = 100, ruleID: UUID? = nil) throws -> [AlertHistoryEntry] {
         let filter = ruleID == nil ? "" : "WHERE rule_id = ?"
         let result = try run("SELECT body, deliveries FROM history \(filter) ORDER BY id DESC LIMIT \(max(1, min(limit, 1_000)))") {

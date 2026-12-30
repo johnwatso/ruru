@@ -4,6 +4,24 @@ import WitnessKit
 
 typealias UI = ConsolePage
 
+extension ServiceControl {
+    /// Preview only. Never alter live policy when credentials are revoked.
+    func reconciled(with paired: [String]) -> Self {
+        let roster = Set(paired)
+        var draft = self
+        draft.priority = priority.filter(roster.contains) + paired.filter { !priority.contains($0) }
+        draft.maintenance.formIntersection(roster)
+        return draft
+    }
+
+    func reconciliationNotice(paired: [String]) -> String? {
+        let removed = priority.filter { !paired.contains($0) }
+        guard !removed.isEmpty else { return nil }
+        if paired.isEmpty { return "No paired installations remain. Pair a Mac before replacing the saved priority." }
+        return "Saving priority will remove revoked installations and their exclusions · " + removed.joined(separator: ", ")
+    }
+}
+
 extension WitnessAppModel {
     var consoleRevision: String {
         let encoder = JSONEncoder()
@@ -21,6 +39,10 @@ extension WitnessAppModel {
         let report = operationalStatus(for: id, clusterID: cluster)
         let name = nodeDisplayName(
             for: id, reportedName: reportedName(for: id, clusterID: cluster) ?? paired?.name, clusterID: cluster)
+        let candidate = candidateObservations[cluster]?[id]
+        let checkpointAge = checkpointAges[cluster]?[id]
+        let ageLimit = s.maximumCheckpointAgeSeconds
+        let checkpointWindow = ageLimit > 0 ? Double(ageLimit) - (checkpointAge ?? .infinity) : .infinity
         let reason: String
         var ready = false
         if paired == nil {
@@ -33,10 +55,12 @@ extension WitnessAppModel {
             reason = "Waiting for a fresh report"
         } else if status != true {
             reason = "Not ready to take over"
-        } else if info?.fresh != true || info?.role != .standby {
+        } else if info?.fresh != true || info?.role != .standby || info?.sessionEnding == true {
             reason = "Standby role unconfirmed"
         } else if report?.fresh != true {
             reason = "Application readiness unconfirmed"
+        } else if checkpointWindow <= 0 {
+            reason = checkpointAge.map { "Checkpoint \(UI.age($0)) old · limit \(ageLimit)s" } ?? "No confirmed checkpoint this term"
         } else if report?.state != .ready {
             reason = "Standby application \(report?.state.rawValue ?? "unknown")"
         } else {
@@ -52,16 +76,19 @@ extension WitnessAppModel {
         var node = ConsoleService.Node(id: id, name: name, ready: ready, reason: reason, contact: contact,
                      active: info?.fresh == true && info?.role == .active, report: reported,
                      reportIssue: report.map { !$0.fresh || $0.state != .ready } ?? false,
-                     freshFor: min(presenceWindow ?? .infinity, reportWindow ?? .infinity),
+                     freshFor: min(presenceWindow ?? .infinity, reportWindow ?? .infinity, ready ? min(checkpointWindow, candidate?.validForSeconds ?? .infinity) : .infinity),
                      priority: control?.priority.firstIndex(of: id).map { $0 + 1 }, paired: paired != nil)
         node.role = info.map { $0.fresh ? $0.role.rawValue.capitalized : "Unverified" } ?? "Unknown"
         node.contactFresh = info?.fresh == true
         node.standbyRole = info?.role == .standby
         node.heartbeatSeen = info != nil
         node.reportFresh = report?.fresh
+        node.reportUnknown = report?.fresh == true && report?.state == .unknown
         node.candidate = status
+        if let candidate { node.candidateContact = "Last candidate report \(UI.age(candidate.age)) ago. " }
         node.excluded = control?.maintenance.contains(id) == true
         node.reportAge = report.map { " · " + UI.age($0.ageSeconds) + " ago" } ?? ""
+        if let checkpointAge { node.reportAge += " · Confirmed upload \(UI.age(checkpointAge)) ago" }
         if let info, info.fresh, let power = info.powerSource, power != .unknown {
             node.power = power.rawValue.uppercased() + (info.batteryPercent.map { " · \($0)%" } ?? "")
         }
@@ -109,6 +136,12 @@ extension WitnessAppModel {
             activity: "",
             nodes: others + additional.map { consoleNode($0, s) },
             term: lease.map { String($0.term) } ?? "", duration: s.leaseSeconds)
+        view.minimumReadyStandbys = s.minimumReadyStandbys
+        if view.granted, let lease {
+            view.applicationConfirmation = participantActivity.first {
+                $0.clusterID == cluster && $0.nodeID == lease.ownerNodeID && $0.confirmedTerm == lease.term
+            }?.time
+        }
         // Bound display freshness using the original sample, without changing command eligibility or revision.
         let grant = owner == nil ? Double.infinity : lease?.remainingSeconds ?? 0
         let standbyFreshness = view.eligible.map { $0.freshFor }.min() ?? Double.infinity
@@ -180,8 +213,8 @@ extension WitnessAppModel {
         let cluster = s.clusterID
         let paired = pairedNodes[cluster] ?? []
         let control = serviceControls[cluster]
-        var order = control?.priority ?? []
-        order += paired.map(\.nodeID).filter { !order.contains($0) }
+        let roster = paired.map(\.nodeID)
+        let order = control?.reconciled(with: roster).priority ?? roster
         var nodes = ""
         var ranks = ""
         for (index, node) in order.enumerated() {
@@ -214,6 +247,9 @@ extension WitnessAppModel {
                     "Use this order for eligible installations? Managed selection requires individual pairing and lease sessions."
                 ) + nodes
         }
+        if let notice = control?.reconciliationNotice(paired: roster) {
+            nodes = "<p class=warningText>" + notice.escaped + "</p>" + nodes
+        }
         if !screen.available { nodes += "<p>Priority and failover exclusions require fresh authority data.</p>" }
         nodes += UI.form("pair", "Pair a Mac", id, rev, css: "primary")
         let earlier = groupedKnownNodes(for: cluster).earlier
@@ -237,6 +273,12 @@ extension WitnessAppModel {
         var settings =
             UI.field("Service name", "name", s.name)
             + UI.field("Lease seconds · 10–300", "seconds", String(s.leaseSeconds), type: "number")
+        if control != nil {
+            settings += UI.field("Minimum ready standbys · warn after 105s · 0 disables target", "standbys",
+                                 String(s.minimumReadyStandbys), type: "number")
+            settings += UI.field("Maximum confirmed checkpoint age · seconds from upload · 0 disables age check",
+                                 "checkpointAge", String(s.maximumCheckpointAgeSeconds), type: "number")
+        }
         settings += UI.check("Require lease sessions", "sessions", s.requireLeaseSessions)
         settings += UI.check("Allow a shared service key", "shared", s.allowsSharedToken)
         var access = "<p>\(configuration.publicEndpoint.escaped) · \(cluster.escaped)</p>"
@@ -357,6 +399,7 @@ extension WitnessAppModel {
                 guard !order.isEmpty, Set(order) == Set(paired) else {
                     throw ConsoleError("Choose each installation once.")
                 }
+                control = control.reconciled(with: paired)
                 control.priority = order
             case "maintenance":
                 if !control.maintenance.insert(node).inserted { control.maintenance.remove(node) }
@@ -389,10 +432,15 @@ extension WitnessAppModel {
             }
             try await setPreferredPrimary(node.isEmpty ? nil : node, for: id)
         case "edit":
-            guard let seconds = Int(c["seconds"]) else { throw ConsoleError() }
+            guard let seconds = Int(c["seconds"]),
+                  let target = Int(c.fields["standbys"] ?? String(s.minimumReadyStandbys)),
+                  let maximumAge = Int(c.fields["checkpointAge"] ?? String(s.maximumCheckpointAgeSeconds)),
+                  GuardedService.checkpointAgeRange.contains(maximumAge), screen.managed || maximumAge == 0,
+                  GuardedService.standbyRange.contains(target), screen.managed || target == 0
+            else { throw ConsoleError() }
             try await updateService(
                 id: id, name: c["name"], leaseSeconds: seconds, requireLeaseSessions: c["sessions"] == "on",
-                allowsSharedToken: c["shared"] == "on")
+                allowsSharedToken: c["shared"] == "on", minimumReadyStandbys: target, maximumCheckpointAgeSeconds: maximumAge)
         case "removeService":
             guard screen.available, screen.remaining == 0, !screen.managed || !screen.running else {
                 throw ConsoleError("Wait for a stopped service with no outstanding grants.")

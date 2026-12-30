@@ -173,6 +173,17 @@ private struct WitnessInternetPage: View {
                 }, content: {
                     VStack(alignment: .leading, spacing: 0) {
                         if let diagnostics = model.transportDiagnostics {
+                            if let authority = diagnostics.authority {
+                                transportCheckRow(title: "Local authority", hop: authority)
+                                Divider().padding(.leading, 16)
+                            }
+                            ConsoleValueRow(title: "Operational nodes tracked", value: model.operationalDetectorSummary)
+                            Divider().padding(.leading, 16)
+                            if model.operationalHistoryWriteFailures > 0 {
+                                ConsoleValueRow(title: "Activity writes failed this run",
+                                                value: String(model.operationalHistoryWriteFailures))
+                                Divider().padding(.leading, 16)
+                            }
                             transportCheckRow(title: "Local listener", hop: diagnostics.localListener)
                             Divider().padding(.leading, 16)
                             ConsoleSettingRow(title: "Cloudflare connector", subtitle: connectorDetail(diagnostics.connector)) {
@@ -181,6 +192,14 @@ private struct WitnessInternetPage: View {
                             }
                             Divider().padding(.leading, 16)
                             transportCheckRow(title: "Public health", hop: diagnostics.publicHealth)
+                            if !diagnostics.connector.transitions.isEmpty {
+                                DisclosureGroup("Recent connector activity") {
+                                    ForEach(Array(diagnostics.connector.transitions.reversed().enumerated()), id: \.offset) { _, event in
+                                        Text("\(event.date.formatted()) · #\(event.child) · \(event.detail)")
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }.font(.callout).padding(16)
+                            }
                         } else {
                             Text("Checks the local listener, connector state and public /health route. It never changes authority or leases.")
                                 .font(.callout).foregroundStyle(.secondary).padding(16)
@@ -236,7 +255,7 @@ private struct WitnessInternetPage: View {
 
     @ViewBuilder
     private func transportCheckRow(title: String, hop: WitnessTransportDiagnostics.Hop) -> some View {
-        ConsoleSettingRow(title: title, subtitle: hop.detail) {
+        ConsoleSettingRow(title: title, subtitle: hop.detail + (hop.checkedAt.map { " · " + $0.formatted() } ?? "")) {
             Text(healthName(hop.health)).font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -245,6 +264,7 @@ private struct WitnessInternetPage: View {
         switch health {
         case .ready: "Ready"
         case .recovering: "Recovering"
+        case .authorityUnavailable: "Reachable"
         case .unavailable: "Unavailable"
         case .notConfigured: "Not configured"
         }
@@ -260,7 +280,7 @@ private struct WitnessInternetPage: View {
     }
 
     private func connectorDetail(_ connector: WitnessTransportDiagnostics.Connector) -> String {
-        if connector.retryExhausted { return "Retry budget exhausted; pause and resume Remote Access to try again." }
+        if connector.retryExhausted { return "Retry budget exhausted. Pause and resume Internet Access to try again." }
         if let date = connector.lastPublicHealthSuccess {
             return "Last public health success \(date.formatted(date: .abbreviated, time: .shortened))."
         }

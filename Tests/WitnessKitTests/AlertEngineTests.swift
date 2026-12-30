@@ -263,6 +263,7 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertLessThanOrEqual(sent.count, 6, "Ruru does not flood: \(sent)")
         XCTAssertEqual(engine.incidents.count, 1, "One incident, however many times it flaps")
         // Stable and recovered for ten minutes: one "stable again" notice.
+        _ = engine.ingest(up(at: time + 600), now: time + 600)
         let stable = notes(engine.tick(now: time + 601))
         XCTAssertEqual(stable.map(\.kind), [.stable])
         XCTAssertTrue(notes(engine.tick(now: time + 700)).isEmpty)
@@ -312,6 +313,8 @@ final class AlertEngineTests: XCTestCase {
         var engine = core([reminding])
         _ = engine.ingest(down(at: base), now: base)
         XCTAssertTrue(notes(engine.tick(now: base + 300)).isEmpty)
+        XCTAssertTrue(notes(engine.tick(now: base + 600)).isEmpty, "Silence is not a fresh failure")
+        _ = engine.ingest(down(at: base + 600), now: base + 600)
         let reminder = notes(engine.tick(now: base + 601))
         XCTAssertEqual(reminder.map(\.kind), [.reminder])
         XCTAssertTrue(reminder.first?.title.hasPrefix("Still: ") == true)
@@ -320,6 +323,36 @@ final class AlertEngineTests: XCTestCase {
         var restarted = core([reminding], now: base + 5000)
         _ = restarted.restore(incidents: engine.openIncidents, evidence: [], now: base + 5000)
         XCTAssertTrue(notes(restarted.tick(now: base + 9000)).isEmpty, "No reminders about a condition Ruru can't currently verify")
+    }
+
+    func testFlappingHonoursQuietHoursAndCooldownIncludingTheCriticalOverride() {
+        let quiet = QuietHours(startMinute: 7 * 60, endMinute: 9 * 60, allowCritical: true)
+        for (rule, expected) in [(rule(quiet: quiet, severity: .warning), false),
+                                 (rule(quiet: quiet, severity: .critical), true),
+                                 (rule(cooldown: 300), false)] {
+            var engine = core([rule])
+            for offset in [0.0, 20.0] {
+                _ = engine.ingest(down(at: base + offset), now: base + offset)
+                _ = engine.ingest(up(at: base + offset + 5), now: base + offset + 5)
+            }
+            let effects = engine.ingest(down(at: base + 40), now: base + 40)
+            XCTAssertEqual(notes(effects).map(\.kind), expected ? [.flapping] : [])
+            XCTAssertEqual(engine.openIncidents.first?.flapping, true)
+            if !expected { XCTAssertNotNil(entries(effects).first?.suppressedReason) }
+        }
+    }
+
+    func testQuietHoursAndRemindersWaitForFreshEvidenceAfterUnknown() {
+        let quiet = QuietHours(startMinute: 7 * 60, endMinute: 9 * 60, allowCritical: false)
+        var engine = core([rule(repeat: 60, quiet: quiet)])
+        _ = engine.ingest(down(at: base), now: base)
+        XCTAssertTrue(notes(engine.tick(now: base + 3_601)).isEmpty)
+        _ = engine.ingest(down(at: base + 3_602), now: base + 3_602)
+        XCTAssertEqual(notes(engine.tick(now: base + 3_603)).map(\.kind), [.opened])
+        _ = engine.ingest(unknown(base + 3_610), now: base + 3_610)
+        XCTAssertTrue(notes(engine.tick(now: base + 3_670)).isEmpty)
+        _ = engine.ingest(down(at: base + 3_680), now: base + 3_680)
+        XCTAssertEqual(notes(engine.tick(now: base + 3_681)).map(\.kind), [.reminder])
     }
 
     func testSimultaneousIncidentsAreIndependentAndRulesCanBeScoped() {

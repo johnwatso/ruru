@@ -1123,10 +1123,12 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 942CBC91065CFC93E2478F85 /* Build configuration list for PBXNativeTarget "Ruru" */;
 			buildPhases = (
+				D26F1BF6D88447730B0327D9 /* Require completed release qualification */,
 				B2FA599776EB91D0CC239FE8 /* Sources */,
 				D6682B03D75D2C1A127EACDD /* Resources */,
 				8F011A9D2CB54B5B8D0C1C41 /* Frameworks */,
 				465F85834018A2FF9534BFB8 /* Embed Frameworks */,
+				E9A4765A058A5376CD323265 /* Record release qualification */,
 				73429432E3A5CE9A3E326E72 /* Sign bundled cloudflared */,
 			);
 			buildRules = (
@@ -1270,6 +1272,44 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -euo pipefail\n[ \"${CODE_SIGNING_ALLOWED:-YES}\" = \"YES\" ] || exit 0\nHELPER=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/cloudflared\"\n[ -f \"$HELPER\" ] || exit 0\nIDENTITY=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:--}}\"\nif [ -z \"$IDENTITY\" ] || [ \"$IDENTITY\" = \"-\" ]; then\n  /usr/bin/codesign --force --sign - --options runtime \"$HELPER\"\nelse\n  /usr/bin/codesign --force --sign \"$IDENTITY\" --options runtime --timestamp \"$HELPER\"\nfi\n";
+		};
+		D26F1BF6D88447730B0327D9 /* Require completed release qualification */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Require completed release qualification";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n[ \"$CONFIGURATION\" = Release ] || exit 0\ncd \"$SRCROOT\"\n# Only a non-archive, local ad-hoc validation build can omit qualification.\nif [ \"$ACTION\" = build ] && [ \"$RURU_VALIDATION_ONLY\" = YES ] && [ \"$CODE_SIGN_IDENTITY\" = \"-\" ]; then\n  echo \"Local validation only. This build is ineligible for distribution.\"\n  exit 0\nfi\n./Scripts/qualify_release.sh --check \"${RURU_QUALIFICATION:-}\"\n";
+		};
+		E9A4765A058A5376CD323265 /* Record release qualification */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Record release qualification";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nRECORD=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/RuruQualification.txt\"\nif [ \"$CONFIGURATION\" != Release ] || { [ \"$ACTION\" = build ] && [ \"$RURU_VALIDATION_ONLY\" = YES ] && [ \"$CODE_SIGN_IDENTITY\" = \"-\" ]; }; then\n  rm -f \"$RECORD\"\n  exit 0\nfi\ncd \"$SRCROOT\"\n./Scripts/qualify_release.sh --check \"${RURU_QUALIFICATION:-}\"\ncp \"$RURU_QUALIFICATION/complete\" \"$RECORD\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1618,6 +1658,8 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.ruruapp.ruru;
 				PRODUCT_NAME = Ruru;
+				RURU_QUALIFICATION = "";
+				RURU_VALIDATION_ONLY = NO;
 				SDKROOT = macosx;
 				SPARKLE_FEED_URL = "https://johnwatso.github.io/ruru/appcast.xml";
 				SPARKLE_PUBLIC_ED_KEY = "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=";
@@ -1665,6 +1707,8 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.ruruapp.ruru;
 				PRODUCT_NAME = Ruru;
+				RURU_QUALIFICATION = "";
+				RURU_VALIDATION_ONLY = NO;
 				SDKROOT = macosx;
 				SPARKLE_FEED_URL = "https://johnwatso.github.io/ruru/appcast.xml";
 				SPARKLE_PUBLIC_ED_KEY = "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=";

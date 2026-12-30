@@ -65,6 +65,13 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
         public let remainingSeconds: Double
     }
 
+    /// Bounded evidence for this service only. Never consulted by election.
+    public struct StandbyEvidence: Codable, Equatable, Sendable {
+        public let automaticFailover: Bool
+        public let readyCount: Int
+        public let validForSeconds: Double
+    }
+    public let standbyEvidence: StandbyEvidence?
     public let version: Int
     public let authority: String
     /// The Ruru application release that is serving this response. This is
@@ -85,7 +92,8 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
 
     init(service: WitnessServiceCredential, lease: LeaseStatus?, recoverySeconds: Double,
          authorityVersion: String?, authorityBuild: String?,
-         rotationAvailable: Bool = false, rotationPending: Bool = false) {
+         rotationAvailable: Bool = false, rotationPending: Bool = false, standbyEvidence: StandbyEvidence? = nil) {
+        self.standbyEvidence = standbyEvidence
         credentialRotation = rotationAvailable
         credentialRotationPending = rotationAvailable && rotationPending
         version = 1
@@ -98,6 +106,7 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
         capabilities = [
             "encryptedRelay": .init(version: 1, enabled: true),
             "serviceControl": .init(version: 1, enabled: true),
+            "standbyEvidence": .init(version: 1, enabled: true),
             "lease": .init(version: 1, enabled: true),
             "primaryPreference": .init(version: 1, enabled: true),
             "participantPresence": .init(version: 1, enabled: true),
@@ -168,8 +177,20 @@ struct CandidateReports {
         var received: Double
         var readySince: Double
     }
+    // Only one completed download per known candidate can bridge a short
+    // installation. This evidence never makes an unready node selectable.
+    struct Refresh {
+        let transfer: UUID
+        let term: Int64
+        let prior: Report
+        let downloaded: Double
+        var withdrew = false
+    }
+    var refreshes = [String: Refresh]()
     var lastContact = [String: Double]()
     var reports = [String: Report]()
+    // At most one confirmed checkpoint per enrolled node. Monitoring only.
+    var checkpoints = [String: (id: UUID, term: Int64, began: Double)]()
     var offer: (node: String, since: Double, rotated: Bool)?
     var requested: (node: String, until: Double)?
     var failedTarget: String?
@@ -185,8 +206,31 @@ struct CandidateReports {
     var lastGrant: Double?
     static let freshness: Double = 45
 
+    mutating func downloaded(node: String, transfer: UUID, term: Int64, now: Double) {
+        refreshes[node] = nil
+        guard let prior = reports[node], now - prior.received < Self.freshness else { return }
+        refreshes[node] = Refresh(transfer: transfer, term: term, prior: prior, downloaded: now)
+    }
+
+    mutating func acknowledged(node: String, transfer: UUID, term: Int64, now: Double) {
+        guard let refresh = refreshes.removeValue(forKey: node), refresh.withdrew,
+              refresh.transfer == transfer, refresh.term == term,
+              now - refresh.downloaded <= 10, now - refresh.prior.received < Self.freshness,
+              let current = reports[node], current.instance == refresh.prior.instance else { return }
+        // Transfer receipt plus fresh positive readiness restores only the
+        // automatic return timer. Never manufacture a report or extend its TTL.
+        reports[node]?.readySince = refresh.prior.readySince
+    }
+
     mutating func update(node: String, instance: String, ready: Bool, now: Double) {
         lastContact[node] = now
+        if let refresh = refreshes[node] {
+            if refresh.prior.instance != instance || now - refresh.downloaded > 10 || (!ready && refresh.withdrew) {
+                refreshes[node] = nil
+            } else if !ready {
+                refreshes[node]?.withdrew = true
+            }
+        }
         guard ready else { reports[node] = nil; return }
         let prior = reports[node]
         let continued = prior.map { $0.instance == instance && now - $0.received < Self.freshness } ?? false

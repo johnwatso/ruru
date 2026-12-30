@@ -80,6 +80,10 @@ public actor AlertService {
     private var storage: AlertStorageStatus = .ready
     private var notice: String?
     private var deliveryProblems: [AlertDestination: String] = [:]
+    private var pendingDeliveries = 0
+    // A queued recovery can outlive its episode if the condition has reopened.
+    // Keep a short, bounded tail alongside the current persisted incident.
+    private var recentAcceptances: [AlertDestination: [UUID]] = [:]
     private var localEntryID: Int64 = 0
     private var storeFailures = 0
     private var degradedByFailures = false
@@ -143,7 +147,10 @@ public actor AlertService {
             } catch { await noteStoreFailure() }
         }
 
-        dispatcher = AlertDispatcher(transport: configuration.transport, retryDelay: configuration.retryDelay) { [weak self] note, outcome in
+        dispatcher = AlertDispatcher(transport: configuration.transport, retryDelay: configuration.retryDelay,
+                                     mayDeliver: { [weak self] note, destination in
+            await self?.mayDeliver(note, to: destination) ?? false
+        }) { [weak self] note, outcome in
             await self?.recordDelivery(note, outcome)
         }
         var effects = core.setRules(file.rules, now: now)
@@ -345,6 +352,7 @@ public actor AlertService {
         snapshot.maintenance = core.maintenance
         snapshot.openIncidents = core.openIncidents; snapshot.history = history; snapshot.lastTriggered = lastTriggered
         snapshot.storage = storage; snapshot.notice = notice; snapshot.deliveryProblems = deliveryProblems
+        snapshot.pendingDeliveries = pendingDeliveries
         return snapshot
     }
 
@@ -377,6 +385,7 @@ public actor AlertService {
     // MARK: Effects
 
     private struct DeliveryKey: Hashable {
+        let destination: AlertDestination
         let subject: String
         let trigger: TriggerID
         let kind: AlertHistoryEntry.Kind
@@ -387,17 +396,46 @@ public actor AlertService {
         guard !effects.isEmpty else { return }
         // Retain every rule's incident and history. During this observation
         // only, send a single copy to each overlapping destination.
-        var delivered = [DeliveryKey: Set<AlertDestination>]()
+        var jobs = [(destination: AlertDestination, note: OutgoingNotification)]()
+        var positions = [DeliveryKey: Int]()
+        var enabled: Set<AlertDestination>?
         for effect in effects {
             switch effect {
-            case .incident(let incident):
+            case .incident(var incident):
+                // An acceptance may have arrived while appending the history row.
+                if let live = core.incidents[incident.id], live.openingID == incident.openingID {
+                    incident.acceptedDestinations = live.acceptedDestinations
+                }
                 if let store { do { try await store.save(incident); noteStoreSuccess() } catch { await noteStoreFailure() } }
                 revision += 1
             case .evidence(let record):
                 if let store { do { try await store.save(record) } catch { await noteStoreFailure() } }
             case .clearEvidence(let rule, let key):
                 if let store { do { try await store.clearEvidence(ruleID: rule, subjectKey: key) } catch { await noteStoreFailure() } }
-            case .history(let entry, let notification):
+            case .history(var entry, let notification):
+                var routes = [DeliveryKey]()
+                let choice = notification?.choice ?? core.rules[entry.ruleID]?.delivery
+                if let choice, notification != nil || entry.suppressedReason != nil {
+                    if enabled == nil { enabled = await configuration.enabledDestinations() }
+                    let destinations = choice.useAllEnabled ? (enabled ?? []) : choice.destinations
+                    for destination in destinations.sorted(by: { $0.rawValue < $1.rawValue }) {
+                        var outcome = DeliveryOutcome(destination: destination, status: .queued, time: entry.time)
+                        if let reason = entry.suppressedReason {
+                            outcome = .init(destination: destination, status: .suppressed, message: reason, time: entry.time)
+                        } else if enabled?.contains(destination) != true {
+                            let message = "\(destination.title) isn't set up or is turned off in Settings."
+                            outcome = .init(destination: destination, status: .failed, message: message, time: entry.time)
+                            deliveryProblems[destination] = message
+                        } else if let notification {
+                            let key = DeliveryKey(destination: destination,
+                                                  subject: notification.subjectKey ?? notification.ruleID.uuidString,
+                                                  trigger: notification.trigger, kind: notification.kind, title: notification.title)
+                            if let index = positions[key] { outcome.sharedWithEntryID = jobs[index].note.entryID }
+                            routes.append(key)
+                        }
+                        entry.deliveries.append(outcome)
+                    }
+                }
                 let stored = await persist(entry)
                 history.insert(stored, at: 0)
                 if history.count > Self.historyMirror { history.removeLast(history.count - Self.historyMirror) }
@@ -407,13 +445,20 @@ public actor AlertService {
                 revision += 1
                 if var notification {
                     notification.entryID = stored.id
-                    let key = DeliveryKey(subject: notification.subjectKey ?? notification.ruleID.uuidString,
-                                          trigger: notification.trigger, kind: notification.kind, title: notification.title)
-                    let destinations = await dispatch(notification, excluding: delivered[key] ?? [])
-                    delivered[key, default: []].formUnion(destinations)
+                    for key in routes {
+                        let index = positions[key] ?? jobs.count
+                        if index == jobs.count {
+                            positions[key] = index
+                            jobs.append((key.destination, notification))
+                        }
+                        jobs[index].note.receipts.append(.init(entryID: stored.id, incidentID: stored.incidentID,
+                                                               openingID: notification.openingID))
+                    }
                 }
             }
         }
+        pendingDeliveries += jobs.count
+        for job in jobs { await dispatcher?.enqueue(job.note, to: [job.destination]) }
     }
 
     private func persist(_ entry: AlertHistoryEntry) async -> AlertHistoryEntry {
@@ -426,34 +471,51 @@ public actor AlertService {
         return local
     }
 
-    private func dispatch(_ notification: OutgoingNotification,
-                          excluding previous: Set<AlertDestination>) async -> Set<AlertDestination> {
-        let enabled = await configuration.enabledDestinations()
-        let choice = notification.choice
-        let targets = choice.useAllEnabled ? enabled : choice.destinations.intersection(enabled)
-        for destination in choice.useAllEnabled ? [] : choice.destinations.subtracting(enabled).sorted(by: { $0.rawValue < $1.rawValue }) {
-            await recordDelivery(notification, DeliveryOutcome(destination: destination, ok: false,
-                message: "\(destination.title) isn't set up or is turned off in Settings.", time: configuration.clock()))
-        }
-        let remaining = targets.subtracting(previous)
-        if !remaining.isEmpty {
-            await dispatcher?.enqueue(notification, to: remaining.sorted { $0.rawValue < $1.rawValue })
-        }
-        return remaining
+    private func accepted(_ receipt: OutgoingNotification.Receipt, at destination: AlertDestination) -> Bool {
+        guard let opening = receipt.openingID, let id = receipt.incidentID else { return false }
+        if let live = core.incidents[id], live.openingID == opening,
+           live.acceptedDestinations?.contains(destination) == true { return true }
+        return recentAcceptances[destination]?.contains(opening) == true
+    }
+
+    private func mayDeliver(_ note: OutgoingNotification, to destination: AlertDestination) -> Bool {
+        guard note.kind == .recovered || note.kind == .stable else { return true }
+        return note.receipts.contains { accepted($0, at: destination) }
     }
 
     private func recordDelivery(_ notification: OutgoingNotification, _ outcome: DeliveryOutcome) async {
+        defer {
+            pendingDeliveries = max(0, pendingDeliveries - 1)
+            revision += 1
+        }
         if outcome.ok { deliveryProblems[outcome.destination] = nil }
-        else { deliveryProblems[outcome.destination] = outcome.message ?? "Delivery failed." }
-        if let index = history.firstIndex(where: { $0.id == notification.entryID }) {
-            history[index].deliveries.removeAll { $0.destination == outcome.destination }
-            history[index].deliveries.append(outcome)
-            if let store, notification.entryID > 0 {
-                do { try await store.setDeliveries(entryID: notification.entryID, history[index].deliveries) }
+        else if outcome.isFailure { deliveryProblems[outcome.destination] = outcome.message ?? "Delivery failed." }
+        for receipt in notification.receipts {
+            var result = outcome
+            if notification.kind == .recovered || notification.kind == .stable,
+               !accepted(receipt, at: outcome.destination) {
+                result = .init(destination: outcome.destination, status: .suppressed,
+                               message: "No accepted opening at this destination", time: outcome.time)
+            }
+            if receipt.entryID != notification.entryID { result.sharedWithEntryID = notification.entryID }
+            if result.ok, notification.kind == .opened || notification.kind == .flapping,
+               let opening = receipt.openingID, let id = receipt.incidentID {
+                var recent = recentAcceptances[result.destination] ?? []
+                recent.append(opening)
+                recentAcceptances[result.destination] = Array(recent.suffix(128))
+                if let incident = core.acceptOpening(opening, incidentID: id, at: result.destination), let store {
+                    do { try await store.save(incident) } catch { await noteStoreFailure() }
+                }
+            }
+            if let index = history.firstIndex(where: { $0.id == receipt.entryID }) {
+                history[index].deliveries.removeAll { $0.destination == result.destination }
+                history[index].deliveries.append(result)
+            }
+            if let store, receipt.entryID > 0 {
+                do { try await store.recordDelivery(entryID: receipt.entryID, result) }
                 catch { await noteStoreFailure() }
             }
         }
-        revision += 1
     }
 
     private func flushRollups(force: Bool) async {

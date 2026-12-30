@@ -64,11 +64,20 @@ echo "Commit: $(git rev-parse --short HEAD)$(git diff --quiet || echo ' +uncommi
 echo "Host: $(sysctl -n machdep.cpu.brand_string) $(sw_vers -productVersion)" | tee -a "$PROGRESS"
 
 # Only this suite's own helpers are ever signalled.
-cleanup_helpers() { pkill -x ChaosParticipant 2>/dev/null; pkill -x ChaosAuthority 2>/dev/null; true; }
+cleanup_helpers() {
+  local pid binary
+  while read -r pid binary; do
+    case "$binary" in
+      "$DD"/Build/Products/Debug/ChaosParticipant|"$DD"/Build/Products/Debug/ChaosAuthority)
+        kill -TERM "$pid" 2>/dev/null || true ;;
+    esac
+  done < <(ps -axo pid=,comm=)
+  true
+}
 trap cleanup_helpers EXIT INT TERM
 
 echo "Building RuruChaos…"
-if ! xcodebuild -project Ruru.xcodeproj -scheme RuruChaos -derivedDataPath "$DD" build-for-testing \
+if ! xcodebuild -project Ruru.xcodeproj -scheme RuruChaos -derivedDataPath "$DD" -onlyUsePackageVersionsFromResolvedFile build-for-testing \
      > "$CHAOS_ROOT/logs/build.log" 2>&1; then
   grep -E "error:" "$CHAOS_ROOT/logs/build.log" | head -20
   echo "BUILD FAILED (see $CHAOS_ROOT/logs/build.log)"; exit 2

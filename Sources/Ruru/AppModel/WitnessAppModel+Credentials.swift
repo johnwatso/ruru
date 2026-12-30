@@ -77,7 +77,8 @@ extension WitnessAppModel {
                                             coordinationPolicy: configuration.coordinationPolicy(for: service.id),
                                             leaseSeconds: Double(service.leaseSeconds),
                                             requireLeaseSessions: service.requireLeaseSessions,
-                                            allowsSharedToken: service.allowsSharedToken)
+                                            allowsSharedToken: service.allowsSharedToken,
+                                            maximumCheckpointAgeSeconds: service.maximumCheckpointAgeSeconds)
         }
     }
 

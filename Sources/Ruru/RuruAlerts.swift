@@ -190,7 +190,7 @@ struct RuruAlert: Equatable {
 /// becomes ownership events or influences who may act for a service.
 enum ParticipantActivityKind: String, Equatable {
     case onBattery, lowBattery, powerRestored, sessionEnding
-    case operationalReady, operationalSynchronizing, operationalOutdated, operationalDegraded, operationalUnavailable
+    case operationalReady, operationalSynchronizing, operationalOutdated, operationalDegraded, operationalUnknown, operationalUnavailable
     case applicationReady
     case failoverProtectionImpaired, failoverProtectionRestored
 
@@ -205,6 +205,7 @@ enum ParticipantActivityKind: String, Equatable {
         case .operationalSynchronizing: "Synchronising"
         case .operationalOutdated: "Needs synchronisation"
         case .operationalDegraded: "Operationally degraded"
+        case .operationalUnknown: "Application readiness unknown"
         case .operationalUnavailable: "Operational report unavailable"
         case .failoverProtectionImpaired: "Failover protection impaired"
         case .failoverProtectionRestored: "Failover protection restored"
@@ -221,6 +222,7 @@ enum ParticipantActivityKind: String, Equatable {
         case .operationalSynchronizing: "arrow.triangle.2.circlepath"
         case .operationalOutdated: "arrow.clockwise"
         case .operationalDegraded: "exclamationmark.triangle"
+        case .operationalUnknown: "questionmark.circle"
         case .operationalUnavailable: "clock.badge.exclamationmark"
         case .failoverProtectionImpaired: "shield.slash"
         case .failoverProtectionRestored: "shield.checkered"
@@ -229,7 +231,7 @@ enum ParticipantActivityKind: String, Equatable {
 
     var source: String {
         switch self {
-        case .applicationReady: "Application-reported"
+        case .applicationReady, .operationalUnknown: "Application-reported"
         case .onBattery, .lowBattery, .powerRestored, .sessionEnding: "SwiftBot-reported"
         case .operationalReady, .operationalSynchronizing, .operationalOutdated, .operationalDegraded:
             "SwiftBot-reported"
@@ -253,7 +255,7 @@ struct ParticipantActivityTransition {
 /// does not read, write, or influence leases.
 struct OperationalAlertMonitor {
     private enum Condition: Equatable {
-        case ready, synchronizing, outdated, degraded, unavailable
+        case ready, synchronizing, outdated, degraded, unknown, unavailable
 
         init(observation: OperationalStatusObservation) {
             guard observation.fresh else { self = .unavailable; return }
@@ -262,7 +264,7 @@ struct OperationalAlertMonitor {
             case .synchronizing: self = .synchronizing
             case .outdated: self = .outdated
             case .degraded: self = .degraded
-            case .unknown: self = .unavailable
+            case .unknown: self = .unknown
             }
         }
 
@@ -272,6 +274,7 @@ struct OperationalAlertMonitor {
             case .synchronizing: .operationalSynchronizing
             case .outdated: .operationalOutdated
             case .degraded: .operationalDegraded
+            case .unknown: .operationalUnknown
             case .unavailable: .operationalUnavailable
             }
         }
@@ -283,6 +286,7 @@ struct OperationalAlertMonitor {
             case .synchronizing: "The application reported that synchronisation is in progress."
             case .outdated: "The application reported that required data is out of date."
             case .degraded: "The application reported a degraded operational condition."
+            case .unknown: "The application reported that its readiness is unknown."
             case .unavailable: "Ruru observed that the operational report is stale or unavailable."
             }
         }
@@ -293,6 +297,7 @@ struct OperationalAlertMonitor {
             case .synchronizing: "SwiftBot reported that synchronisation is in progress."
             case .outdated: "SwiftBot reported that required data is out of date."
             case .degraded: "SwiftBot reported a degraded operational condition."
+            case .unknown: "The application reported that its readiness is unknown."
             case .unavailable: "Ruru observed that the operational report is stale or unavailable."
             }
         }
@@ -333,16 +338,76 @@ struct OperationalAlertMonitor {
     private var lostContactAt: [String: TimeInterval] = [:]
     private var protectionDetail: [String: String] = [:]
 
+    private struct StandbyDeficit {
+        let minimum: Int
+        let start: TimeInterval
+        let since: Date
+        var lastPoll: TimeInterval
+        var confirmed = false
+    }
+    private var deficits: [String: StandbyDeficit] = [:]
+    private var targetReadings: [String: (condition: ConditionState, detail: String)] = [:]
+    private(set) var highWaterCount = 0
+    var trackedNodeCount: Int { states.count }
+
+    /// Evaluate the configured target independently of a previously protected
+    /// baseline. A pause, stale grant or polling interruption cannot prove loss.
+    private mutating func assessTargets(_ screens: [String: ConsoleService], owners: [String: String],
+                                        services: [String: String], now: Date, uptime: TimeInterval) -> [RuruAlert] {
+        var alerts: [RuruAlert] = []
+        var pending: [String: StandbyDeficit] = [:]
+        targetReadings.removeAll(keepingCapacity: true)
+        for (cluster, screen) in screens where services[cluster] != nil && screen.minimumReadyStandbys > 0 {
+            let minimum = screen.minimumReadyStandbys
+            let detail = screen.standbySummary
+            guard screen.granted, screen.managed, screen.owner?.id == owners[cluster] else {
+                targetReadings[cluster] = (.inconclusive, "Waiting for a managed running grant.")
+                continue
+            }
+            let previous = deficits[cluster]
+            guard screen.standbyShortfall else {
+                targetReadings[cluster] = (.clear, detail)
+                if previous?.confirmed == true {
+                    alerts.append(.init(kind: .failoverProtectionRestored, key: "target|\(cluster)",
+                                        title: "\(screen.name) standby target met", detail: detail))
+                }
+                continue
+            }
+            var deficit = StandbyDeficit(minimum: minimum, start: uptime, since: now, lastPoll: uptime)
+            if let previous, previous.minimum == minimum, (0...30).contains(uptime - previous.lastPoll) {
+                deficit = previous
+                deficit.lastPoll = uptime
+            }
+            if uptime - deficit.start >= 105 {
+                targetReadings[cluster] = (.active(.init(since: deficit.since)), detail)
+                if !deficit.confirmed {
+                    deficit.confirmed = true
+                    alerts.append(.init(kind: .failoverProtectionImpaired, key: "target|\(cluster)",
+                                        title: "\(screen.name) standby target unmet", detail: detail,
+                                        severityOverride: .warning))
+                }
+            } else {
+                targetReadings[cluster] = (.inconclusive, detail)
+            }
+            pending[cluster] = deficit
+        }
+        deficits = pending
+        return alerts
+    }
+
     mutating func observe(_ observations: [OperationalStatusObservation], participants: [ParticipantObservation],
                           owners: [String: String], serviceNames: [String: String], at now: Date,
                           uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
                           eligibleStandbys: [String: Set<String>] = [:],
                           assessments: [String: ConsoleService] = [:])
         -> (alerts: [RuruAlert], events: [ParticipantActivityTransition]) {
-        let roles = Dictionary(uniqueKeysWithValues: participants.filter(\.fresh).map {
+        // Scope before generating any edges. Replaying retained rows for a
+        // stopped or quarantined service would write a new baseline every poll.
+        states = states.filter { serviceNames[$0.key.clusterID] != nil }
+        let roles = Dictionary(uniqueKeysWithValues: participants.filter { $0.fresh && serviceNames[$0.clusterID] != nil }.map {
             (NodeKey(clusterID: $0.clusterID, nodeID: $0.nodeID), $0.role)
         })
-        let latest = Dictionary(uniqueKeysWithValues: observations.map {
+        let latest = Dictionary(uniqueKeysWithValues: observations.filter { serviceNames[$0.clusterID] != nil }.map {
             (NodeKey(clusterID: $0.clusterID, nodeID: $0.nodeID), $0)
         })
         var protectedServices = Set<String>()
@@ -382,6 +447,18 @@ struct OperationalAlertMonitor {
                                 kind: .operationalUnavailable, detail: Condition.unavailable.detail))
         }
 
+        // Bound churn after registry eviction. Keep current reports plus at
+        // most one registry's worth of recently absent nodes per service.
+        // Forgetting a subject never produces a recovery signal.
+        let missing = Dictionary(grouping: states.keys.filter { latest[$0] == nil }, by: \.clusterID)
+        for keys in missing.values where keys.count > OperationalStatusRegistry.maxNodesPerService {
+            let recent = keys.sorted {
+                let left = states[$0]!.changedAt, right = states[$1]!.changedAt
+                return left == right ? $0 < $1 : left > right
+            }
+            for key in recent.dropFirst(OperationalStatusRegistry.maxNodesPerService) { states[key] = nil }
+        }
+        highWaterCount = max(highWaterCount, states.count)
         for (key, var state) in states.sorted(by: { $0.key < $1.key }) {
             if let since = state.unavailableSince {
                 state.awaitingStaleConfirmation = uptime - since < Self.staleAlertGrace
@@ -472,7 +549,7 @@ struct OperationalAlertMonitor {
                                     context: .init(service: service)))
             }
         }
-        states = states.filter { key, _ in serviceNames[key.clusterID] != nil }
+        alerts += assessTargets(assessments, owners: owners, services: serviceNames, now: now, uptime: uptime)
         alertConditions = alertConditions.filter { states[$0.key] != nil }
         protectionImpaired = protectionImpaired.filter { serviceNames[$0.key] != nil }
         return (alerts, events)
@@ -508,6 +585,18 @@ struct OperationalAlertMonitor {
             }
         }
         for (clusterID, subject) in subjects.services.sorted(by: { $0.key < $1.key }) {
+            if subjects.standbyTargets.contains(clusterID) {
+                let reading = targetReadings[clusterID]
+                    ?? (condition: .inconclusive, detail: "Waiting for evidence from a running managed service.")
+                let target = SubjectRef(source: .guarding, kind: "standbyTarget", id: subject.id, name: subject.name,
+                                        groupID: subject.id, groupName: subject.name)
+                let title = reading.condition == .clear ? "standby target met"
+                    : reading.condition == .inconclusive ? "standby target unverified" : "standby target unmet"
+                signals.append(AlertSignal(
+                    trigger: .protectionTargetMissed, subject: target, shape: .condition(reading.condition),
+                    title: "\(subject.name) \(title)", detail: reading.detail,
+                    basis: .ruruObserved, observedAt: now))
+            }
             switch protectionReadings[clusterID] {
             case .impaired(let since):
                 signals.append(AlertSignal(
@@ -551,7 +640,7 @@ struct ParticipantAlertMonitor {
         -> (alerts: [RuruAlert], events: [ParticipantActivityTransition]) {
         var alerts: [RuruAlert] = []
         var events: [ParticipantActivityTransition] = []
-        let fresh = observations.filter(\.fresh)
+        let fresh = observations.filter { $0.fresh && serviceNames[$0.clusterID] != nil }
         let seen = Set(fresh.map { "\($0.clusterID)|\($0.nodeID)" })
         for observation in fresh.sorted(by: {
             $0.clusterID == $1.clusterID ? $0.nodeID < $1.nodeID : $0.clusterID < $1.clusterID
@@ -645,9 +734,11 @@ struct RuruAlertSubjects {
 
     /// clusterID → the guarded service's subject.
     var services: [String: SubjectRef] = [:]
+    var standbyTargets = Set<String>()
 
     init(services: [GuardedService] = []) {
         for service in services {
+            if service.minimumReadyStandbys > 0 { standbyTargets.insert(service.clusterID) }
             self.services[service.clusterID] = SubjectRef(source: .guarding, kind: "service", id: service.id, name: service.name)
         }
     }
@@ -703,6 +794,17 @@ enum RuruAlertSignals {
         }
     }
 
+    private static func monitorGap(_ observation: MonitorObservation) -> TimeInterval {
+        let cadence = observation.result.siteReading?.period == nil ? observation.intervalSeconds
+            : max(300, observation.intervalSeconds)
+        return max(120, Double(cadence * 3 + observation.timeoutSeconds))
+    }
+
+    private static func evidenceTime(_ observation: MonitorObservation, at now: Date) -> Date {
+        let reading = observation.result.siteReading
+        return min(now, reading?.period ?? reading?.receivedAt ?? observation.result.time)
+    }
+
     /// A monitor's response time, for rules with a limit. A failed or inconclusive check has no
     /// response time, so it is inconclusive here; the unavailable rule covers outages.
     static func monitorLatency(_ observation: MonitorObservation, at now: Date) -> AlertSignal {
@@ -710,31 +812,36 @@ enum RuruAlertSignals {
         let result = observation.result
         let site = observation.isUniFiSite
         let basis: AlertBasis = site ? .applicationReported : .ruruObserved
-        let maxGap = max(120, Double(observation.intervalSeconds * 3 + observation.timeoutSeconds))
+        let maxGap = monitorGap(observation)
         guard result.ok, let latency = result.latencyMilliseconds else {
             return AlertSignal(trigger: .monitorSlow, subject: subject, shape: .condition(.inconclusive), title: "", detail: "",
                                basis: basis, observedAt: now)
         }
-        let detail = site ? "UniFi reports \(latency) ms average WAN latency" : "\(observation.address) responded in \(latency) ms"
+        let address = MonitorTarget.alertAddress(observation.address, kind: observation.kind)
+        let detail = site ? "UniFi reports \(latency) ms average WAN latency" : "\(address) responded in \(latency) ms"
         return AlertSignal(trigger: .monitorSlow, subject: subject, shape: .condition(.measurement(Double(latency), maxGap: maxGap)),
                            title: site ? "High WAN latency at \(observation.name)" : "\(observation.name) is responding slowly",
-                           detail: detail, basis: basis, observedAt: now,
+                           detail: detail, basis: basis, observedAt: evidenceTime(observation, at: now),
                            recoveryTitle: site ? "WAN latency normal at \(observation.name)" : "\(observation.name) is responding normally",
                            recoveryDetail: detail)
     }
 
     static func cellular(_ observation: MonitorObservation, at now: Date) -> AlertSignal? {
         let result = observation.result
-        guard observation.isUniFiSite, result.ok, let uplink = result.uplink, uplink != .unidentified else { return nil }
+        guard observation.isUniFiSite else { return nil }
         // A removed provider mapping archives only this warning, even when the site stays monitored.
         let subject = SubjectRef(source: .monitoring, kind: "monitor", id: observation.targetID,
                                  name: observation.name, groupID: observation.targetID)
-        let gap = Double(observation.intervalSeconds * 3 + observation.timeoutSeconds)
+        guard result.ok, let uplink = result.uplink, uplink != .unidentified else {
+            return AlertSignal(trigger: .monitorCellular, subject: subject, shape: .condition(.inconclusive),
+                               title: "", detail: "", basis: .applicationReported, observedAt: now)
+        }
+        let gap = monitorGap(observation)
         let backup = uplink == .likelyCellular
         return AlertSignal(trigger: .monitorCellular, subject: subject,
                            shape: backup ? .condition(.active(.init(confirmed: true, maxGap: gap))) : .condition(.clear),
                            title: backup ? "\(observation.name) is likely on cellular" : "\(observation.name) reports its primary ISP again",
-                           detail: result.detail, basis: .applicationReported, observedAt: now)
+                           detail: result.detail, basis: .applicationReported, observedAt: evidenceTime(observation, at: now))
     }
 
     /// One check of a monitor. Failures and recoveries are readings of a condition:
@@ -744,15 +851,16 @@ enum RuruAlertSignals {
         let subject = RuruAlertSubjects().monitor(id: observation.targetID, name: observation.name)
         let result = observation.result
         let shape: AlertSignal.Shape
-        var title = "\(observation.name) is unreachable", detail = "\(observation.address): \(result.detail)"
+        let address = MonitorTarget.alertAddress(observation.address, kind: observation.kind)
+        var title = "\(observation.name) is unreachable", detail = "\(address): \(result.detail)"
         if result.inconclusive {
             shape = .condition(.inconclusive)
         } else if result.ok {
             shape = .condition(.clear)
-            title = "\(observation.name) is reachable again"; detail = observation.address
+            title = "\(observation.name) is reachable again"; detail = address
         } else {
             // Three checks plus a timeout without a result means this monitor stopped reporting.
-            let maxGap = max(120, Double(observation.intervalSeconds * 3 + observation.timeoutSeconds))
+            let maxGap = monitorGap(observation)
             shape = .condition(.active(.init(failures: observation.consecutiveFailures,
                                              confirmed: observation.status == .down, maxGap: maxGap)))
         }
@@ -761,7 +869,8 @@ enum RuruAlertSignals {
             detail = result.detail
         }
         return AlertSignal(trigger: .monitorUnavailable, subject: subject, shape: shape, title: title, detail: detail,
-                           basis: observation.isUniFiSite ? .applicationReported : .ruruObserved, observedAt: now)
+                           basis: observation.isUniFiSite ? .applicationReported : .ruruObserved,
+                           observedAt: evidenceTime(observation, at: now))
     }
 }
 

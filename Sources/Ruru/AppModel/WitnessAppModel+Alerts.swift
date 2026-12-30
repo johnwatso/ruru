@@ -29,6 +29,7 @@ final class AppAlertState {
         var allMonitors: Set<String>
         var mappedSites: Set<String>
         var services: Set<String>
+        var standbyTargets: Set<String>
     }
     fileprivate var discordWebhook: URL?
     fileprivate var ntfyDestination: RuruNtfy?
@@ -168,16 +169,18 @@ extension WitnessAppModel {
         let mappedSites = cellularSites
         let allMonitors = Set(configuration.monitorTargets.map(\.id))
         let services = Set(configuration.services.map(\.id))
+        let targets = standbyTargetIDs
         Task { [weak self] in
             let report = await service.start(capabilities: capabilities, legacy: legacy)
             guard let self, !self.shuttingDown else { return }
             self.alertRulesActive = report.rulesActive
-            self.alertState.lastAlertSync = AppAlertState.AlertSync(capabilities: capabilities, monitors: monitors, allMonitors: allMonitors, mappedSites: mappedSites, services: services)
+            self.alertState.lastAlertSync = AppAlertState.AlertSync(capabilities: capabilities, monitors: monitors, allMonitors: allMonitors, mappedSites: mappedSites, services: services, standbyTargets: targets)
             if report.rulesActive {
                 await service.pruneSubjects(source: .monitoring, kind: "monitor", keeping: monitors)
                 await service.pruneGroups(source: .monitoring, keeping: mappedSites)
                 await service.forgetMonitoringHistory(keeping: allMonitors)
                 await service.pruneSubjects(source: .guarding, kind: "service", keeping: services)
+                await service.pruneSubjects(source: .guarding, kind: "standbyTarget", keeping: targets)
                 await service.pruneGroups(source: .operationalStatus, keeping: services)
             }
             self.alertSnapshot = await service.snapshot()
@@ -191,6 +194,15 @@ extension WitnessAppModel {
         }
     }
 
+    var operationalDetectorSummary: String {
+        let detector = alertState.operationalAlertMonitor
+        return "\(detector.trackedNodeCount) now · \(detector.highWaterCount) peak"
+    }
+
+    private var standbyTargetIDs: Set<String> {
+        Set(configuration.services.filter { $0.minimumReadyStandbys > 0 }.map(\.id))
+    }
+
     /// Keeps default rules and open incidents in step with what is configured: a
     /// newly added capability gets its default rules, and a removed or paused
     /// monitor or service has its open incidents archived (not "recovered").
@@ -200,7 +212,7 @@ extension WitnessAppModel {
                              monitors: Set(configuration.monitorTargets.filter(\.enabled).map(\.id)),
                              allMonitors: Set(configuration.monitorTargets.map(\.id)),
                              mappedSites: cellularSites,
-                             services: Set(configuration.services.map(\.id)))
+                             services: Set(configuration.services.map(\.id)), standbyTargets: standbyTargetIDs)
         guard sync != alertState.lastAlertSync else { return }
         alertState.lastAlertSync = sync
         let legacy = legacyAlertPreferences
@@ -210,6 +222,7 @@ extension WitnessAppModel {
             await service.pruneGroups(source: .monitoring, keeping: sync.mappedSites)
             await service.forgetMonitoringHistory(keeping: sync.allMonitors)
             await service.pruneSubjects(source: .guarding, kind: "service", keeping: sync.services)
+            await service.pruneSubjects(source: .guarding, kind: "standbyTarget", keeping: sync.standbyTargets)
             await service.pruneGroups(source: .operationalStatus, keeping: sync.services)
             if let self { self.alertSnapshot = await service.snapshot() }
         }
@@ -313,10 +326,10 @@ extension WitnessAppModel {
             let detail = planned ? "Requested handover observed" : failedOver ? "Failover observed" : "Ownership changed"
             console.journal.record("Ruru · " + detail + " · target " + ConsoleAudit.reference(service(for: move.clusterID)?.id ?? move.clusterID))
         }
+        let activeNames = observation.serviceRunning ? observation.services : [:]
         let participantTransitions = alertState.participantAlertMonitor.observe(
             participantObservations,
-            serviceNames: Dictionary(monitored.map { ($0.clusterID, $0.name) },
-                                     uniquingKeysWith: { first, _ in first }),
+            serviceNames: activeNames,
             at: now)
         alerts.append(contentsOf: participantTransitions.alerts)
         // Consume the same sampled grant, policy and node evidence as both consoles.
@@ -326,8 +339,7 @@ extension WitnessAppModel {
         let operationalTransitions = alertState.operationalAlertMonitor.observe(
             operationalObservations, participants: participantObservations,
             owners: observation.serviceRunning ? observation.owners.mapValues(\.nodeID) : [:],
-            serviceNames: Dictionary(monitored.map { ($0.clusterID, $0.name) },
-                                     uniquingKeysWith: { first, _ in first }),
+            serviceNames: activeNames,
             at: now, eligibleStandbys: screens.mapValues { Set($0.eligible.map(\.id)) },
             assessments: screens)
         alerts.append(contentsOf: operationalTransitions.alerts)

@@ -47,6 +47,11 @@ final class ConsoleViewTests: XCTestCase {
                 sample.alertSnapshot.history = []
             }
             switch scenario {
+            case "healthy":
+                let lease = try XCTUnwrap(sample.snapshot?.leases.first { $0.clusterID == "swiftbot" })
+                sample.configuration.services[0].minimumReadyStandbys = 1
+                sample.participantActivity = [.init(id: 1, clusterID: lease.clusterID, nodeID: lease.ownerNodeID,
+                    nodeName: "Home Mac", time: Date(), kind: "applicationReady", detail: "Lease term \(lease.term)")]
             case "scheduled":
                 let monitor = sample.configuration.monitorTargets[0].id
                 sample.alertSnapshot.maintenance[monitor] = MonitorWindow(
@@ -202,6 +207,7 @@ final class ConsoleViewTests: XCTestCase {
                 let current = sample.configuration.services[0]
                 let screen = model.serviceScreen(current, summaryRevision: "")
                 XCTAssertEqual(screen.recoveryState, "Automatic recovery ready")
+                XCTAssertTrue(screen.healthy)
                 XCTAssertTrue(screen.assessment.flatMap(\.checks).allSatisfy { $0.result == .pass })
                 XCTAssertTrue(service.contains("id=readiness"))
                 XCTAssertTrue(service.contains("Recovery history"))
@@ -279,6 +285,7 @@ final class ConsoleViewTests: XCTestCase {
                 XCTAssertFalse(overview.contains("<h2>Operational</h2>"))
                 if scenario == "unpaired" { XCTAssertTrue(service.contains(">Unpaired</span>")) }
             case "ownerIssue":
+                XCTAssertFalse(model.serviceScreen(sample.configuration.services[0]).healthy)
                 XCTAssertTrue(overview.contains("<h2>Degraded</h2>"))
                 XCTAssertTrue(service.contains("Application Degraded"))
                 XCTAssertTrue(service.contains(">Protected</span>"))
@@ -351,6 +358,120 @@ extension ConsoleViewTests {
         XCTAssertEqual(assess(90, ready: false), [.operationalDegraded, .failoverProtectionImpaired])
     }
 
+    func testColdStandbyWarningUsesContinuousManagedEvidenceAndFreshRecovery() throws {
+        var fixture = WitnessAppPreview(arguments: ["--preview-alerts"])
+        fixture.monitorIcon = nil
+        fixture.simulateRenewals = false
+        fixture.configuration.services[0].minimumReadyStandbys = 1
+        let service = fixture.configuration.services[0]
+        let now = Date()
+        var detector = OperationalAlertMonitor()
+        var engine = AlertEngineCore()
+        _ = engine.setRules([AlertRule(name: "Target", trigger: .protectionTargetMissed, cooldownSeconds: 0)], now: now)
+        func poll(_ seconds: Double, contact: Bool = false, granted: Bool = true,
+                  auto: Bool = true, exclude: Bool = false, target: Int = 1)
+            -> (AlertSignal?, [AlertHistoryEntry.Kind]) {
+            var sample = fixture
+            sample.serviceControls["swiftbot"]?.automaticFailover = auto
+            if exclude { sample.serviceControls["swiftbot"]?.maintenance.insert("backup-mac") }
+            if !contact { sample.participantObservations.removeAll { $0.nodeID == "backup-mac" } }
+            let model = WitnessAppModel(preview: true)
+            let report = OperationalStatusObservation(clusterID: "swiftbot", nodeID: "backup-mac",
+                nodeName: "Backup", state: .ready, components: [], ageSeconds: 1, fresh: true)
+            model.supplyConsolePreview(sample, reports: contact ? [report] : [])
+            var screen = model.serviceScreen(service, summaryRevision: "")
+            screen.minimumReadyStandbys = target
+            let time = now + seconds
+            _ = detector.observe(contact ? [report] : [], participants: sample.participantObservations,
+                owners: granted ? ["swiftbot": "home-mac"] : [:], serviceNames: ["swiftbot": "SwiftBot"],
+                at: time, uptime: seconds, assessments: ["swiftbot": screen])
+            XCTAssertEqual(model.snapshot?.leases, fixture.snapshot?.leases)
+            var configured = service
+            configured.minimumReadyStandbys = target
+            let subjects = RuruAlertSubjects(services: [configured])
+            let signal = detector.conditionSignals(subjects: subjects, at: time)
+                .first { $0.trigger == .protectionTargetMissed }
+            let notices = signal.map { signal in
+                engine.ingest(signal, now: time).compactMap { effect -> AlertHistoryEntry.Kind? in
+                    if case .history(_, let note) = effect { return note?.kind }
+                    return nil
+                }
+            } ?? []
+            return (signal, notices)
+        }
+        XCTAssertNil(poll(0, target: 0).0)
+        XCTAssertEqual(poll(1).0?.shape, .condition(.inconclusive))
+        // A single sample after a long blind spot must restart grace.
+        for t in [200.0, 220, 240, 260, 280, 300, 304] { XCTAssertTrue(poll(t).1.isEmpty) }
+        let missed = poll(305)
+        XCTAssertEqual(missed.1, [.opened])
+        XCTAssertTrue(missed.0?.detail.contains("0 of 1") == true)
+        XCTAssertTrue(poll(306).1.isEmpty)
+        XCTAssertEqual(poll(307, contact: true, granted: false).0?.shape, .condition(.inconclusive))
+        XCTAssertTrue(poll(308, contact: true, exclude: true).1.isEmpty)
+        XCTAssertTrue(poll(309, contact: true, auto: false).1.isEmpty)
+        XCTAssertTrue(poll(310, contact: true, target: 2).1.isEmpty)
+        XCTAssertEqual(poll(311, contact: true).1, [.recovered])
+        XCTAssertTrue(poll(312, contact: true).1.isEmpty)
+    }
+
+    func testHistoricalConfirmationRequiresCurrentTermServiceAndOwner() throws {
+        var sample = WitnessAppPreview(arguments: ["--preview-alerts"])
+        sample.simulateRenewals = false
+        sample.monitorIcon = nil
+        let lease = try XCTUnwrap(sample.snapshot?.leases.first { $0.clusterID == "swiftbot" })
+        let stamp = Date()
+        for (cluster, node, term, matches) in [
+            ("other", lease.ownerNodeID, lease.term, false), ("swiftbot", "other", lease.term, false),
+            ("swiftbot", lease.ownerNodeID, lease.term - 1, false), ("swiftbot", lease.ownerNodeID, lease.term, true)
+        ] {
+            sample.participantActivity = [.init(id: 1, clusterID: cluster, nodeID: node, nodeName: "Mac", time: stamp,
+                                               kind: "applicationReady", detail: "Lease term \(term)")]
+            let model = WitnessAppModel(preview: true)
+            model.supplyConsolePreview(sample, reports: [])
+            let screen = model.serviceScreen(sample.configuration.services[0], summaryRevision: "")
+            XCTAssertEqual(screen.applicationConfirmation, matches ? stamp : nil)
+            XCTAssertNotNil(screen.readinessWarning, "Historical confirmation cannot substitute for a current report")
+        }
+    }
+
+    func testRevokedPolicyDraftRequiresExplicitSaveAndRejectsStaleSubmission() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("test.duckdb"))
+        var service = GuardedService(name: "App", clusterID: "app")
+        service.requireLeaseSessions = true
+        service.allowsSharedToken = false
+        let old = try await store.setControl(.init(priority: ["gone", "A", "B", "also-gone"],
+            maintenance: ["gone", "A"]), for: "app", operationID: UUID())
+        let model = WitnessAppModel(preview: true)
+        let nodes = ["A", "B", "C"].map { WitnessNodeToken(nodeID: $0, token: "fixture", name: $0) }
+        let snapshot = try await store.snapshot()
+        await model.supplyConsoleSample(store: store, service: service, snapshot: snapshot, nodes: nodes, reports: [])
+        let preview = model.manageService(service)
+        XCTAssertTrue(preview.contains("remove revoked installations"))
+        XCTAssertFalse(preview.contains("value='gone'"))
+        let before = await store.serviceControls()
+        XCTAssertEqual(before["app"], old)
+        let draft = old.reconciled(with: ["A", "B", "C"])
+        XCTAssertEqual(draft.priority, ["A", "B", "C"])
+        XCTAssertEqual(draft.maintenance, ["A"])
+        XCTAssertEqual(old.reconciled(with: ["A", "B", "gone"]).maintenance, ["gone", "A"])
+        XCTAssertTrue(old.reconciled(with: []).priority.isEmpty)
+        let command = ConsoleCommand(id: UUID(), action: "priority", target: service.id,
+            revision: model.serviceScreen(service).rev, fields: ["rank0": "C", "rank1": "B", "rank2": "A"])
+        _ = try await model.executeService(command)
+        let after = await store.serviceControls()
+        XCTAssertEqual(after["app"]?.priority, ["C", "B", "A"])
+        XCTAssertEqual(after["app"]?.maintenance, ["A"])
+        do { _ = try await model.executeService(command); XCTFail("Accepted stale policy revision") }
+        catch { XCTAssertTrue(error is ConsoleError) }
+        await model.supplyConsoleSample(store: store, service: service, snapshot: snapshot, nodes: [], reports: [])
+        let empty = model.manageService(service)
+        XCTAssertTrue(empty.contains("No paired installations remain"))
+        XCTAssertFalse(empty.contains("data-action='priority'"))
+    }
+
     func testGrantAndRecoveryAreSeparate() {
         let start = ContinuousClock.now
         let attempt = HandoverAttempt(
@@ -373,6 +494,12 @@ extension ConsoleViewTests {
             clusterID: "svc", id: 1, time: date, action: "Released", nodeID: "old", term: 12)
         let acquire = WitnessEvent(
             clusterID: "svc", id: 2, time: date + 5, action: "Acquired", nodeID: "new", term: 13)
+        let same = WitnessEvent(
+            clusterID: "svc", id: 2, time: date + 0.341, action: "Acquired", nodeID: "old", term: 13)
+        let incident = RecoveryRecord.ownership(same, previous: release, name: "A").detail
+        XCTAssertTrue(incident.contains("341 ms"))
+        XCTAssertTrue(incident.contains("Same node"))
+        XCTAssertTrue(incident.contains("Workload impact unknown"))
         XCTAssertTrue(
             RecoveryRecord.ownership(acquire, previous: release, name: "A").detail.contains("5s"))
         XCTAssertFalse(

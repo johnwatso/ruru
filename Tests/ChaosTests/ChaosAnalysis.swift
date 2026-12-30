@@ -220,7 +220,8 @@ final class ChaosAnalysis {
         var highest: Int64 = 0
         var highestInstances: Set<String> = []
         var landedMax: Int64 = 0
-        for effect in effects {
+        // Multiple processes append to the journal. File order can differ from receipt order.
+        for effect in effects.sorted(by: { $0.land < $1.land }) {
             if effect.term >= highest {
                 fencedAccepted += 1
                 // A term alone cannot detect expiry until a newer term lands.
@@ -357,6 +358,7 @@ final class ChaosAnalysis {
 
     var safetyHolds: Bool {
         overlaps.isEmpty && termViolations.isEmpty && authorityOverlaps.isEmpty
+            && authorityPossibleOverlaps.isEmpty && fencedSameTermOtherInstance == 0
             && authorityTermReuse.isEmpty && fencedRejected == 0 && fencedAcceptedAfterDeadline == 0
     }
 

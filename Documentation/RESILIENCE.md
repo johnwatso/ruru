@@ -1,6 +1,6 @@
 # Ruru 2.2 operational guide
 
-The [console guide](WEB_UI_OPERATIONS.md) covers the shell and dashboard. This guide describes the evidence available to a signed-in operator. No client protocol or service policy changed.
+The [console guide](WEB_UI_OPERATIONS.md) covers the shell and dashboard. This guide describes the evidence available to a signed-in operator.
 
 ## Verify recovery readiness
 
@@ -12,11 +12,29 @@ Select the protection badge on Overview, a service, its topology or a node. On t
 | Managed selection | A running service policy exists. Legacy clients own their selection. Pair and migrate them before relying on managed recovery. |
 | Current grant | A nonempty owner has remaining permission. Check the term and the observed remainder. The configured duration can change during a grant. |
 | Active application | A fresh active role and a fresh, ready application report support this check. A failure here is independent of the standby's capabilities. |
+| Application confirmation | The most recent retained workload confirmation must name the current service, owner and term. Its time records historical evidence only. A fresh readiness report is still required. |
+| Standby target | Compares the number of verified automatic standbys with the operator’s configured minimum. The target changes monitoring only. |
 | Automatic failover | The stored policy allows automatic selection. A ready standby can still be a manual destination when automatic failover is disabled. |
 | Standby eligibility | A different, individually paired node is ranked, outside the policy exclusion list, has a positive authority candidate report, a fresh standby heartbeat and fresh ready application report. One such node suffices. |
 | Candidate and application evidence | A fresh negative candidate is distinct from no current candidate. Missing evidence is unknown. A retained out-of-date heartbeat or application report is stale. Check client connectivity and the application's status. |
 
 The native and browser views and the protection detector consume the same Mac-side service snapshot. The readiness assessment explains the existing conservative protection predicate. The authority still makes the selection and rechecks its own command preconditions. Readiness cannot verify a future checkpoint, execution safety, version agreement or application recovery. No separate compatibility or identity test is asserted. A stale management view hides the live assessment.
+
+## Configure standby coverage
+
+In Edit Service on the Mac or Manage in the browser, set **Minimum ready standbys** for a managed service. Zero is the default and disables this warning. Values from 1 to 31 require that many eligible automatic standbys. Automatic failover must be enabled. A service can have one usable standby and still miss a higher target.
+
+The **Standby target unmet** rule warns after 105 seconds of continuous shortfall, including when the app starts with no previous standby. A polling gap over 30 seconds, a change of target, a pause, restart quarantine or loss of the current grant restarts the grace period. These interruptions cannot clear an existing incident. A current managed grant and enough fresh automatic standby evidence clear it. Disabling the target archives its incident. The rule is independent of the existing alert for loss of previously verified protection.
+
+After revoking a server, review **Edit Priority**. Both editors preview the installations and exclusions that saving will remove. Revocation alone leaves the saved order intact. Reopen the editor after a change to the roster or policy. When no paired installations remain, pair one before saving a new order.
+
+## Inspect client transport
+
+Use **Test Connection** on the Mac or **Test route** in the authenticated console. Compare the timestamps for local storage, the listener and the public route. HTTP 200 with `ready: true` means the authority reported ready. HTTP 503 with `ready: false` proves the route responds. The local authority check distinguishes a missing file, failed write, storage confirmation at least 60 seconds old and pending restart quarantine. Storage faults take precedence over quarantine. A reachable management console does not test client access.
+
+A helper has 90 seconds to register. After registration, Ruru checks public health every 60 seconds. Three consecutive route failures recycle the helper. A valid 503 keeps it running. Launch failures, registration timeouts, persistent route failures and early exits share five attempts with 2, 4, 8 and 16 seconds of backoff. Two consecutive successful route checks restore the retry budget. After exhaustion, review the last 32 supervisor transitions, correct the cause, then pause and resume Internet Access. The history is local to this run and excludes raw helper output.
+
+Ruru records the helper’s executable path, process ID and start time in a private file. The next launch checks for an exact match and orphan status before signalling it. Unresolved ownership blocks another helper. Inspect the prior process and record before retrying. Never stop unrelated tunnels by process name. Connector retries do not restart the lease store.
 
 ## Protection changes and delivery
 
@@ -64,6 +82,8 @@ the new event kind. Restore with a build supporting applicationConfirmation.
 
 ## Evidence and retention
 
+The operational detector skips paused and quarantined services. On resume it records at most one new baseline per participant. Alongside current reports it retains up to 32 recently missing nodes per service. The connection inspector shows current and peak tracked nodes and activity write failures during this run. A fresh `unknown` report is application evidence. Ruru records expired or missing evidence separately. Older builds with strict backup allowlists may reject a snapshot containing `operationalUnknown`.
+
 - Recovery history merges up to 30 recent ownership and participant records with a local journal of up to 64 accepted handover requests across services. The journal is in memory. Restart discards it. The existing audit log, bounded authority events and incident store remain independent.
 - The observed request interval runs from the local operator command to the first observed higher term held by the requested node within 60 seconds. The authority can separately report a failed target. A missed window is indeterminate. A request does not establish what caused a subsequent grant.
 - A release-to-grant interval requires adjacent recorded ownership events in the same service, consecutive terms, increasing record IDs and a nonnegative wall-clock gap under one day. Clock changes can distort that observation. Neither metric measures restoration of application availability. Historical automatic versus manual causality, recovery success rate and application downtime need stable attempt IDs, a confirmed start of impairment and participating applications.
@@ -74,3 +94,43 @@ the new event kind. Restore with a build supporting applicationConfirmation.
 ## Related failures and future work
 
 Incidents can point to other affected monitors at the same explicit location. The grouping makes no causal claim. Every incident and notification remains independent. For future dependency-aware routing, add optional stable upstream monitor IDs with cycle, size and deletion validation. Require fresh verified upstream failures and explicit notification policy before combining notices. Keep all underlying checks and incident transitions visible. Any automatic suppression or service failover change needs a separate operational review.
+
+## Independent route and workload observation
+
+Run the one-shot Swift observer on a machine outside the two applications'
+network and power domains. Supply the same HTTPS origins clients use. A third
+optional origin checks the management listener independently. It is useful
+to monitor the observer's own schedule through a separate notification route.
+
+    swift Scripts/watch_service.swift https://authority.example https://bot.example https://console.example
+
+The observer requests only the public health, liveness and optional management
+landing pages. It has no bearer token, access to lease operations, follow-up
+redirects or control actions. Use a local loopback HTTP origin for tests only.
+A 200, 401 or 403 response from the console means only that a listener responded.
+A login redirect is unverified. The authority can report not ready during
+recovery or a storage interruption. SwiftBot must report a connected online
+runtime and a recent observation, with no negative lease indication. A passive
+response requires investigation if this is meant to be the active route.
+
+Each invocation prints a small JSON result without addresses or page contents.
+Exit 0 means the selected checks passed, 1 indicates unavailable or uncertain
+evidence, and 2 indicates invalid arguments. A 30-second schedule with an
+independent missing-heartbeat alarm after three missed samples is a reasonable
+starting point. Treat a missing observer and correlated network loss as
+unknown until confirmed from another location. Track alert acceptance
+separately. Do not trigger a handover from this result. The check cannot
+establish that a particular Discord command was handled.
+
+## Reading an interruption
+
+Start with the first failing service on Overview. In the Activity timeline
+expand the authority decision, participant observation and linked alert.
+The service filter links new alert history using stable service identifiers.
+Older entries lacking a link remain on the unfiltered timeline. Match term,
+node and UTC time against SwiftBot's local events. Clock offsets between
+machines can affect apparent ordering. Use each system's elapsed durations
+for intervals. A release followed by the same Mac acquiring a higher term
+does not prove that another node served work or that Discord was unavailable.
+A provider acceptance records a handoff to that provider. It cannot establish
+that the operator received or read the notification.

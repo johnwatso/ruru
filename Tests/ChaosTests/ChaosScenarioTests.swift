@@ -110,6 +110,24 @@ final class ChaosScenarioTests: ChaosBase {
         XCTAssertFalse(result.safetyHolds)
     }
 
+    func testSuspendedEffectOnBothSidesOfHigherTermArrival() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = #"{"inst":"old","term":4,"begin":1,"land":12,"deadline":10}"#
+        for replacement in [11, 13] {
+            let next = #"{"inst":"new","term":5,"begin":10,"land":\#(replacement),"deadline":22}"#
+            let ordered = replacement < 12 ? [next, old] : [old, next]
+            try Data((ordered.joined(separator: "\n") + "\n").utf8)
+                .write(to: dir.appendingPathComponent("effects.jsonl"))
+            let result = ChaosAnalysis(logDir: dir, endNs: 24)
+            XCTAssertEqual(result.effectsAfterDeadline, 1)
+            XCTAssertEqual(result.fencedAcceptedAfterDeadline, replacement > 12 ? 1 : 0)
+            XCTAssertEqual(result.fencedRejected, replacement < 12 ? 1 : 0)
+            XCTAssertFalse(result.safetyHolds)
+        }
+    }
+
     func testApplicationConfirmedTakeover() async throws {
         let nodes = ["primary", "standby"].map { NodeTokenSpec(nodeID: $0, token: UUID().uuidString) }
         let run = try env("application-confirmed", services: [ServiceSpec(nodeTokens: nodes)])

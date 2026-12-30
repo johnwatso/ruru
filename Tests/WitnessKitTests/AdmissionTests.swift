@@ -336,7 +336,9 @@ final class ConnectorRecordTests: XCTestCase {
     func testLiveChildOfAnotherProcessIsNotAnOrphan() throws {
         let url = record(), process = try connector()
         ConnectorRecord.write(pid: process.processIdentifier, to: url)
-        XCTAssertEqual(ConnectorRecord.reapOrphan(record: url), .stale)
+        XCTAssertEqual(ConnectorRecord.reapOrphan(record: url), .unresolved)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(ConnectorRecord.write(pid: process.processIdentifier, to: url))
         XCTAssertTrue(process.isRunning)
     }
 

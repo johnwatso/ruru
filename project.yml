@@ -78,7 +78,32 @@ targets:
         product: DuckDB
       - package: Sparkle
         product: Sparkle
+    preBuildScripts:
+      - name: Require completed release qualification
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          [ "$CONFIGURATION" = Release ] || exit 0
+          cd "$SRCROOT"
+          # Only a non-archive, local ad-hoc validation build can omit qualification.
+          if [ "$ACTION" = build ] && [ "$RURU_VALIDATION_ONLY" = YES ] && [ "$CODE_SIGN_IDENTITY" = "-" ]; then
+            echo "Local validation only. This build is ineligible for distribution."
+            exit 0
+          fi
+          ./Scripts/qualify_release.sh --check "${RURU_QUALIFICATION:-}"
     postBuildScripts:
+      - name: Record release qualification
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          RECORD="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/RuruQualification.txt"
+          if [ "$CONFIGURATION" != Release ] || { [ "$ACTION" = build ] && [ "$RURU_VALIDATION_ONLY" = YES ] && [ "$CODE_SIGN_IDENTITY" = "-" ]; }; then
+            rm -f "$RECORD"
+            exit 0
+          fi
+          cd "$SRCROOT"
+          ./Scripts/qualify_release.sh --check "${RURU_QUALIFICATION:-}"
+          cp "$RURU_QUALIFICATION/complete" "$RECORD"
       - name: Sign bundled cloudflared
         basedOnDependencyAnalysis: false
         script: |
@@ -114,6 +139,8 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        RURU_VALIDATION_ONLY: NO
+        RURU_QUALIFICATION: ""
         CODE_SIGN_ENTITLEMENTS: Configuration/Development.entitlements
         ENABLE_APP_SANDBOX: NO
         SPARKLE_FEED_URL: https://johnwatso.github.io/ruru/appcast.xml

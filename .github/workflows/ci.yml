@@ -39,11 +39,16 @@ jobs:
       - name: Test lease example expiry
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Clients/examples/tests -v
 
+      - name: Check qualification gate and observer
+        run: |
+          swift Scripts/test_release_gate.swift
+          swiftc -swift-version 6 -typecheck Scripts/watch_service.swift
+
       - name: Build universal Release
         run: >
           xcodebuild -project Ruru.xcodeproj -scheme Ruru -configuration Release
           -derivedDataPath build/DerivedData
-          -destination 'generic/platform=macOS'
+          -destination 'generic/platform=macOS' RURU_VALIDATION_ONLY=YES
           build
 
       - name: Verify all bundled architectures, Sequoia compatibility and update configuration

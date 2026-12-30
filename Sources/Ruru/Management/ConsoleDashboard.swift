@@ -195,11 +195,21 @@ extension WitnessAppModel {
             if let checks = transportDiagnostics {
                 func probe(_ hop: WitnessTransportDiagnostics.Hop) -> String {
                     guard let date = hop.checkedAt else { return "Not checked" }
-                    return hop.health.rawValue.capitalized + " · " + date.formatted().escaped
+                    return hop.detail.escaped + " · " + date.formatted().escaped
                 }
+                if let authority = checks.authority { route += UI.row("Local authority", probe(authority)) }
+                route += UI.row("Operational nodes tracked", operationalDetectorSummary.escaped)
+                route += UI.row("Activity writes failed this run", String(operationalHistoryWriteFailures))
                 route += UI.row("Last local test", probe(checks.localListener))
                 route += UI.row("Last public test", probe(checks.publicHealth))
-                route += UI.row("Connector retries", String(checks.connector.retryAttempts))
+                route += UI.row("Connector retries", String(checks.connector.retryAttempts)
+                    + (checks.connector.retryExhausted ? " · exhausted" : ""))
+                if !checks.connector.transitions.isEmpty {
+                    let activity = checks.connector.transitions.reversed().map {
+                        UI.row($0.date.formatted() + " · #" + String($0.child), $0.detail.escaped)
+                    }.joined()
+                    route += UI.details("Recent connector activity", activity)
+                }
             }
             route += UI.form("inspect", "Test route", "", rev)
             if configuration.tunnel.isConfigured {

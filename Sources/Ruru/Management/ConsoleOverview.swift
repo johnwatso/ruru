@@ -18,6 +18,16 @@ extension WitnessAppModel {
         if isRecovering || state != .running {
             return ("Degraded", .warn, "Client listener · \(statusText). Check renewal access.", "Remote Access")
         }
+        if let s = services.first(where: { $0.granted && $0.owner?.reportIssue == true }),
+           let warning = s.readinessWarning {
+            return ("Degraded", .warn, "\(s.name) · \(warning)\(s.owner?.reportAge ?? "")", "Choose")
+        }
+        if let s = services.first(where: { $0.available && $0.running && !$0.granted }) {
+            return ("Degraded", .warn, "\(s.name) is waiting for a lease holder.", "Choose")
+        }
+        if let s = services.first(where: \.standbyShortfall) {
+            return ("Limited redundancy", .warn, "\(s.name) · \(s.standbySummary)", "Choose")
+        }
         if services.contains(where: { !$0.available }) || checks.contains(.stale) {
             return (
                 "Unknown", .warn, "Some observations are stale or unavailable. Review the last results.",
@@ -35,12 +45,6 @@ extension WitnessAppModel {
         }
         if checks.contains(.down) || checks.contains(.degraded) {
             return ("Degraded", .warn, "One or more checks are failing or reporting reduced service.", "Monitors")
-        }
-        if let s = services.first(where: { $0.running && !$0.granted }) {
-            return ("Degraded", .warn, "\(s.name) is waiting for a lease holder.", "Choose")
-        }
-        if let s = services.first(where: { $0.granted && $0.owner?.reportIssue == true }) {
-            return ("Degraded", .warn, "\(s.name) · Application readiness needs review.", "Choose")
         }
         if services.isEmpty && checks.isEmpty {
             return ("Not configured", .quiet, "Add a service or a check to begin.", "Choose")
@@ -94,7 +98,7 @@ extension WitnessAppModel {
         }
         let count = services.count
         let metrics =
-            metric("Running", "\(running) / \(count)", count == 0 ? "No services" : "Active with a lease", 1, "Choose")
+            metric("Active owners", "\(running) / \(count)", count == 0 ? "No services" : "Lease and active role", 1, "Choose")
             + metric(
                 "Protected", "\(protected) / \(count)", count == 0 ? "No services" : "Automatic failover ready",
                 18, "Choose", protected < running ? .warn : .accent)
@@ -106,7 +110,7 @@ extension WitnessAppModel {
                 "Monitors", "\(checks.count)",
                 checks.isEmpty ? "Not configured" : checkHint.isEmpty ? "All checks healthy" : checkHint, 2,
                 "Monitors", down > 0 ? .bad : (impaired + uncertain > 0 ? .warn : .accent))
-        let serviceIssues = services.filter { !$0.protected || $0.readinessWarning != nil }.count
+        let serviceIssues = services.filter { !$0.protected || $0.standbyShortfall || $0.readinessWarning != nil }.count
         let checkIssues = down + impaired + uncertain
         let attentionCounts = [
             (incidents.count, incidents.count == 1 ? "open incident" : "open incidents"),
@@ -136,7 +140,7 @@ extension WitnessAppModel {
         // Stable within each group, preserving the operator's configured order.
         let ordered = services.sorted { lhs, rhs in
             func rank(_ s: ConsoleService) -> Int {
-                if !s.available || (s.running && (!s.granted || s.readinessWarning != nil)) { return 0 }
+                if !s.available || s.standbyShortfall || (s.running && (!s.granted || s.readinessWarning != nil)) { return 0 }
                 return s.protected ? 2 : 1
             }
             return rank(lhs) < rank(rhs)
@@ -154,9 +158,9 @@ extension WitnessAppModel {
         let status =
             UI.row("Local lease listener", UI.badge(statusText, state == .running && !isRecovering ? .good : .warn))
             + UI.row("Client tunnel setting", internetStatus.state.rawValue.capitalized)
-            + UI.row("Last external test", publicTest)
+            + UI.row("Client route from this Mac", publicTest)
             + UI.row("Fresh node reports", "\(fresh.count)") + UI.row("Last node contact", contact)
-            + "<small>Management is separate. An enabled tunnel does not confirm public reachability.</small>"
+            + "<small>Management is separate. A tunnel setting alone cannot confirm client reachability.</small>"
         let events = timeline("", compact: true)
         html += UI.section("Services", UI.link("Choose", "All services (\(services.count))" + UI.icon(21)), cards)
         html += recentChecks()
@@ -169,14 +173,23 @@ extension WitnessAppModel {
     func operationalEvents(_ service: GuardedService?, includeAlerts: Bool) -> [ConsoleEvent] {
         var entries = [ConsoleEvent]()
         let grants = service.map { events(for: $0.clusterID) } ?? snapshot?.events ?? []
-        for event in grants.prefix(80) {
+        let ordered = grants.prefix(80).sorted { $0.time > $1.time }
+        for (index, event) in ordered.enumerated() {
             let name = nodeDisplayName(for: event.nodeID, reportedName: event.nodeName, clusterID: event.clusterID)
             let description: (String, Int, UI.Tone)
             switch event.action {
-            case "Acquired": description = ("acquired lease", 18, .good)
+            case "Acquired":
+                let preceding = ordered.dropFirst(index + 1).first {
+                    $0.clusterID == event.clusterID && ["Acquired", "Released", "Resumed"].contains($0.action)
+                }
+                if let preceding, preceding.nodeID == event.nodeID, preceding.term < event.term {
+                    description = ("reacquired lease on the same node", 18, .good)
+                } else {
+                    description = ("acquired lease", 18, .good)
+                }
             case "Released": description = ("released lease", 25, .quiet)
             case "Resumed": description = ("resumed lease", 13, .good)
-            case "DuplicateInstance": description = ("reported a duplicate instance", 23, .warn)
+            case "DuplicateInstance": description = ("had a second instance refused", 23, .warn)
             default: description = ("· " + event.action, 6, .quiet)
             }
             entries.append(
@@ -203,6 +216,16 @@ extension WitnessAppModel {
         }
         if includeAlerts {
             for event in alertSnapshot.history.prefix(60) {
+                // Only associate scoped alerts when we have a stable subject ID.
+                if let service {
+                    let subject = alertSnapshot.openIncidents.first(where: { $0.id == event.incidentID })?.subject
+                    guard event.guardedServiceID == service.id || (event.guardedServiceID == nil &&
+                        (subject?.id == service.id || subject?.groupID == service.id)) else { continue }
+                }
+                let delivery = event.deliveries.map {
+                    let stamp = $0.time.ISO8601Format(.iso8601.time(includingFractionalSeconds: true))
+                    return " · \($0.destination.rawValue) \($0.status.rawValue) \(stamp)"
+                }.joined()
                 let restored = event.kind == .recovered || event.kind == .stable
                 let label =
                     event.kind == .opened
@@ -210,7 +233,7 @@ extension WitnessAppModel {
                 entries.append(
                     ConsoleEvent(
                         time: event.time, category: "Alerts", id: event.id, node: nil,
-                        title: label + " · " + event.subjectName, detail: event.ruleName + " · " + event.severity.title,
+                        title: label + " · " + event.subjectName, detail: event.ruleName + " · " + event.severity.title + delivery,
                         symbol: restored ? 14 : 5, tone: restored ? .good : event.severity == .critical ? .bad : .quiet,
                         kind: event.kind.rawValue, routine: ![.opened, .recovered, .event].contains(event.kind)))
             }
@@ -231,7 +254,7 @@ extension WitnessAppModel {
         var result = UI.row(
             "Sign-ins, administration and access changes", UI.link("Audit Log", "Audit Log" + UI.icon(21)))
         if let service = configuration.guardedServices.first(where: { $0.id == id }) {
-            result += UI.row(service.name + " ownership and nodes · All alerts", UI.link("Activity", "Clear service"))
+            result += UI.row(service.name + " ownership, nodes and linked alerts", UI.link("Activity", "Clear service"))
         }
         return result + UI.filters("Search recent activity", ["Ownership", "Nodes", "Alerts"])
             + UI.panel("Recent events", timeline(id, compact: false))
@@ -326,7 +349,10 @@ struct ConsoleEvent {
         let row = UI.event(title, detail, when, symbol, tone)
         if compact { return row }
         let key = "\(category)-\(id)"
-        let metadata = "\(category) #\(id) · \(kind) · \(time.ISO8601Format())"
+        let stamp = time.ISO8601Format(.iso8601.time(includingFractionalSeconds: true))
+        let source = category == "Ownership" ? "Authority decision. Workload impact unknown." :
+            category == "Nodes" ? "Participant observation" : "Alert evaluation"
+        let metadata = "\(category) #\(id) · \(kind) · \(stamp) · \(source) · \(UI.age(max(0, -time.timeIntervalSinceNow))) ago"
         return """
             <details class=record data-record='\(key)'><summary>\(row)</summary>
             <small>\(metadata.escaped)</small></details>

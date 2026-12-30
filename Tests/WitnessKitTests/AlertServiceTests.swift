@@ -90,6 +90,10 @@ final class AlertServiceTests: XCTestCase {
         XCTAssertTrue(added.map(\.name).contains("Primary unreachable"))
         XCTAssertTrue(added.map(\.name).contains("Failover completed"))
         XCTAssertTrue(added.map(\.name).contains("Failover protection impaired"))
+        let standby = try XCTUnwrap(added.first { $0.trigger == .protectionTargetMissed })
+        XCTAssertEqual(standby.descriptor?.source, .guarding)
+        XCTAssertTrue(standby.enabled)
+        XCTAssertNil(standby.validationProblem)
         XCTAssertTrue(added.map(\.name).contains("Server readiness degraded"))
         XCTAssertFalse(added.map(\.name).contains("Ruru public connectivity lost"), "No Internet Access configured yet")
         snapshot = await service.snapshot()
@@ -161,8 +165,12 @@ final class AlertServiceTests: XCTestCase {
         await eventually { transport.sent.filter { $0.kind == .recovered }.count >= 2 }
         XCTAssertEqual(transport.sent.filter { $0.kind == .opened }.count, 4)
         XCTAssertEqual(transport.sent.filter { $0.kind == .opened && $0.destination == .macOS }.count, 2)
+        await eventually { await service.snapshot().pendingDeliveries == 0 }
         let history = await service.snapshot().history
         XCTAssertEqual(history.filter { $0.kind == .opened }.count, 4)
+        let shared = history.flatMap(\.deliveries).filter { $0.sharedWithEntryID != nil }
+        XCTAssertEqual(shared.count, 3)
+        XCTAssertTrue(shared.allSatisfy { $0.destination == .macOS && $0.status == .accepted })
     }
 
     func testOutageDeliversOnceAndRecoveryOnceAndRecordsHistory() async throws {
@@ -193,6 +201,7 @@ final class AlertServiceTests: XCTestCase {
         _ = await service!.start(capabilities: .init(monitoring: true), legacy: .defaults)
         await service!.ingest([down(clock.date)])
         await eventually("first notification") { transport.sent.count == 2 }
+        await eventually("opening receipts persisted") { await service!.snapshot().pendingDeliveries == 0 }
         await service!.shutdown()
         service = nil
         try await Task.sleep(for: .milliseconds(200))
@@ -265,11 +274,77 @@ final class AlertServiceTests: XCTestCase {
         await service.ingest([down(clock.date)])
         await eventually("macOS delivered") { transport.sent.map(\.destination) == [.macOS] }
         await eventually("failure recorded") { await service.snapshot().deliveryProblems[.discord] == "Rejected" }
+        await eventually("both results") { await service.snapshot().pendingDeliveries == 0 }
         let outcomes = await service.snapshot().history.first?.deliveries
         XCTAssertEqual(outcomes?.first { $0.destination == .discord }?.ok, false)
         XCTAssertEqual(outcomes?.first { $0.destination == .macOS }?.ok, true)
         let kept = await service.snapshot()
         XCTAssertEqual(kept.openIncidents.count, 1, "A failed notification never loses the incident")
+        transport.set(failing: [])
+        await service.ingest([up(clock.date)])
+        await eventually("recovery settled") { await service.snapshot().pendingDeliveries == 0 }
+        XCTAssertEqual(transport.sent.filter { $0.kind == .recovered }.map(\.destination), [.macOS])
+        let outcomesAfterRecovery = await service.snapshot().history.first?.deliveries
+        XCTAssertEqual(outcomesAfterRecovery?.first { $0.destination == .discord }?.status, .suppressed)
+    }
+
+    func testRecoveryWaitsForRetryAndDoesNotReachNewDestinations() async throws {
+        let transport = Flaky()
+        let service = AlertService(.init(rulesURL: rulesURL, databaseURL: databaseURL, transport: transport,
+                                         enabledDestinations: { [.macOS, .discord] }, retryDelay: .milliseconds(200)))
+        _ = await service.start(capabilities: .init(monitoring: true), legacy: .defaults)
+        let current = await service.snapshot()
+        var rule = try XCTUnwrap(current.rules.first { $0.trigger == .monitorUnavailable })
+        rule.delivery = DeliveryChoice(useAllEnabled: false, destinations: [.macOS])
+        _ = try await service.saveRule(rule)
+        await service.ingest([down(Date())])
+        let queued = await service.snapshot().history.first?.deliveries.first
+        XCTAssertEqual(queued?.status, .queued)
+        rule.delivery = .followSettings
+        _ = try await service.saveRule(rule)
+        await service.ingest([up(Date())])
+        await eventually { await service.snapshot().pendingDeliveries == 0 }
+        XCTAssertEqual(transport.calls, 3, "Failed opening, successful retry and one matching recovery")
+        let history = await service.history(ruleID: rule.id)
+        XCTAssertEqual(history.first?.deliveries.first { $0.destination == .discord }?.status, .suppressed)
+        XCTAssertEqual(history.first?.deliveries.first { $0.destination == .macOS }?.status, .accepted)
+    }
+
+    func testLateDeliveryMergesIntoDurableHistoryAfterMirrorEviction() async throws {
+        let store = try XCTUnwrap(AlertStore.open(at: databaseURL).store)
+        var row = AlertHistoryEntry(id: 0, time: start, ruleID: UUID(), ruleName: "Rule", trigger: .monitorUnavailable,
+                                    subjectName: "Test", kind: .opened, title: "Down", detail: "Offline", severity: .warning,
+                                    deliveries: [.init(destination: .macOS, status: .queued),
+                                                 .init(destination: .discord, status: .queued)])
+        let original = try await store.append(row)
+        row.deliveries = []
+        for _ in 0...AlertService.historyMirror { _ = try await store.append(row) }
+        try await store.recordDelivery(entryID: original.id, .init(destination: .discord, status: .dropped))
+        try await store.recordDelivery(entryID: original.id, .init(destination: .macOS, ok: true))
+        let durable = try await store.history(limit: AlertService.historyMirror + 2)
+        XCTAssertEqual(durable.last?.deliveries.first { $0.destination == .macOS }?.status, .accepted)
+        XCTAssertEqual(durable.last?.deliveries.first { $0.destination == .discord }?.status, .dropped)
+    }
+
+    @MainActor
+    func testNotificationPermissionAndAdmissionMustSucceed() async {
+        let denied = await RuruAlertDelivery.submitNotification(status: .notDetermined) { false } add: {
+            XCTFail("A refused prompt cannot queue an alert")
+        }
+        XCTAssertFalse(denied.ok)
+        let failed = await RuruAlertDelivery.submitNotification(status: .authorized) {
+            XCTFail("Already authorised")
+            return true
+        } add: { throw URLError(.cancelled) }
+        XCTAssertFalse(failed.ok)
+        let accepted = await RuruAlertDelivery.submitNotification(status: .notDetermined) { true } add: {}
+        XCTAssertTrue(accepted.ok)
+        for code in [429, 500, 503] {
+            XCTAssertTrue(RuruAlertDelivery.rejection(.discord, status: code).retryable)
+        }
+        for code in [401, 403, 404] {
+            XCTAssertFalse(RuruAlertDelivery.rejection(.ntfy, status: code).retryable)
+        }
     }
 
     func testARuleCanTargetOnlySpecificDestinationsAndReportsOnesThatAreNotSetUp() async throws {

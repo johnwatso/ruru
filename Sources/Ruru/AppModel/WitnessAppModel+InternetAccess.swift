@@ -50,8 +50,7 @@ extension WitnessAppModel {
         var saved = configuration
         saved.tunnel.enabled = false
         try checkpointConfiguration(saved)
-        await internetAccess.stop()
-        internetStatus = WitnessInternetStatus()
+        internetStatus = await internetAccess.stopAndReport()
         transportDiagnostics = nil
         console.recordLocal("Paused service address")
     }
@@ -78,18 +77,19 @@ extension WitnessAppModel {
         guard !preview, !busy, !internetBusy, !transportDiagnosticsBusy else { return }
         transportDiagnosticsBusy = true
         defer { transportDiagnosticsBusy = false }
-        let localEndpoint = listenerPort.flatMap { URL(string: "http://127.0.0.1:\($0)") }
-        let publicEndpoint = URL(string: configuration.publicEndpoint)
-        transportDiagnostics = await internetAccess.inspectTransport(
-            localEndpoint: localEndpoint,
-            publicEndpoint: publicEndpoint
-        )
+        let localEndpoint = listenerPort == nil ? nil : URL(string: localURL)
+        let endpoint = configuration.publicEndpoint
+        let publicEndpoint = endpoint.isEmpty ? nil : URL(string: endpoint)
+        let checks = await internetAccess.inspectTransport(localEndpoint: localEndpoint, publicEndpoint: publicEndpoint)
+        guard localEndpoint == (listenerPort == nil ? nil : URL(string: localURL)),
+              endpoint == configuration.publicEndpoint else { return }
+        transportDiagnostics = .init(localListener: checks.localListener, connector: checks.connector,
+                                     publicHealth: checks.publicHealth, authority: authorityCheck())
     }
 
     func syncInternetAccess() async {
         guard !preview, state == .running, configuration.tunnel.enabled else {
-            await internetAccess.stop()
-            internetStatus = WitnessInternetStatus()
+            internetStatus = await internetAccess.stopAndReport()
             return
         }
         do {
@@ -153,7 +153,7 @@ extension WitnessAppModel {
         let lines = await internetAccess.diagnostics().suffix(6)
         let reason = internetStatus.state == .error ? internetStatus.detail
             : "The Cloudflare connector didn’t connect within \(Int(timeout.components.seconds)) seconds."
-        throw RuruBackup.Failure(lines.isEmpty ? reason : reason + "\n\nConnector output:\n" + lines.joined(separator: "\n"))
+        throw RuruBackup.Failure(lines.isEmpty ? reason : reason + "\n\nConnector activity\n" + lines.joined(separator: "\n"))
     }
 
     /// Checks that Ruru answers at its public address through Cloudflare, as a
@@ -174,8 +174,7 @@ extension WitnessAppModel {
             do {
                 let (data, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                if (status == 200 || status == 503), body?["ready"] != nil { return nil }
+                if response.url == url, WitnessTransportProbe.validHealth(status: status, data: data) { return nil }
                 last = "HTTP \(status)"
             } catch { last = error.localizedDescription }
         }

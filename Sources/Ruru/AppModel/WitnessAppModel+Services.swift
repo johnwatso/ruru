@@ -147,12 +147,15 @@ extension WitnessAppModel {
     /// Renames a service or changes its lease length. Neither interrupts the
     /// current owner: a new length applies from the owner's next renewal.
     func updateService(id: String, name: String, leaseSeconds: Int,
-                       requireLeaseSessions: Bool? = nil, allowsSharedToken: Bool? = nil) async throws {
+                       requireLeaseSessions: Bool? = nil, allowsSharedToken: Bool? = nil,
+                       minimumReadyStandbys: Int? = nil, maximumCheckpointAgeSeconds: Int? = nil) async throws {
         guard !busy, !internetBusy, !savingConfiguration, !shuttingDown else { throw WitnessStorage.ConfigurationError.invalid }
         var saved = configuration
         guard let index = saved.services.firstIndex(where: { $0.id == id }) else { throw WitnessStorage.ConfigurationError.invalid }
         saved.services[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         saved.services[index].leaseSeconds = leaseSeconds
+        if let maximumCheckpointAgeSeconds { saved.services[index].maximumCheckpointAgeSeconds = maximumCheckpointAgeSeconds }
+        if let minimumReadyStandbys { saved.services[index].minimumReadyStandbys = minimumReadyStandbys }
         if let requireLeaseSessions { saved.services[index].requireLeaseSessions = requireLeaseSessions }
         if let allowsSharedToken { saved.services[index].allowsSharedToken = allowsSharedToken }
         if serviceControls[saved.services[index].clusterID] != nil,

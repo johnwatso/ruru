@@ -12,6 +12,7 @@ struct ConsoleService: Sendable {
         var active = false
         var report: String?
         var reportIssue = false
+        var reportUnknown = false
         var freshFor: Double = .infinity
         var priority: Int?
         var paired = false
@@ -23,6 +24,7 @@ struct ConsoleService: Sendable {
         var heartbeatSeen = false
         var excluded = false
         var candidate: Bool?
+        var candidateContact = ""
         var power: String?
         var activity = ""
 
@@ -50,6 +52,21 @@ struct ConsoleService: Sendable {
     var duration: Int = 0
     var evidenceSeconds: Double = .infinity
     var authority = "Awaiting evidence"
+    var minimumReadyStandbys = 0
+    var applicationConfirmation: Date?
+    var standbyShortfall: Bool {
+        minimumReadyStandbys > 0 && granted && managed && (!auto || eligible.count < minimumReadyStandbys)
+    }
+    var standbySummary: String {
+        guard minimumReadyStandbys > 0 else { return "No standby target set." }
+        guard managed, granted else { return "Waiting for a managed running grant to assess the standby target." }
+        let count = auto ? eligible.count : 0
+        let detail = "\(count) of \(minimumReadyStandbys) required standbys ready."
+        guard standbyShortfall else { return detail }
+        guard auto else { return detail + " Automatic failover disabled." }
+        if let node = otherNodes.first(where: { !$0.ready }) { return detail + " \(node.name) · \(node.reason)" }
+        return detail + " Pair another installation."
+    }
     var otherNodes: [Node] { nodes.isEmpty ? [standby].compactMap { $0 } : nodes }
     var eligible: [Node] { otherNodes.filter { $0.ready && $0.id != owner?.id } }
 
@@ -68,6 +85,7 @@ struct ConsoleService: Sendable {
         return ("Ready standby", auto ? "Eligible for takeover" : "Manual switch only", .good)
     }
 
+    var healthy: Bool { protected && readinessWarning == nil && !standbyShortfall }
     var readinessWarning: String? {
         guard granted, let owner else { return nil }
         if owner.reportIssue { return "\(owner.name) · Application \(owner.report ?? "unverified")" }
@@ -88,6 +106,7 @@ struct ConsoleService: Sendable {
         return observedRunning ? "Running" : "Lease held"
     }
     var protection: String {
+        if standbyShortfall && protected { return "Below target" }
         if protected { return "Protected" }
         if !available || !managed { return "Unverified" }
         return "Unprotected"
@@ -114,6 +133,7 @@ struct ConsoleService: Sendable {
         if owner == nil || remaining <= 0 { return "Waiting for an owner" }
         if !managed { return "Legacy guarding" }
         if !auto { return "Manual failover" }
+        if standbyShortfall { return "Standby target unmet" }
         return protected ? "Protected" : "No ready standby"
     }
 }
@@ -122,7 +142,7 @@ extension ConsolePage {
     @TaskLocal static var permission: ConsolePermission?
 
     static func field(_ label: String, _ name: String, _ value: String = "", type: String = "text") -> String {
-        let bounds = ["seconds": (10, 300), "interval": (30, 3600), "timeout": (1, 30), "threshold": (1, 10)]
+        let bounds = ["standbys": (0, WitnessServiceCredential.maxNodeTokens - 1), "seconds": (10, 300), "interval": (30, 3600), "timeout": (1, 30), "threshold": (1, 10)]
         let validation = bounds[name].map { " required min=\($0.0) max=\($0.1)" } ?? ""
         return "<label>\(label.escaped)<input\(validation) type='\(type)' name='\(name)' value='\(value.escaped)' autocomplete=off></label>"
     }
@@ -185,7 +205,8 @@ extension ConsolePage {
         let host = s.owner.map { (s.granted ? "Lease holder · " : "Last grant · ") + $0.name } ?? (s.available ? "No current lease holder" : "Lease holder unknown")
         let info = "<span><b>\(s.name.escaped)</b><small>\(host.escaped)</small></span>"
         let issue = s.readinessWarning.map { "<small class=warningText>\($0.escaped)</small>" } ?? ""
-        let state = "<span>\(serviceBadges(s))<span class=observed><small>\(s.explanation.escaped)</small>\(issue)</span></span>"
+        let summary = s.standbyShortfall ? s.standbySummary : s.explanation
+        let state = "<span>\(serviceBadges(s))<span class=observed><small>\(summary.escaped)</small>\(issue)</span></span>"
         return "<div class=serviceCard>" + serviceIcon(s) + link("Services", info, s.id, css: "link resource")
             + state + icon(21) + "</div>"
     }
@@ -286,6 +307,9 @@ extension ConsolePage {
             policy += "<small>\(s.failback ? "Return depends on sustained readiness and the hold period." : "Keep the current owner when the preferred node returns.")</small>"
         } else {
             policy = "<p>Pair installations and require lease sessions to enable managed selection.</p>"
+        }
+        if s.minimumReadyStandbys > 0 {
+            policy += row("Standby target", "<span class=observed>" + s.standbySummary.escaped + "</span>")
         }
         let posture = switching ? "Handover requested. Verify the target grant and application reports." : s.explanation
         let title = serviceIcon(s) + "<span>\(s.name.escaped)</span>" + icon(17)

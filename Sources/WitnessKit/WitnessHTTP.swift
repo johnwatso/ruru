@@ -98,6 +98,7 @@ public struct WitnessServiceCredential: Sendable {
     public let primaryPreference: WitnessPrimaryPreference
     public let coordinationPolicy: CoordinationPolicy
     public let leaseSeconds: Double
+    public let maximumCheckpointAgeSeconds: Int
     /// When true, lease requests without the session protocol (0.2.0 clients)
     /// are refused before any lease state is read.
     public let requireLeaseSessions: Bool
@@ -108,7 +109,7 @@ public struct WitnessServiceCredential: Sendable {
                 nodeTokens: [WitnessNodeToken] = [],
                 primaryPreference: WitnessPrimaryPreference = .init(),
                 coordinationPolicy: CoordinationPolicy = .init(), leaseSeconds: Double = LeaseStore.leaseDuration,
-                requireLeaseSessions: Bool = false, allowsSharedToken: Bool = true) {
+                requireLeaseSessions: Bool = false, allowsSharedToken: Bool = true, maximumCheckpointAgeSeconds: Int = 0) {
         self.clusterID = clusterID
         self.token = token
         self.previousToken = previousToken
@@ -116,6 +117,7 @@ public struct WitnessServiceCredential: Sendable {
         self.nodeTokens = nodeTokens
         self.primaryPreference = primaryPreference
         self.coordinationPolicy = coordinationPolicy
+        self.maximumCheckpointAgeSeconds = maximumCheckpointAgeSeconds
         self.leaseSeconds = leaseSeconds
         self.requireLeaseSessions = requireLeaseSessions
         self.allowsSharedToken = allowsSharedToken
@@ -347,13 +349,22 @@ struct WitnessRouter: Sendable {
             }
             let cluster = identity.clusterID
             do {
+                let started = ContinuousClock.now
+                async let roles = participants.snapshot()
+                async let reports = operationalStatus.snapshot()
                 let status = try await store.status(for: cluster)
+                let samples = await (roles, reports)
+                let duration = started.duration(to: .now).components
+                let elapsed = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
+                let evidence = await store.standbyEvidence(for: service, lease: status.lease, presence: samples.0,
+                                                          reports: samples.1, elapsed: elapsed)
                 let body = try JSONEncoder().encode(WitnessServiceDescription(service: service, lease: status.lease,
                                                                              recoverySeconds: status.recoverySeconds,
                                                                              authorityVersion: authorityVersion,
                                                                              authorityBuild: authorityBuild,
                                                                              rotationAvailable: rotator != nil,
-                                                                             rotationPending: identity.usedPrevious))
+                                                                             rotationPending: identity.usedPrevious,
+                                                                             standbyEvidence: evidence))
                 return LeaseReply(status: 200, body: body)
             } catch { return .error("authority_unavailable", status: 503) }
         }
@@ -381,8 +392,13 @@ struct WitnessRouter: Sendable {
             guard keys[node] != nil,
                   let owner = await store.relayOwner(cluster: identity.clusterID, node: node, leaseID: command.leaseID),
                   keys[owner.node] != nil else { return .error("relay_unavailable", status: 403) }
-            return await relay.handle(command, cluster: identity.clusterID, caller: node, owner: owner.node,
-                                      term: owner.term, keys: keys)
+            let (reply, event) = await relay.handle(command, cluster: identity.clusterID, caller: node,
+                                                    owner: owner.node, term: owner.term, keys: keys)
+            if let event {
+                await store.observeRelayRefresh(event, cluster: identity.clusterID, node: node,
+                                                owner: owner.node, term: owner.term)
+            }
+            return reply
         }
         if request.method == "POST", request.path == "/v1/service/candidate" {
             struct Candidate: Decodable { let instanceID: String; let ready: Bool }

@@ -20,6 +20,14 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
+## 2026-12-31 — Production review fixes under validation
+
+- Retire released terms before network suspension. Guard late acquire and renewal responses. Keep application confirmation bound to the active session. The shared protocol and restart quarantine remain unchanged.
+- Report time-limited standby evidence to authenticated clients. Show owner health, candidate contact, role, first blocker and recorded recovery timing separately. Add optional minimum count and maximum confirmed upload age. Existing services keep both settings disabled. A verified short reimport can carry forward return stability only under the same grant.
+- Keep detector baselines scoped to eligible services. Record quiet-hour, stale, suppressed and per-destination alert results. Attribute UniFi issues to distinct observations and separate link activity from routing. Reconcile registered connector helpers and surface uncertain ownership without stopping unrelated processes.
+- Require completed, candidate-specific qualification for Release builds. Keep the original 26a negative fixture and cover both receiver orders. A term alone cannot reject an expired request that arrives before the next term. Local validation builds are excluded from distribution checks.
+- Local checks cover the Xcode suites, encrypted relay, lease races, detector churn, connector fixtures, qualification rejection and loopback observer. See [resilience](RESILIENCE.md) and [release procedure](RELEASING.md). Deployment, physical two-host failover, live notifications, Intel runtime and external publication enforcement remain unverified. A green developer run alone does not authorize publishing.
+
 ## 2026-12-19 — Dock, app menus and menu bar owl
 
 - Ruru stays in the Dock and keeps its [owl status item](Images/menu-bar-owl.png) until quit. Removed the native and browser Dock preferences. Older settings and backups ignore the former `showInDock` value.

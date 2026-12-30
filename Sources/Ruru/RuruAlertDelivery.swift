@@ -9,7 +9,6 @@ import UserNotifications
 final class RuruAlertDelivery {
     var managementLink: () -> RuruAlertLink? = { nil }
     private var lastSent: [String: Date] = [:]
-    private var requestedAuthorization = false
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
@@ -25,14 +24,17 @@ final class RuruAlertDelivery {
             let identity = "\(alert.kind)|\(alert.key)"
             if alert.kind != .test, let previous = lastSent[identity], now.timeIntervalSince(previous) < 60 { continue }
             lastSent[identity] = now
-            if preferences.notifications { await notify(alert) }
+            if preferences.notifications {
+                let result = await notify(alert)
+                if !result.ok { failures.append(result.message ?? "macOS could not accept this alert.") }
+            }
             if preferences.discord || alert.kind == .test, let webhook {
                 do { try await post(alert, to: webhook, at: now) }
-                catch { failures.append("Discord: \(error.localizedDescription)") }
+                catch { failures.append(failure(.discord, error).message ?? "Discord delivery failed.") }
             }
             if preferences.ntfy || alert.kind == .test, let ntfy {
                 do { try await post(alert, ntfy: ntfy) }
-                catch { failures.append("ntfy: \(error.localizedDescription)") }
+                catch { failures.append(failure(.ntfy, error).message ?? "ntfy delivery failed.") }
             }
         }
         return failures.isEmpty ? nil : failures.joined(separator: "\n")
@@ -50,12 +52,7 @@ final class RuruAlertDelivery {
     func send(_ alert: RuruAlert, to destination: AlertDestination, credentials: Credentials) async -> DeliveryOutcome {
         switch destination {
         case .macOS:
-            if await Self.notificationAuthorizationStatus() == .denied {
-                return DeliveryOutcome(destination: .macOS, ok: false,
-                                       message: "macOS notifications are turned off for Ruru in System Settings → Notifications.")
-            }
-            await notify(alert)
-            return DeliveryOutcome(destination: .macOS, ok: true)
+            return await notify(alert)
         case .discord:
             guard let webhook = credentials.webhook else {
                 return DeliveryOutcome(destination: .discord, ok: false, message: "Discord isn't set up.")
@@ -74,10 +71,21 @@ final class RuruAlertDelivery {
     }
 
     private func failure(_ destination: AlertDestination, _ error: Error) -> DeliveryOutcome {
-        let message = error is URLError ? "The delivery server could not be reached." : error.localizedDescription
-        // Network problems and rate limits are worth one more try; a rejected webhook is not.
-        let transient = error is URLError || message.contains("rate-limiting")
-        return DeliveryOutcome(destination: destination, ok: false, message: message, retryable: transient)
+        if let response = error as? RejectedResponse {
+            return Self.rejection(destination, status: response.status)
+        }
+        // URL errors can include the full destination. Keep only a fixed diagnosis.
+        let message = error is URLError ? "The delivery server could not be reached."
+            : "\(destination.title) did not confirm acceptance."
+        return DeliveryOutcome(destination: destination, ok: false, message: message, retryable: error is URLError)
+    }
+
+    private struct RejectedResponse: Error { let status: Int }
+
+    nonisolated static func rejection(_ destination: AlertDestination, status: Int) -> DeliveryOutcome {
+        DeliveryOutcome(destination: destination, ok: false,
+                        message: "\(destination.title) rejected this alert (HTTP \(status)).",
+                        retryable: status == 429 || status == 408 || (500...599).contains(status))
     }
 
     private nonisolated static func notificationAuthorizationStatus() async -> UNAuthorizationStatus {
@@ -88,17 +96,33 @@ final class RuruAlertDelivery {
         }
     }
 
-    private func notify(_ alert: RuruAlert) async {
-        let center = UNUserNotificationCenter.current()
-        if !requestedAuthorization {
-            requestedAuthorization = true
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+    static func submitNotification(status: UNAuthorizationStatus,
+                                   request: () async throws -> Bool,
+                                   add: () async throws -> Void) async -> DeliveryOutcome {
+        do {
+            let allowed = status == .notDetermined ? try await request() : status == .authorized || status == .provisional
+            guard allowed else {
+                return DeliveryOutcome(destination: .macOS, ok: false,
+                                       message: "macOS notifications are turned off for Ruru in System Settings → Notifications.")
+            }
+            try await add()
+            return DeliveryOutcome(destination: .macOS, ok: true)
+        } catch {
+            return DeliveryOutcome(destination: .macOS, ok: false, message: "macOS could not accept this notification.")
         }
-        let content = UNMutableNotificationContent()
-        content.title = alert.title
-        content.body = alert.detail
-        if alert.severity == .critical { content.sound = .default }
-        try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    private func notify(_ alert: RuruAlert) async -> DeliveryOutcome {
+        await Self.submitNotification(status: Self.notificationAuthorizationStatus()) {
+            try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        } add: {
+            let content = UNMutableNotificationContent()
+            content.title = alert.title
+            content.body = alert.detail
+            if alert.severity == .critical { content.sound = .default }
+            try await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
     }
 
     private func post(_ alert: RuruAlert, to webhook: URL, at date: Date) async throws {
@@ -107,23 +131,20 @@ final class RuruAlertDelivery {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Ruru", forHTTPHeaderField: "User-Agent")
         request.httpBody = try RuruDiscordWebhook.payload(for: alert, at: date, management: managementLink())
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await session.data(for: request, delegate: NoRedirect())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw RuruBackup.Failure(status == 429
-                ? "Discord is rate-limiting this webhook. Alerts will resume shortly."
-                : "Discord rejected the alert (HTTP \(status)). Check the webhook still exists.")
+            throw RejectedResponse(status: status)
         }
     }
 
     private func post(_ alert: RuruAlert, ntfy: RuruNtfy) async throws {
         let request = try ntfy.request(for: alert, management: managementLink())
         let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirect())
+        defer { bytes.task.cancel() }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw RuruBackup.Failure(status == 429
-                ? "ntfy is rate-limiting alerts. They will resume shortly."
-                : "ntfy rejected the alert (HTTP \(status)). Check the destination and token.")
+            throw RejectedResponse(status: status)
         }
         var data = Data()
         for try await byte in bytes {

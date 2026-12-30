@@ -43,6 +43,7 @@ extension ConsoleService {
     var recoveryState: String {
         if !available || !managed { return "Unverified" }
         if !running || !granted { return "Not ready" }
+        if standbyShortfall { return "Standby target unmet" }
         if protected { return "Automatic recovery ready" }
         if !auto && !eligible.isEmpty { return "Manual recovery only" }
         return otherNodes.isEmpty ? "No standby configured" : "Not ready"
@@ -67,6 +68,11 @@ extension ConsoleService {
                 "Active application", !granted ? .unknown : readinessWarning == nil ? .pass : .warning,
                 readinessWarning
                     ?? (observedRunning ? "Active role and readiness reported." : "Active role unconfirmed.")),
+            Check("Application confirmation", !granted || applicationConfirmation == nil ? .unknown : .pass,
+                  applicationConfirmation.map { "Application confirmed term \(term) at \($0.formatted()). Historical only." }
+                    ?? "No retained application confirmation for the current owner and term."),
+            Check("Standby target", minimumReadyStandbys == 0 ? .skipped :
+                    !managed || !granted ? .unknown : standbyShortfall ? .warning : .pass, standbySummary),
             Check(
                 "Automatic failover",
                 !available ? .unknown : !managed || !running ? .skipped : auto ? .pass : .warning,
@@ -85,7 +91,7 @@ extension ConsoleService {
             let monitored = available && running && managed && node.paired
             let heartbeat: Finding = node.contactFresh ? .pass : node.heartbeatSeen ? .stale : .unknown
             let app: Finding =
-                node.reportFresh == nil
+                node.reportFresh == nil || node.reportUnknown
                 ? .unknown : node.reportFresh == false ? .stale : node.reportIssue ? .fail : .pass
             let checks = [
                 Check(
@@ -106,9 +112,9 @@ extension ConsoleService {
                     "Takeover candidate",
                     !monitored
                         ? .skipped : node.candidate == nil ? .unknown : node.candidate == true ? .pass : .fail,
-                    node.candidate.map {
+                    node.candidateContact + (node.candidate.map {
                         $0 ? "Fresh candidate report." : "Readiness withdrawn. Check the application."
-                    } ?? "Waiting for a fresh candidate report."),
+                    } ?? "Waiting for a fresh candidate report.")),
                 Check(
                     "Standby eligibility",
                     !available ? .unknown : !managed || !running ? .skipped : node.ready ? .pass : .fail,
@@ -122,7 +128,7 @@ extension ConsoleService {
 
 extension ConsolePage {
     static func readinessLink(_ s: ConsoleService) -> String {
-        let tone: Tone = s.protected ? .good : s.running && s.available && s.managed ? .warn : .quiet
+        let tone: Tone = s.protected && !s.standbyShortfall ? .good : s.running && s.available && s.managed ? .warn : .quiet
         return """
             <button class=inspect data-inspect='\(s.id.escaped)' aria-label='\(s.protection) · Inspect recovery readiness for \(s.name.escaped)'>
             \(badge(s.protection, tone))</button>

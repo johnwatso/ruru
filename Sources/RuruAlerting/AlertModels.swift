@@ -84,6 +84,11 @@ public struct SubjectRef: Codable, Hashable, Sendable {
         self.groupID = groupID; self.groupName = groupName
     }
 
+    var guardedServiceID: String? {
+        if source == .guarding && kind == "service" { return id }
+        return source == .operationalStatus && kind == "node" ? groupID : nil
+    }
+
     public var key: String { "\(source.rawValue)|\(kind)|\(id)" }
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
     public func hash(into hasher: inout Hasher) { hasher.combine(key) }
@@ -203,6 +208,7 @@ public extension TriggerID {
     static let ownershipTransferred: TriggerID = "guarding.ownershipTransferred"
     static let nodeDegraded: TriggerID = "operational.nodeDegraded"
     static let protectionImpaired: TriggerID = "operational.failoverProtectionImpaired"
+    static let protectionTargetMissed: TriggerID = "guarding.protectionTargetMissed"
     static let participantOnBattery: TriggerID = "coordination.participantOnBattery"
     static let participantLowBattery: TriggerID = "coordination.participantLowBattery"
     static let participantSessionEnding: TriggerID = "coordination.participantSessionEnding"
@@ -276,6 +282,13 @@ public enum TriggerCatalogue {
               sampleTitle: "SwiftBot failover protection is impaired",
               sampleDetail: "The Primary still owns the service, but no previously-ready standby is operationally ready.",
               sampleRecoveryTitle: "SwiftBot failover protection is restored"),
+        .init(id: .protectionTargetMissed, source: .guarding, lifecycle: .condition,
+              title: "Standby target unmet", summary: "Fewer automatic standbys are ready than the service requires.",
+              symbol: "shield.slash", subjectNoun: "service",
+              thresholds: [.immediately, .afterSeconds], defaultThreshold: .immediately,
+              defaultSeverity: .warning, basis: .ruruObserved,
+              sampleTitle: "Standby target unmet", sampleDetail: "One automatic standby is required. None are ready.",
+              sampleRecoveryTitle: "Standby target met"),
         .init(id: .participantOnBattery, source: .coordination, lifecycle: .condition,
               title: "Server runs on battery", summary: "A server reports that its UPS is supplying power.",
               symbol: "bolt.trianglebadge.exclamationmark", subjectNoun: "server",
@@ -588,9 +601,11 @@ public struct AlertIncident: Codable, Identifiable, Equatable, Sendable {
     public var notificationCount: Int
     public var flapCount: Int
     public var flapping: Bool
-    /// A down notice was delivered and no recovery notice has followed.
     public var acknowledgedAt: Date? = nil
+    /// A notice was requested. Only the destinations that accepted that opening can receive recovery.
     public var noticeOutstanding: Bool
+    var openingID: UUID?
+    var acceptedDestinations: Set<AlertDestination>?
     /// The open notice was held back (cooldown or quiet hours) and is still owed.
     public var needsOpenNotice: Bool
 
@@ -612,6 +627,14 @@ public struct AlertIncident: Codable, Identifiable, Equatable, Sendable {
 }
 
 public struct DeliveryOutcome: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case queued, accepted, failed, dropped, suppressed
+    }
+    // Legacy records have only the Boolean result.
+    private var disposition: Status?
+    public var status: Status { disposition ?? (ok ? .accepted : .failed) }
+    public var sharedWithEntryID: Int64?
+    public var isFailure: Bool { status == .failed || status == .dropped }
     public var destination: AlertDestination
     public var ok: Bool
     public var message: String?
@@ -620,6 +643,11 @@ public struct DeliveryOutcome: Codable, Equatable, Sendable {
 
     public init(destination: AlertDestination, ok: Bool, message: String? = nil, time: Date = Date(), retryable: Bool = false) {
         self.destination = destination; self.ok = ok; self.message = message; self.time = time; self.retryable = retryable
+    }
+
+    init(destination: AlertDestination, status: Status, message: String? = nil, time: Date = Date()) {
+        self.init(destination: destination, ok: status == .accepted, message: message, time: time)
+        disposition = status
     }
 }
 
@@ -647,6 +675,7 @@ public struct AlertHistoryEntry: Codable, Identifiable, Equatable, Sendable {
     public var ruleName: String
     public var incidentID: String?
     public var trigger: TriggerID
+    public var guardedServiceID: String?
     public var subjectName: String
     public var kind: Kind
     public var title: String
@@ -658,9 +687,10 @@ public struct AlertHistoryEntry: Codable, Identifiable, Equatable, Sendable {
     public var deliveries: [DeliveryOutcome]
 
     public init(id: Int64, time: Date, ruleID: UUID, ruleName: String, incidentID: String? = nil, trigger: TriggerID,
-                subjectName: String, kind: Kind, title: String, detail: String, severity: AlertSeverity,
+                subjectName: String, guardedServiceID: String? = nil, kind: Kind, title: String, detail: String, severity: AlertSeverity,
                 showInActivity: Bool = true, suppressedReason: String? = nil, deliveries: [DeliveryOutcome] = []) {
         self.id = id; self.time = time; self.ruleID = ruleID; self.ruleName = ruleName; self.incidentID = incidentID
+        self.guardedServiceID = guardedServiceID
         self.trigger = trigger; self.subjectName = subjectName; self.kind = kind; self.title = title; self.detail = detail
         self.severity = severity; self.showInActivity = showInActivity; self.suppressedReason = suppressedReason
         self.deliveries = deliveries
@@ -669,6 +699,14 @@ public struct AlertHistoryEntry: Codable, Identifiable, Equatable, Sendable {
 
 /// A notification ready for the dispatcher.
 public struct OutgoingNotification: Sendable, Equatable {
+    struct Receipt: Sendable, Equatable {
+        let entryID: Int64
+        let incidentID: String?
+        let openingID: UUID?
+    }
+    /// Local routing metadata only. One send can satisfy several matching rules.
+    var openingID: UUID? = nil
+    var receipts: [Receipt] = []
     public var entryID: Int64
     public var ruleID: UUID
     public var ruleName: String

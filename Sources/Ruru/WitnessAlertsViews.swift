@@ -117,9 +117,11 @@ extension AlertHistoryEntry {
     var deliverySummary: String {
         if let suppressedReason { return "Held back: \(suppressedReason)" }
         if deliveries.isEmpty { return kind == .archived ? "Closed without recovery" : "Recorded only" }
-        let failed = deliveries.filter { !$0.ok }
-        if failed.isEmpty { return "Delivered to " + deliveries.map { $0.destination.title }.sorted().joined(separator: ", ") }
-        return "Failed: " + failed.map { "\($0.destination.title)" + ($0.message.map { " (\($0))" } ?? "") }.joined(separator: ", ")
+        return deliveries.map { outcome in
+            let shared = outcome.sharedWithEntryID == nil ? "" : " · shared with another rule"
+            let reason = outcome.message.map { " · \($0)" } ?? ""
+            return "\(outcome.destination.title) · \(outcome.status.rawValue.capitalized)\(shared)\(reason)"
+        }.joined(separator: "\n")
     }
 }
 
@@ -206,9 +208,9 @@ struct WitnessAlertHistoryView: View {
                 Text(entry.title).font(.callout.weight(.semibold))
                 Text("\(entry.kind.title) · \(entry.ruleName) · \(entry.subjectName)").font(.caption).foregroundStyle(.secondary)
                 if !entry.deliveries.isEmpty {
-                    DisclosureGroup(entry.deliveries.contains { !$0.ok } ? "Delivery failed" : "Delivery details") {
+                    DisclosureGroup(entry.deliveries.contains(where: \.isFailure) ? "Delivery failed" : "Delivery details") {
                         Text(entry.deliverySummary).font(.caption).textSelection(.enabled)
-                    }.foregroundStyle(entry.deliveries.contains { !$0.ok } ? Color.orange : Color.secondary)
+                    }.foregroundStyle(entry.deliveries.contains(where: \.isFailure) ? Color.orange : Color.secondary)
                 }
             }
             Spacer(minLength: 8)

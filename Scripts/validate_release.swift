@@ -165,6 +165,21 @@ do {
     // SEC-A-07: a distribution build must be Developer ID signed, notarised
     // and free of development entitlements. ShipHook produces it; this checks it.
     if arguments.contains("--distribution") {
+        let record = app.appendingPathComponent("Contents/Resources/RuruQualification.txt")
+        let evidence = ProcessInfo.processInfo.environment["RURU_QUALIFICATION"] ?? ""
+        let info = Bundle(url: app)?.infoDictionary
+        let version = (info?["CFBundleShortVersionString"] as? String) ?? ""
+        let build = (info?["CFBundleVersion"] as? String) ?? ""
+        let head = try run("/usr/bin/git", ["-C", root.path, "rev-parse", "HEAD"])
+        let revision = head.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expected = "\(revision) \(version) \(build)\n"
+        if evidence.isEmpty || head.status != 0 || (try? String(contentsOf: record, encoding: .utf8)) != expected {
+            failures.append("Missing or mismatched qualification. Set RURU_QUALIFICATION and use the exact qualified checkout and build.")
+        } else {
+            let check = try run("/usr/bin/env", ["MARKETING_VERSION=\(version)", "CURRENT_PROJECT_VERSION=\(build)",
+                                                  root.appendingPathComponent("Scripts/qualify_release.sh").path, "--check", evidence])
+            if check.status != 0 { failures.append("Release campaign did not qualify this build.") }
+        }
         let strict = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", app.path])
         if strict.status != 0 { failures.append("codesign --verify --deep --strict failed: \(strict.output)") }
         if team == nil || team == "TeamIdentifier=not set" { failures.append("App is not signed with a Team ID") }

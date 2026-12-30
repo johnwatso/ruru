@@ -127,6 +127,12 @@ before adopting the package.
   0.2.1 or later `RuruLease.isSessionBound` is true. Then:
   - a second process using the same node ID is refused while this one owns;
   - delayed releases or renewals from an earlier session cannot affect a newer one;
+  - once this client starts releasing a term, it rejects pending or later grants
+    for that term, even if the release response is lost. Stop and drain work
+    before releasing. Previously returned lease values cannot be revoked in
+    place. On credential rotation, drain the old client before transferring a
+    still-live lease to its replacement. Keep one application generation across
+    clients so an obsolete callback cannot reinstall a retired lease.
   - this session can resume through an authority restart.
 - Older authorities ignore the extra fields, so this client works against
   0.2.0 unchanged (`isSessionBound` is false). An operator can require sessions
@@ -156,6 +162,17 @@ if (try await client.describe()).supports("operationalStatus") {
     ])
 }
 ```
+
+## Displaying standby evidence
+
+Use the optional `standbyEvidence` on the result of `try await client.describe()`.
+Check version 1 of the matching capability. Show `readyCount` alongside
+`automaticFailover`. An absent field, an old server or a failed request means
+unverified. Expire the display using a continuous clock measured from **before**
+the request, after at most `validForSeconds` (maximum 30 seconds). Clear it when
+switching services. This snapshot conveys no permission to start or write.
+See [standby evidence](../../Documentation/INTEGRATIONS.md#standby-evidence-v1)
+for checkpoint, policy and role requirements.
 
 ## Confirming application recovery
 

@@ -1,5 +1,6 @@
 import Network
 import XCTest
+@testable import RuruAlerting
 @testable import WitnessKit
 
 final class MonitoringTests: XCTestCase {
@@ -233,6 +234,68 @@ private actor OutcomeQueue {
 }
 
 final class MonitorTargetAttentionTests: XCTestCase {
+    @MainActor
+    func testOverviewOptInNeverOverridesMonitorEvidence() async throws {
+        for flag in [true, false] {
+            var target = MonitorTarget(name: "Site", kind: .http, url: "https://203.0.113.4",
+                                       needsAttention: flag, requiresNumericHost: true)
+            var state = MonitorState()
+            XCTAssertEqual(CheckDisplay(target, state), .pending)
+            state.record(.init(time: Date() - 900, ok: true, detail: "OK"), failureThreshold: 2)
+            XCTAssertEqual(CheckDisplay(target, state), .stale)
+            state.record(.init(ok: false, detail: "Offline", inconclusive: true), failureThreshold: 2)
+            XCTAssertEqual(CheckDisplay(target, state), .unknown)
+            state.record(.init(ok: true, detail: "OK"), failureThreshold: 2)
+            XCTAssertEqual(CheckDisplay(target, state), .healthy)
+            state.record(.init(ok: false, detail: "Failure"), failureThreshold: 2)
+            XCTAssertEqual(CheckDisplay(target, state), .degraded)
+            state.record(.init(ok: false, detail: "Failure"), failureThreshold: 2)
+            XCTAssertEqual(CheckDisplay(target, state), .down)
+            let model = WitnessAppModel(preview: true)
+            try await model.saveMonitorTarget(target)
+            let fields = ["name": "Renamed", "kind": "HTTP", "purpose": "Website", "url": target.url,
+                          "interval": "60", "timeout": "10", "threshold": "3"]
+            _ = try await model.executeMonitor(ConsoleCommand(id: UUID(), action: "monitor", target: target.id,
+                                                            revision: "", fields: fields))
+            XCTAssertEqual(model.configuration.monitorTargets.first { $0.id == target.id }?.needsAttention, flag)
+            target.enabled = false
+            XCTAssertEqual(CheckDisplay(target, state), .paused)
+        }
+    }
+
+    func testMonitorURLsAreRedactedBeforeAlertSignalsAndLegacyTransitions() async throws {
+        let target = MonitorTarget(name: "Website", kind: .http,
+                                   url: "https://example.org:8080/private-marker?token=marker#marker",
+                                   failureThreshold: 1, enabled: false)
+        let engine = MonitorEngine(prober: { _ in .init(ok: false, detail: "HTTP 503") })
+        await engine.configure([target])
+        await engine.checkNow(target.id)
+        let transitions = await engine.drainTransitions()
+        let observations = await engine.drainObservations()
+        XCTAssertEqual(transitions.first?.address, "example.org:8080")
+        XCTAssertEqual(observations.first?.address, "example.org:8080")
+        for ok in [false, true] {
+            let result = MonitorResult(ok: ok, latencyMilliseconds: ok ? 450 : nil, detail: ok ? "HTTP 200" : "HTTP 503")
+            let reading = MonitorObservation(targetID: target.id, name: target.name, address: target.url, kind: target.kind,
+                                             result: result, status: ok ? .up : .down, consecutiveFailures: ok ? 0 : 1,
+                                             failureThreshold: 1, intervalSeconds: 60, timeoutSeconds: 10, change: nil)
+            for signal in [RuruAlertSignals.monitor(reading, at: Date()), RuruAlertSignals.monitorLatency(reading, at: Date())] {
+                XCTAssertFalse(signal.detail.contains("marker"))
+                XCTAssertFalse(signal.recoveryDetail?.contains("marker") == true)
+                var core = AlertEngineCore()
+                let rule = AlertRule(name: "Rule", trigger: signal.trigger, threshold: .immediately)
+                _ = core.setRules([rule], now: result.time)
+                for effect in core.ingest(signal, now: result.time) {
+                    guard case .history(let entry, let note?) = effect else { continue }
+                    let alert = RuruAlertTransport.alert(for: note)
+                    let ntfy = try XCTUnwrap(RuruNtfy(topic: "test"))
+                    let bodies = try [JSONEncoder().encode(entry), JSONEncoder().encode(core.openIncidents),
+                                      RuruDiscordWebhook.payload(for: alert, at: result.time), ntfy.payload(for: alert)]
+                    for body in bodies { XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("marker")) }
+                }
+            }
+        }
+    }
     func testOlderTargetWithoutAttentionSettingDecodesAsOff() throws {
         let json = """
         {"id":"\(UUID().uuidString.lowercased())","name":"NAS","kind":"TCP","host":"10.0.0.2","port":22,

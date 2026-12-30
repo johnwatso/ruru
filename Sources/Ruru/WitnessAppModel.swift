@@ -47,6 +47,7 @@ final class WitnessAppModel: ObservableObject {
     @Published private(set) var participantObservations: [ParticipantObservation] = []
     @Published private(set) var operationalObservations: [OperationalStatusObservation] = []
     @Published private(set) var participantActivity: [ParticipantActivityRecord] = []
+    @Published private(set) var operationalHistoryWriteFailures = 0
     /// Custom service icons by service ID. Display-only; absent means the template icon.
     @Published private(set) var serviceIcons: [String: NSImage] = [:]
     /// Latest check state by monitor target ID. Observation only.
@@ -97,10 +98,12 @@ final class WitnessAppModel: ObservableObject {
     /// Results from an explicit, observation-only Remote Access check.
     @Published var transportDiagnostics: WitnessTransportDiagnostics?
     @Published var transportDiagnosticsBusy = false
-    let internetAccess = WitnessInternetAccess(connectorRecord: WitnessStorage.connectorRecordURL)
+    let internetAccess: WitnessInternetAccess
     private(set) var shuttingDown = false
 
     @Published private(set) var serviceControls = [String: ServiceControl]()
+    private(set) var candidateObservations = [String: [String: LeaseStore.CandidateObservation]]()
+    private(set) var checkpointAges = [String: [String: Double]]()
     @Published private(set) var candidateStatus = [String: [String: Bool]]()
     private var store: LeaseStore?
     private var server: WitnessHTTPServer?
@@ -118,6 +121,7 @@ final class WitnessAppModel: ObservableObject {
          ProcessInfo.processInfo.arguments.contains("--preview-alerts") ||
          Bundle.main.object(forInfoDictionaryKey: "RuruScreenshotPreview") as? Bool == true) {
         self.preview = preview
+        internetAccess = WitnessInternetAccess(connectorRecord: preview ? nil : WitnessStorage.connectorRecordURL)
         console = ConsoleHost(storage: preview ? .preview : .live)
         if preview {
             applyPreview(WitnessAppPreview())
@@ -146,7 +150,9 @@ final class WitnessAppModel: ObservableObject {
             // connector still alive belongs to a crashed predecessor. Stop it
             // before the listener starts, so it cannot forward public traffic
             // to whatever else might bind the port (SEC-A-03).
-            ConnectorRecord.reapOrphan(record: WitnessStorage.connectorRecordURL)
+            if ConnectorRecord.reapOrphan(record: WitnessStorage.connectorRecordURL) == .unresolved {
+                internetStatus = .init(state: .error, detail: "A previous Cloudflare connector could not be verified. Check its ownership before restarting Internet Access.")
+            }
             try WitnessStorage.recordAuthorityCreated()
             beginSnapshots()
             try loadCredentials()
@@ -252,8 +258,7 @@ final class WitnessAppModel: ObservableObject {
     func stop() async {
         guard !busy else { return }
         busy = true
-        await internetAccess.stop()
-        internetStatus = WitnessInternetStatus()
+        internetStatus = await internetAccess.stopAndReport()
         transportDiagnostics = nil
         await server?.stop()
         server = nil
@@ -354,8 +359,7 @@ final class WitnessAppModel: ObservableObject {
         serviceStartedAt = nil
         error = message
         afterStop()
-        await internetAccess.stop()
-        internetStatus = WitnessInternetStatus()
+        internetStatus = await internetAccess.stopAndReport()
     }
 
     /// For edits that can be published immediately after the settings write.
@@ -460,12 +464,25 @@ final class WitnessAppModel: ObservableObject {
 
     func recordParticipantActivity(_ transition: ParticipantActivityTransition) async throws {
         guard let store else { return }
-        let record = try await store.recordParticipantActivity(
-            clusterID: transition.clusterID, nodeID: transition.nodeID,
-            nodeName: transition.nodeName, kind: transition.kind.rawValue,
-            detail: transition.detail, at: transition.date)
+        let record: ParticipantActivityRecord
+        do {
+            record = try await store.recordParticipantActivity(
+                clusterID: transition.clusterID, nodeID: transition.nodeID,
+                nodeName: transition.nodeName, kind: transition.kind.rawValue,
+                detail: transition.detail, at: transition.date)
+        } catch {
+            operationalHistoryWriteFailures += 1
+            throw error
+        }
         participantActivity.insert(record, at: 0)
         participantActivity = Array(participantActivity.prefix(128))
+    }
+
+    func authorityCheck() -> WitnessTransportDiagnostics.Hop {
+        guard let store else { return .init(health: .unavailable, detail: "Authority storage is closed", checkedAt: Date()) }
+        let reason = store.health.readiness(clusterIDs: configuration.guardedServices.map(\.clusterID))
+        return .init(health: reason == .ready ? .ready : reason == .quarantine ? .recovering : .unavailable,
+                     detail: reason.rawValue, checkedAt: Date())
     }
 
     func recovering(_ cluster: String) -> Bool {
@@ -568,7 +585,9 @@ final class WitnessAppModel: ObservableObject {
         do {
             let controls = await store?.serviceControls() ?? [:]
             if serviceControls != controls { serviceControls = controls }
-            let candidates = await store?.candidateStatus() ?? [:]
+            checkpointAges = await store?.checkpointAges() ?? [:]
+            candidateObservations = await store?.candidateObservations() ?? [:]
+            let candidates = candidateObservations.mapValues { $0.compactMapValues { $0.validForSeconds > 0 ? $0.ready : nil } }
             if candidateStatus != candidates { candidateStatus = candidates }
             publishAuthoritySnapshot(try await store?.snapshot())
             consoleSample = .now
@@ -583,15 +602,13 @@ final class WitnessAppModel: ObservableObject {
                 state = .failed
                 serviceStartedAt = nil
                 error = failure
-                await internetAccess.stop()
-                internetStatus = WitnessInternetStatus()
+                internetStatus = await internetAccess.stopAndReport()
             }
         } catch {
             self.error = error.localizedDescription
             state = .failed
             serviceStartedAt = nil
-            await internetAccess.stop()
-            internetStatus = WitnessInternetStatus()
+            internetStatus = await internetAccess.stopAndReport()
             // A storage failure closes the listener; it never resets ownership.
             await server?.stop()
             server = nil
@@ -760,6 +777,8 @@ extension WitnessAppModel {
         }
         operationalObservations = reports
         serviceControls = await store.serviceControls()
+        checkpointAges = await store.checkpointAges()
+        candidateObservations = await store.candidateObservations()
         candidateStatus = await store.candidateStatus()
         publishAuthoritySnapshot(snapshot)
         consoleSample = .now

@@ -50,8 +50,10 @@ struct RecoveryRecord {
         {
             let interval = grant.time.timeIntervalSince(prior.time)
             if interval < 86400 {
-                let gap = interval < 1 ? "under 1s" : "\(Int(interval))s"
+                let gap = interval < 1 ? "under 1s (\(Int((interval * 1000).rounded())) ms)" : "\(Int(interval))s"
                 detail += " · Release of term \(prior.term) to grant · \(gap)"
+                detail += prior.nodeID == grant.nodeID ? " · Same node" : " · Different node"
+                detail += " · Workload impact unknown"
             }
         }
         let verb =
@@ -120,7 +122,7 @@ extension WitnessAppModel {
             case .applicationReady:
                 if let record = RecoveryRecord.confirmation(event, grants: grants) { rows.append(record) }
             case .failoverProtectionImpaired, .failoverProtectionRestored, .operationalReady,
-                .operationalDegraded, .operationalUnavailable:
+                .operationalDegraded, .operationalUnknown, .operationalUnavailable:
                 rows.append(
                     .init(time: event.time, title: kind.title, detail: event.nodeName + " · " + kind.source))
             default: break

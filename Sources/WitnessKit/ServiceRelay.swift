@@ -26,10 +26,12 @@ actor ServiceRelay {
         let term: Int64
         let total: Int
         var data = Data()
+        let began: ContinuousClock.Instant
         var acknowledged = false
         var expiry: ContinuousClock.Instant
 
         init(id: UUID, term: Int64, total: Int, now: ContinuousClock.Instant) {
+            self.began = now
             self.id = id
             self.term = term
             self.total = total
@@ -53,8 +55,29 @@ actor ServiceRelay {
     private static let largeChunk = 32 * 1024
     private static let maximum = 2 * 1024 * 1024
 
+    enum Refresh: Sendable {
+        case downloaded(UUID)
+        case acknowledged(UUID, uploadAge: Double)
+    }
+
     func handle(_ command: Command, cluster: String, caller: String, owner: String, term: Int64,
-                keys: [String: Data]) -> LeaseReply {
+                keys: [String: Data]) -> (LeaseReply, Refresh?) {
+        let response = process(command, cluster: cluster, caller: caller, owner: owner, term: term, keys: keys)
+        guard response.status == 200, let slot = slots[Address(cluster: cluster, recipient: caller)] else {
+            return (response, nil)
+        }
+        if command.action == .get, let offset = command.offset, offset + (command.chunkBytes ?? 2048) >= slot.total {
+            return (response, .downloaded(slot.id))
+        }
+        if command.action == .acknowledge {
+            let age = slot.began.duration(to: .now).components
+            return (response, .acknowledged(slot.id, uploadAge: Double(age.seconds) + Double(age.attoseconds) / 1e18))
+        }
+        return (response, nil)
+    }
+
+    private func process(_ command: Command, cluster: String, caller: String, owner: String, term: Int64,
+                         keys: [String: Data]) -> LeaseReply {
         let now = ContinuousClock.now
         slots = slots.filter { $0.value.expiry > now && ($0.key.cluster != cluster || $0.value.term == term) }
         var reply = Reply(owner: owner, term: term)

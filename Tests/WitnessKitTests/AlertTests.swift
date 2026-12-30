@@ -377,6 +377,88 @@ final class AlertSignalTests: XCTestCase {
         guard case .condition(.clear) = signals.first(where: { $0.trigger == .protectionImpaired })?.shape else { return XCTFail() }
     }
 
+    func testFreshUnknownHasApplicationProvenanceAndStaleHasObserverProvenance() throws {
+        var monitor = OperationalAlertMonitor()
+        func sample(_ state: OperationalState, fresh: Bool, at time: Double) -> (ParticipantActivityKind?, AlertSignal?) {
+            let report = OperationalStatusObservation(clusterID: "bot", nodeID: "A", nodeName: nil, state: state,
+                                                      components: [], ageSeconds: fresh ? 1 : 75, fresh: fresh)
+            let result = monitor.observe([report], participants: [], owners: [:], serviceNames: ["bot": "Bot"],
+                                         at: start + time, uptime: time)
+            return (result.events.first?.kind,
+                    monitor.conditionSignals(subjects: subjects, at: start + time).first { $0.trigger == .nodeDegraded })
+        }
+        _ = sample(.ready, fresh: true, at: 0)
+        let unknown = sample(.unknown, fresh: true, at: 1)
+        XCTAssertEqual(unknown.0, .operationalUnknown)
+        XCTAssertEqual(unknown.1?.basis, .applicationReported)
+        XCTAssertTrue(unknown.1?.detail.contains("unknown") == true)
+        let stale = sample(.unknown, fresh: false, at: 90)
+        XCTAssertEqual(stale.0, .operationalUnavailable)
+        XCTAssertEqual(stale.1?.basis, .ruruObserved)
+        XCTAssertEqual(stale.1?.shape, .condition(.inconclusive))
+    }
+
+    func testScopedHistorySkipsSixHundredStoppedOrQuarantinedPollsAlongsideRenewals() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = TestClock()
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("test.duckdb"), clock: clock.now)
+        let instance = UUID().uuidString, secret = UUID().uuidString
+        func request(_ term: Int64) -> LeaseRequest {
+            .init(clusterID: "live", nodeID: "owner", term: term, instanceID: instance, leaseID: secret)
+        }
+        let grant = await store.apply(.acquire, request: request(0), paired: true)
+        XCTAssertEqual(grant.status, 200)
+        let confirmed = try await store.recordApplicationReady(request(1))
+        XCTAssertTrue(confirmed)
+        var detector = OperationalAlertMonitor()
+        let reports = ["stopped", "quarantined", "live"].map {
+            OperationalStatusObservation(clusterID: $0, nodeID: "owner", nodeName: "Mac", state: .ready,
+                                         components: [], ageSeconds: 0, fresh: true)
+        }
+        for t in 0...601 {
+            clock.advance(1)
+            if t.isMultiple(of: 10) {
+                let renewed = await store.apply(.renew, request: request(1), paired: true)
+                XCTAssertEqual(renewed.status, 200)
+            }
+            let scope = t < 600 ? ["live": "Live"] : ["live": "Live", "stopped": "Stopped", "quarantined": "Restart"]
+            let transitions = detector.observe(reports, participants: [], owners: ["live": "owner"],
+                                               serviceNames: scope, at: start + Double(t), uptime: Double(t))
+            XCTAssertTrue(transitions.alerts.isEmpty)
+            XCTAssertEqual(transitions.events.count, t == 0 ? 1 : t == 600 ? 2 : 0)
+            for event in transitions.events {
+                _ = try await store.recordParticipantActivity(clusterID: event.clusterID, nodeID: event.nodeID,
+                    nodeName: event.nodeName, kind: event.kind.rawValue, detail: event.detail, at: event.date)
+            }
+        }
+        let snapshot = try await store.snapshot()
+        XCTAssertEqual(snapshot.participantActivity.count, 4)
+        XCTAssertEqual(snapshot.participantActivity.compactMap(\.confirmedTerm), [1])
+        XCTAssertEqual(snapshot.leases.first?.term, 1)
+        XCTAssertEqual(snapshot.leases.first?.ownerNodeID, "owner")
+        _ = try await store.recordParticipantActivity(clusterID: "live", nodeID: "owner", nodeName: "Mac",
+            kind: "operationalUnknown", detail: "The application reported unknown readiness.")
+        let archive = try await store.makeSnapshot()
+        let portable = try LeaseSnapshot.decode(archive.encoded())
+        XCTAssertTrue(portable.participantEvents.contains { $0.kind == "operationalUnknown" })
+    }
+
+    func testUnavailableDetectorKeysStayBoundedWithoutInventedRecoveries() {
+        var monitor = OperationalAlertMonitor()
+        for tick in 0..<150 {
+            let report = OperationalStatusObservation(clusterID: "bot", nodeID: "n\(tick)", nodeName: nil,
+                                                      state: .ready, components: [], ageSeconds: 1, fresh: true)
+            let result = monitor.observe([report], participants: [], owners: [:], serviceNames: ["bot": "Bot"],
+                                         at: start + Double(tick), uptime: Double(tick))
+            XCTAssertFalse(result.alerts.contains { $0.kind == .operationalRecovered })
+        }
+        XCTAssertEqual(monitor.trackedNodeCount, OperationalStatusRegistry.maxNodesPerService + 1)
+        XCTAssertEqual(monitor.highWaterCount, monitor.trackedNodeCount)
+        _ = monitor.observe([], participants: [], owners: [:], serviceNames: [:], at: start + 151)
+        XCTAssertEqual(monitor.trackedNodeCount, 0)
+    }
+
     func testTransientStalenessDoesNotNotifyAndSustainedStalenessNotifiesOnce() {
         for missing in [false, true] {
             var monitor = OperationalAlertMonitor()

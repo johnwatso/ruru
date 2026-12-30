@@ -133,6 +133,13 @@ public struct RuruServiceDescription: Decodable, Sendable, Equatable {
         public let term: Int64
         public let remainingSeconds: Double
     }
+    /// Expire from the start of the describe request. Display only, never a grant.
+    public struct StandbyEvidence: Decodable, Equatable, Sendable {
+        public let automaticFailover: Bool
+        public let readyCount: Int
+        public let validForSeconds: Double
+    }
+    public let standbyEvidence: StandbyEvidence?
     public let version: Int
     public let authority: String
     /// Ruru's marketing version, for diagnostic display only.
@@ -217,6 +224,11 @@ public actor RuruLeaseClient {
     public let configuration: RuruConfiguration
     private let session: URLSession
     private var highestTerm: Int64 = 0
+    // Release retires an ownership epoch even when its HTTP response is lost.
+    // This floor also protects pre-session authorities and replacement clients
+    // renewing a previously granted lease without a local activeLeaseID.
+    private var retiredThroughTerm: Int64 = 0
+    private var retirementGeneration: UInt64 = 0
     /// The session secret for the acquire in progress. Kept across retries of an
     /// acquire that has not returned a grant (so a lost response recovers the
     /// same session), and replaced as soon as a grant arrives: a secret that has
@@ -257,6 +269,7 @@ public actor RuruLeaseClient {
         if let deadline = activeDeadline, ContinuousClock.now >= deadline { activeLeaseID = nil; activeDeadline = nil }
         let leaseID = pendingLeaseID ?? activeLeaseID ?? Self.randomIdentifier()
         pendingLeaseID = leaseID
+        let generation = retirementGeneration
         let lease: RuruLease
         do { lease = try await self.lease(.acquire, term: highestTerm, leaseID: leaseID) }
         catch let error as RuruError {
@@ -270,7 +283,9 @@ public actor RuruLeaseClient {
             }
             throw error
         }
-        pendingLeaseID = nil
+        guard generation == retirementGeneration, lease.term > retiredThroughTerm,
+              lease.term >= highestTerm, lease.isValid, !Task.isCancelled else { throw RuruError.ownershipLost }
+        if pendingLeaseID == leaseID { pendingLeaseID = nil }
         activeLeaseID = lease.leaseID
         activeDeadline = lease.leaseID == nil ? nil : lease.deadline
         return lease
@@ -287,6 +302,8 @@ public actor RuruLeaseClient {
     /// whether Ruru received the release request.
     public func acquire(minimumTerm: Int64) async throws -> RuruLease {
         let lease = try await acquire()
+        guard lease.term > retiredThroughTerm, lease.term >= highestTerm,
+              lease.isValid, !Task.isCancelled else { throw RuruError.ownershipLost }
         guard lease.term >= minimumTerm else {
             try await release(lease)
             throw RuruError.ownershipLost
@@ -296,29 +313,42 @@ public actor RuruLeaseClient {
 
     /// Extends `lease`. Throws `ownershipLost` if it expired or changed hands.
     public func renew(_ lease: RuruLease) async throws -> RuruLease {
-        guard lease.isValid else { throw RuruError.ownershipLost }
+        guard lease.isValid, lease.term > retiredThroughTerm,
+              lease.term >= highestTerm else { throw RuruError.ownershipLost }
         // A transport timeout is not an ownership deadline. Interrupt a stalled
         // request at the earlier local deadline instead of waiting ten seconds.
-        return try await withThrowingTaskGroup(of: RuruLease.self) { group in
+        let renewed = try await withThrowingTaskGroup(of: RuruLease.self) { group in
             group.addTask { try await self.lease(.renew, term: lease.term, leaseID: lease.leaseID) }
             group.addTask {
                 try await Task.sleep(until: lease.deadline, clock: .continuous)
                 throw RuruError.ownershipLost
             }
             defer { group.cancelAll() }
-            let renewed = try await group.next()!
-            guard lease.isValid else { throw RuruError.ownershipLost }
-            if renewed.leaseID != nil, renewed.leaseID == activeLeaseID { activeDeadline = renewed.deadline }
-            return renewed
+            return try await group.next()!
         }
+        // The actor may also have yielded while draining the losing task.
+        guard lease.isValid, renewed.isValid, renewed.term > retiredThroughTerm,
+              renewed.term >= highestTerm, !Task.isCancelled else { throw RuruError.ownershipLost }
+        if let id = renewed.leaseID {
+            // A replacement client may receive the live session via renew
+            // after credential rotation. Adopt it only after every check.
+            activeLeaseID = id
+            activeDeadline = renewed.deadline
+        }
+        return renewed
     }
 
     /// Gives up ownership so another server can take over without waiting.
     public func release(_ lease: RuruLease) async throws {
         // Retire the secret before sending: even if this release is delayed and
         // arrives late, no later acquire from this client can carry it.
-        if lease.leaseID != nil, lease.leaseID == activeLeaseID { activeLeaseID = nil }
-        if lease.leaseID != nil, lease.leaseID == pendingLeaseID { pendingLeaseID = nil }
+        if lease.term > retiredThroughTerm, lease.term >= highestTerm {
+            retirementGeneration &+= 1
+            pendingLeaseID = nil
+            activeLeaseID = nil
+            activeDeadline = nil
+        }
+        retiredThroughTerm = max(retiredThroughTerm, lease.term)
         _ = try await send("/v1/lease/release", body: request(term: lease.term, leaseID: lease.leaseID))
     }
 
@@ -586,6 +616,7 @@ public actor RuruLeaseClient {
               grant.term > 0, grant.term < (1 << 62) else {
             throw RuruError.server(status: 200, code: "invalid_response")
         }
+        guard grant.term > retiredThroughTerm else { throw RuruError.ownershipLost }
         // A grant naming another owner is never ownership.
         guard grant.ownerNodeID == configuration.nodeID, grant.term >= highestTerm else { throw RuruError.ownershipHeld }
         guard action != .renew || grant.term == term else { throw RuruError.ownershipLost }

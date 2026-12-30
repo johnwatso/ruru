@@ -39,7 +39,7 @@ final class UniFiSiteTests: XCTestCase {
         let reader = UniFiReader { request in
             if request.url?.path == "/v1/sites" {
                 let json = """
-                {"data":[{"siteId":"home","hostId":"one:1","statistics":{"counts":{"gatewayDevice":1,"offlineGatewayDevice":0},
+                {"data":[{"siteId":"home","hostId":"one:1","statistics":{"counts":{"gatewayDevice":1,"offlineGatewayDevice":0,"wanConfiguration":1},
                 "ispInfo":{"name":"\(reported ?? isp)"}}}]}
                 """
                 return Data(json.utf8)
@@ -120,6 +120,78 @@ final class UniFiSiteTests: XCTestCase {
         XCTAssertNil(delayed.uplink)
     }
 
+    func testRepeatedProviderPeriodsCannotConfirmFailureOrMultiplyRollupSamples() async throws {
+        let now = Date().addingTimeInterval(-1)
+        let first = await reading(isp: "Fibre", date: now - 600, up: 0)
+        let second = await reading(isp: "Fibre", date: now - 300, up: 0)
+        let third = await reading(isp: "Fibre", date: now, up: 0)
+        var state = MonitorState()
+        for _ in 0..<5 { XCTAssertNil(state.record(first, failureThreshold: 3)) }
+        XCTAssertEqual(state.consecutiveFailures, 1)
+        XCTAssertEqual(state.history.count, 1)
+        XCTAssertNil(state.record(second, failureThreshold: 3))
+        XCTAssertNil(state.record(first, failureThreshold: 3))
+        XCTAssertEqual(state.record(third, failureThreshold: 3)?.status, .down)
+        XCTAssertEqual(state.history.count, 3)
+        let slow = await reading(isp: "Fibre", date: now - 600)
+        let engine = MonitorEngine(prober: { _ in slow })
+        var target = MonitorTarget(name: "Site", kind: .tcp, enabled: false, purpose: .internet)
+        target.uniFiSite = site
+        await engine.configure([target])
+        for _ in 0..<5 { await engine.checkNow(target.id) }
+        let observations = await engine.drainObservations()
+        XCTAssertEqual(observations.count, 1)
+        let observation = try XCTUnwrap(observations.first)
+        let signal = RuruAlertSignals.monitorLatency(observation, at: Date())
+        XCTAssertEqual(signal.observedAt, slow.siteReading?.period)
+        var core = AlertEngineCore()
+        let rule = AlertRule(name: "Slow", trigger: .monitorSlow, threshold: .failedChecks(3), limit: 10)
+        _ = core.setRules([rule], now: now)
+        let initial = core.ingest(signal, now: now - 600)
+        let evidence = initial.compactMap { effect -> EvidenceRecord? in
+            if case .evidence(let record) = effect { return record }
+            return nil
+        }
+        XCTAssertEqual(evidence.count, 1)
+        core = AlertEngineCore()
+        _ = core.setRules([rule], now: now - 570)
+        _ = core.restore(incidents: [], evidence: evidence, now: now - 570)
+        for offset in [510.0, 450.0, 390.0] { _ = core.ingest(signal, now: now - offset) }
+        XCTAssertTrue(core.openIncidents.isEmpty)
+        for offset in [300.0, 0.0] {
+            let next = await reading(isp: "Fibre", date: now - offset)
+            let distinct = MonitorObservation(targetID: target.id, name: target.name, address: target.address, kind: .tcp,
+                                              result: next, status: .up, consecutiveFailures: 0, failureThreshold: 3,
+                                              intervalSeconds: 60, timeoutSeconds: 10, change: nil, isUniFiSite: true)
+            _ = core.ingest(RuruAlertSignals.monitorLatency(distinct, at: now - offset), now: now - offset)
+            XCTAssertEqual(core.openIncidents.count, offset == 0 ? 1 : 0)
+        }
+    }
+
+    func testCachedGatewayFailureAndUncertainWANCount() async {
+        let fixture = SiteFixture()
+        let reader = UniFiReader { try await fixture.fetch($0) }
+        let other = UniFiSiteSelection(hostID: "other", siteID: "home")
+        var state = MonitorState()
+        for _ in 0..<4 {
+            let result = await reader.check(other, key: "fixture")
+            state.record(result, failureThreshold: 3)
+        }
+        XCTAssertEqual(state.consecutiveFailures, 1)
+        let uncertain = UniFiReader { request in
+            if request.url?.path == "/v1/sites" {
+                return Data(#"{"data":[{"siteId":"home","hostId":"one:1","statistics":{"counts":{"gatewayDevice":1,"offlineGatewayDevice":0}}}]}"#.utf8)
+            }
+            let metrics = SiteFixture.metrics(isp: "Fibre", up: 0)
+                .replacingOccurrences(of: #"{"data":["#, with: #"{"data":[{"siteId":"bad","periods":false},"#)
+            return Data(metrics.utf8)
+        }
+        let reading = await uncertain.check(site, key: "fixture")
+        XCTAssertTrue(reading.inconclusive)
+        XCTAssertEqual(reading.siteReading?.links.first?.state, .down, "One malformed site cannot hide its neighbor")
+        XCTAssertNil(reading.siteReading?.expectedLinks)
+    }
+
     func testNoInferenceFromProviderSubstringUnmappedOrConflictingData() async {
         let plain = UniFiSiteSelection(hostID: "one:1", siteID: "home")
         for result in [await reading(isp: "Mobile", selection: plain), await reading(isp: "Mobile Fibre"),
@@ -150,6 +222,10 @@ final class UniFiSiteTests: XCTestCase {
         let both = await reading(#""wan":{"ispName":"Fibre","uptime":100},"# + mobile)
         XCTAssertTrue(both.ok)
         XCTAssertEqual(both.uplink, .unidentified)
+        XCTAssertNil(both.latencyMilliseconds)
+        XCTAssertEqual(both.siteReading?.links.map(\.id), ["wan", "wan3"])
+        XCTAssertEqual(both.siteReading?.links.map(\.state), [.active, .active])
+        XCTAssertTrue(both.detail.contains("Route uncertain"))
         let backup = await reading(primaryDown + "," + mobile)
         XCTAssertTrue(backup.ok)
         XCTAssertEqual(backup.uplink, .likelyCellular)
@@ -158,12 +234,15 @@ final class UniFiSiteTests: XCTestCase {
     func testWebViewEscapesSiteDataAndDoesNotExposeConnectionSettings() async throws {
         let model = WitnessAppModel(preview: true)
         var target = MonitorTarget(name: "Auckland", kind: .tcp, purpose: .internet)
+        target.needsAttention = true
         target.uniFiSite = site
         try await model.saveMonitorTarget(target)
         var state = MonitorState()
         state.record(.init(ok: true, detail: "Mobile <network>", uplink: .likelyCellular), failureThreshold: 3)
         model.monitorStates[target.id] = state
         let html = model.monitorPage("Internet")
+        XCTAssertEqual(model.checkDisplay(target), .degraded)
+        XCTAssertFalse(html.contains("Review configuration on the Ruru Mac."))
         XCTAssertTrue(html.contains("Likely cellular"))
         XCTAssertTrue(html.contains("Mobile &lt;network&gt;"))
         XCTAssertFalse(html.contains("one:1"))

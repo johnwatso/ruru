@@ -17,6 +17,69 @@ final class RuruClientSafetyTests: XCTestCase {
         "{\"ownerNodeID\":\"home\",\"term\":\(term),\"expiresInSeconds\":\(seconds)}"
     }
 
+    func testReleaseRetiresConcurrentRenewalAndReacquireBeforeTheirReplies() async throws {
+        for sessionBound in [true, false] {
+            let started = expectation(description: "renewal and re-acquire both in flight")
+            started.expectedFulfillmentCount = 2
+            let owner = client { index, request in
+                if request.url?.lastPathComponent == "release" { return .response("{}") }
+                let delayed = (1...2).contains(index)
+                if delayed { started.fulfill() }
+                let term: Int64 = index < 3 ? 7 : 8
+                let body = Self.grant(term: term).dropLast() + ",\"leaseSessions\":\(sessionBound)}"
+                return .response(String(body), delay: delayed ? 0.4 : 0)
+            }
+            let first = try await owner.acquire()
+            let renew = Task { try await owner.renew(first) }
+            let confirm = Task { try await owner.acquire() }
+            await fulfillment(of: [started], timeout: 2)
+            try await owner.release(first)
+            let next = try await owner.acquire()
+            XCTAssertEqual(next.term, 8)
+            for result in [renew, confirm] {
+                do { _ = try await result.value; XCTFail("Reinstalled retired term") }
+                catch { XCTAssertEqual(error as? RuruError, .ownershipLost) }
+            }
+            try await owner.release(first)
+            let extended = try await owner.renew(next)
+            XCTAssertEqual(extended.term, 8)
+            let count = LeaseSafetyProtocol.paths.count
+            do { _ = try await owner.renew(first); XCTFail("Renewed released term") }
+            catch { XCTAssertEqual(error as? RuruError, .ownershipLost) }
+            XCTAssertEqual(LeaseSafetyProtocol.paths.count, count)
+        }
+    }
+
+    func testReplacementClientCanRenewLiveLeaseUntilItRetiresThatTerm() async throws {
+        let body = #"{"ownerNodeID":"home","term":7,"expiresInSeconds":30,"leaseSessions":true}"#
+        let original = client { _, _ in .response(body) }
+        let grant = try await original.acquire()
+        let replacement = client { _, request in
+            if request.url?.lastPathComponent == "application-ready" {
+                return .response(#"{"version":1,"accepted":true}"#)
+            }
+            return .response(body)
+        }
+        let live = try await replacement.renew(grant)
+        XCTAssertTrue(live.isSessionBound)
+        try await replacement.confirmApplicationReady(for: live)
+        try await replacement.release(live)
+        do { _ = try await replacement.acquire(); XCTFail("Accepted obsolete reply") }
+        catch { XCTAssertEqual(error as? RuruError, .ownershipLost) }
+    }
+
+    func testLostReleaseResponseStillRetiresTheTerm() async throws {
+        let client = client { _, request in
+            request.url?.lastPathComponent == "release" ? .lost : .response(Self.grant())
+        }
+        let lease = try await client.acquire()
+        do { try await client.release(lease); XCTFail("Expected transport failure") }
+        catch RuruError.transport { }
+        do { _ = try await client.renew(lease); XCTFail("Reused a retired term") }
+        catch { XCTAssertEqual(error as? RuruError, .ownershipLost) }
+        XCTAssertEqual(LeaseSafetyProtocol.paths.count, 2)
+    }
+
     func testStalledRenewalStopsAtLocalDeadline() async throws {
         let owner = expectation(description: "owner")
         let stopped = expectation(description: "stopped before the transport timeout")
@@ -133,7 +196,7 @@ private actor SafetyOwnershipLog {
 private final class LeaseSafetyProtocol: URLProtocol, @unchecked Sendable {
     enum Reply: Sendable {
         case response(String, delay: Double = 0)
-        case stalled
+        case stalled, lost
     }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handler: (@Sendable (Int, URLRequest) -> Reply)?
@@ -152,6 +215,10 @@ private final class LeaseSafetyProtocol: URLProtocol, @unchecked Sendable {
             let index = Self.recordedPaths.count
             Self.recordedPaths.append(request.url!.path)
             return Self.handler!(index, request)
+        }
+        if case .lost = reply {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
         }
         guard case .response(let body, let delay) = reply else { return }
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in

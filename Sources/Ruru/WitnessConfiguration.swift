@@ -32,6 +32,11 @@ struct GuardedService: Codable, Equatable, Identifiable {
     /// Accept the service's shared bearer token. Paired servers use their own
     /// node tokens and do not need it.
     var allowsSharedToken = true
+    /// Monitoring intent only. An unset target preserves standalone deployments.
+    static let standbyRange = 0...(WitnessServiceCredential.maxNodeTokens - 1)
+    var minimumReadyStandbys = 0
+    static let checkpointAgeRange = 0...86_400
+    var maximumCheckpointAgeSeconds = 0
 
     init(id: String = UUID().uuidString.lowercased(), name: String, clusterID: String, kind: Kind = .custom,
          nodeDisplayNames: [String: String] = [:], leaseSeconds: Int = GuardedService.defaultLeaseSeconds) {
@@ -49,6 +54,8 @@ struct GuardedService: Codable, Equatable, Identifiable {
         dismissedNodeIDs = try values.decodeIfPresent([String].self, forKey: .dismissedNodeIDs) ?? []
         leaseSeconds = try values.decodeIfPresent(Int.self, forKey: .leaseSeconds) ?? Self.defaultLeaseSeconds
         requireLeaseSessions = try values.decodeIfPresent(Bool.self, forKey: .requireLeaseSessions) ?? false
+        maximumCheckpointAgeSeconds = try values.decodeIfPresent(Int.self, forKey: .maximumCheckpointAgeSeconds) ?? 0
+        minimumReadyStandbys = try values.decodeIfPresent(Int.self, forKey: .minimumReadyStandbys) ?? 0
         allowsSharedToken = try values.decodeIfPresent(Bool.self, forKey: .allowsSharedToken) ?? true
     }
 
@@ -61,7 +68,8 @@ struct GuardedService: Codable, Equatable, Identifiable {
         !clusterID.isEmpty && clusterID == clusterID.trimmingCharacters(in: .whitespacesAndNewlines) &&
         clusterID.utf8.count <= 128 && clusterID.rangeOfCharacter(from: .controlCharacters) == nil &&
         UUID(uuidString: id) != nil && Self.leaseSecondsRange.contains(leaseSeconds) &&
-        WitnessConfiguration.validNames(nodeDisplayNames) &&
+        Self.checkpointAgeRange.contains(maximumCheckpointAgeSeconds) &&
+        Self.standbyRange.contains(minimumReadyStandbys) && WitnessConfiguration.validNames(nodeDisplayNames) &&
         dismissedNodeIDs.count <= 256 && dismissedNodeIDs.allSatisfy { !$0.isEmpty && $0.utf8.count <= 128 }
     }
 }

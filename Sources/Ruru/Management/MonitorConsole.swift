@@ -10,9 +10,8 @@ enum CheckDisplay: String, CaseIterable {
 
     init(_ target: MonitorTarget, _ state: MonitorState?, slow: Bool = false) {
         guard target.enabled else { self = .paused; return }
-        guard !target.needsAttention else { self = .unknown; return }
         guard let state, let last = state.last else { self = .pending; return }
-        let age = -last.time.timeIntervalSinceNow
+        let age = -(state.lastPollAt ?? last.time).timeIntervalSinceNow
         if age < -5 || age > Double(2 * target.intervalSeconds + target.timeoutSeconds) { self = .stale }
         else if last.inconclusive { self = .unknown }
         else if state.status == .down { self = .down }
@@ -51,7 +50,6 @@ extension WitnessAppModel {
         case .pending: return "Waiting for the first observation."
         case .stale: return "No current result within the expected check window."
         case .unknown:
-            if t.needsAttention { return "Review configuration on the Ruru Mac." }
             if state?.last?.inconclusive == true { return "Inconclusive check. No change confirmed." }
             return "Current application status unavailable."
         case .down: return "Failure threshold reached · \(state?.consecutiveFailures ?? 0) consecutive failures."
@@ -160,6 +158,9 @@ extension WitnessAppModel {
             sample.uplink == .likelyCellular ? "Passed · Likely cellular" : "Passed"
         let kind = target.uniFiSite != nil ? "UniFi" : target.purpose == .heartbeat ? "Heartbeat" : target.kind.rawValue.uppercased()
         var parts = [sample.time.formatted(date: .abbreviated, time: .standard), kind, result]
+        if let reading = sample.siteReading {
+            parts.append(reading.summary)
+        }
         if let latency = sample.latencyMilliseconds { parts.append("\(latency) ms") }
         // Only expose fixed probe diagnostics, never remote payloads, URLs or credentials.
         let safe = ["Connection refused", "Timed out", "Host unreachable", "Connection failed",
@@ -284,7 +285,7 @@ extension WitnessAppModel {
             <div class=row><h3>\(t.name.escaped)</h3>\(UI.badge(status.rawValue,status.tone))</div>
             <p>\(address.escaped) · \(location.escaped)</p><small>\(source.escaped) · every \(t.intervalSeconds)s</small>
             \(windowNotice(t.id))\(chart)\(latencyTrend(samples))<p>\(note.escaped)</p>
-            <small>Last check · \(last?.time.formatted() ?? "Pending") · \(latency)</small>
+            <small>Last check · \(state?.lastPollAt?.formatted() ?? "Pending") · \(latency)</small>
             <small>Last success · \(success)</small>
             \(history.isEmpty ? "" : "<details data-results><summary>Recent results</summary>\(history)</details>")
             <div class=actions>\(actions)</div>\(maintenanceForm(t, rev))\(UI.details("Manage check",settings))</article>
@@ -374,7 +375,7 @@ extension WitnessAppModel {
                 port: inbound || kind == .http ? 0 : Int(c["port"]) ?? 0,
                 url: inbound || kind != .http ? "" : c["url"], dnsQueryName: kind == .dns ? c["dns"] : "example.com",
                 intervalSeconds: interval, timeoutSeconds: timeout, failureThreshold: threshold,
-                enabled: current?.enabled ?? true,
+                enabled: current?.enabled ?? true, needsAttention: current?.needsAttention ?? false,
                 requiresNumericHost: !inbound, location: c["location"], purpose: purpose)
             let port = kind == .http ? (URL(string: t.url)?.port ?? (t.url.hasPrefix("https:") ? 443 : 80)) : t.port
             guard Self.safeMonitor(t),

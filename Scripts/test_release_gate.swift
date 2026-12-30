@@ -1,0 +1,67 @@
+#!/usr/bin/env swift
+import Foundation
+
+// Synthetic parser fixtures only. Never produce a usable receipt for a real SHA.
+let fm = FileManager.default
+let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+let logs = directory.appendingPathComponent("logs")
+try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+defer { try? fm.removeItem(at: directory) }
+let binary = directory.appendingPathComponent("gate")
+let candidate = "fixture 0 0\n"
+let progress = ["ChaosScenarioTests 24", "ChaosStorageTests 3", "ChaosLoadTests 10",
+                "ChaosRandomizedTests 3", "AuthorityCampaign 2"].map {
+    let parts = $0.split(separator: " ")
+    return "END \(parts[0]) 12:00:00 exit=0 passed=\(parts[1]) failed=0"
+}.joined(separator: "\n")
+let tests = [("WitnessKitTests", 444), ("RuruClientTests", 25)].map { suite, count in
+    (0..<count).map { "Test Case '-[\(suite).Example test\($0)]' passed (0.010 seconds).\n" }.joined()
+        + "Test Suite '\(suite).xctest' passed\n"
+}.joined() + "** TEST SUCCEEDED **\n"
+func put(_ name: String, _ contents: String) throws {
+    try Data(contents.utf8).write(to: directory.appendingPathComponent(name))
+}
+func run(_ path: String, _ arguments: [String]) throws -> Int32 {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = arguments
+    try p.run()
+    p.waitUntilExit()
+    return p.terminationStatus
+}
+func check(_ allowed: Bool = false, build: String = "0") throws {
+    let result = try run(binary.path, [directory.path, "fixture", "0", build])
+    guard result == (allowed ? 0 : 1) else { fatalError("Unexpected gate result \(result)") }
+}
+let code = try run("/usr/bin/xcrun", ["swiftc", "Scripts/release_gate.swift", "-o", binary.path])
+guard code == 0 else { fatalError("Cannot compile gate") }
+let archive = try String(contentsOfFile: "Documentation/Audit/2026-12/chaos-0.4.1/all-summaries.jsonl", encoding: .utf8)
+try put("candidate", candidate)
+try put("logs/progress.log", progress)
+try put("tests.log", tests)
+try put("logs/all-summaries.jsonl", archive)
+try put("complete", candidate)
+try check() // historical 26a must always block
+let hypothetical = try archive.split(separator: "\n").map { line -> String in
+    var event = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+    if (event["scenario"] as? String)?.hasPrefix("26a-") == true {
+        for key in ["fencedAcceptedAfterDeadline", "effectsAfterDeadline", "fencedRejected"] { event[key] = 0 }
+        event["safetyHolds"] = true
+    }
+    return String(decoding: try JSONSerialization.data(withJSONObject: event), as: UTF8.self)
+}.joined(separator: "\n")
+try put("logs/all-summaries.jsonl", hypothetical)
+try check(true)
+try check(build: "1")
+try put("complete", "")
+try check()
+try put("complete", candidate)
+try put("tests.log", "** TEST SUCCEEDED **\n")
+try check()
+try put("tests.log", tests)
+try put("logs/progress.log", progress.replacingOccurrences(of: "passed=24", with: "passed=23"))
+try check()
+try put("logs/progress.log", progress)
+try put("logs/all-summaries.jsonl", hypothetical.split(separator: "\n").dropLast().joined(separator: "\n"))
+try check()
+print("Release gate fixtures passed.")

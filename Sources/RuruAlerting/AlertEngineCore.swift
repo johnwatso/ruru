@@ -37,6 +37,7 @@ public struct AlertEngineCore: Sendable {
         var lastOpenNoticeAt: Date?
         var lastEventNoticeAt: Date?
         var validThrough: Date?
+        var maxGap: TimeInterval?
     }
 
     // Suppress only notifications. Monitoring, conditions, evidence and incidents continue.
@@ -56,6 +57,16 @@ public struct AlertEngineCore: Sendable {
 
     public var openIncidents: [AlertIncident] {
         incidents.values.filter(\.isOpen).sorted { ($0.openedAt, $0.id) > ($1.openedAt, $1.id) }
+    }
+
+    /// A response from an older opening must never authorize recovery of a later one.
+    mutating func acceptOpening(_ openingID: UUID, incidentID: String, at destination: AlertDestination) -> AlertIncident? {
+        guard var incident = incidents[incidentID], incident.openingID == openingID else { return nil }
+        var accepted = incident.acceptedDestinations ?? []
+        guard accepted.insert(destination).inserted else { return nil }
+        incident.acceptedDestinations = accepted
+        incidents[incidentID] = incident
+        return incident
     }
 
     public mutating func acknowledge(_ id: String, now: Date) -> [Effect] {
@@ -192,10 +203,11 @@ public struct AlertEngineCore: Sendable {
             defer { tracks[key] = track }
             let severity = incident.severity
             let quiet = muted(incident.subject, now) || isQuiet(rule, severity, now)
+            let fresh = now <= (track.validThrough ?? .distantPast)
 
             if incident.isOpen {
                 if incident.flapping {
-                    if now.timeIntervalSince(incident.stateChangedAt) >= policy.stableAfter, incident.verification == .verified {
+                    if now.timeIntervalSince(incident.stateChangedAt) >= policy.stableAfter, incident.verification == .verified, fresh {
                         // Held one state long enough: resume normal notifications.
                         incident.flapping = false; incident.flapCount = 0
                         incident.needsOpenNotice = true
@@ -203,20 +215,18 @@ public struct AlertEngineCore: Sendable {
                 } else if incident.flapCount > 0, now.timeIntervalSince(incident.stateChangedAt) >= policy.reopenWindow {
                     incident.flapCount = 0
                 }
-                guard incident.verification == .verified, incident.acknowledgedAt == nil else {
+                guard incident.verification == .verified, incident.acknowledgedAt == nil, fresh else {
                     if incident != original { incidents[incident.id] = incident; effects.append(.incident(incident)) }
                     continue
                 }
-                if incident.needsOpenNotice, !incident.flapping, !quiet,
-                   incident.heldForMaintenance != true || now <= (track.validThrough ?? .distantPast),
-                   cooldownElapsed(rule, track.lastOpenNoticeAt, now) {
+                if incident.needsOpenNotice, !incident.flapping,
+                   openingSuppression(rule, incident, track, now) == nil {
                     effects += notify(.opened, rule, descriptor, &incident, severity: severity, now: now,
                                       title: incident.title, body: incident.detail + " It is still unresolved.", track: &track)
                     incident.needsOpenNotice = false
                     incident.heldForMaintenance = nil
                 } else if incident.noticeOutstanding, !incident.flapping, !quiet, incident.escalatedAt == nil,
                           let delay = rule.escalateSeconds, let last = incident.lastNotifiedAt,
-                          let validThrough = track.validThrough, now <= validThrough,
                           now.timeIntervalSince(incident.stateChangedAt) >= Double(delay),
                           now.timeIntervalSince(last) >= 60,
                           cooldownElapsed(rule, track.lastOpenNoticeAt, now) {
@@ -236,7 +246,7 @@ public struct AlertEngineCore: Sendable {
                 if incident.flapping, let resolved = incident.resolvedAt,
                    now.timeIntervalSince(resolved) >= policy.stableAfter {
                     incident.flapping = false; incident.flapCount = 0
-                    if incident.noticeOutstanding, rule.notifyOnRecovery, !quiet {
+                    if incident.noticeOutstanding, rule.notifyOnRecovery, !quiet, fresh {
                         effects += notify(.stable, rule, descriptor, &incident, severity: .info, now: now,
                                           title: "\(incident.subject.name) has been stable", body: "It stopped changing state and has recovered.", track: &track)
                     }
@@ -321,6 +331,7 @@ public struct AlertEngineCore: Sendable {
             return []   // already resolved to active or clear above
 
         case .clear:
+            track.validThrough = min(now, signal.observedAt).addingTimeInterval(track.maxGap ?? 0)
             if track.run != nil {
                 track.run = nil
                 effects.append(.clearEvidence(ruleID: rule.id, subjectKey: signal.subject.key))
@@ -330,14 +341,21 @@ public struct AlertEngineCore: Sendable {
             }
 
         case .active(let evidence):
-            track.validThrough = min(now, signal.observedAt).addingTimeInterval(evidence.maxGap)
+            track.maxGap = evidence.maxGap
+            let observed = min(now, signal.observedAt)
+            track.validThrough = observed.addingTimeInterval(evidence.maxGap)
             var run: Run
-            if var current = track.run, now >= current.lastFreshAt, now.timeIntervalSince(current.lastFreshAt) <= evidence.maxGap {
-                current.count += 1; current.lastFreshAt = now; run = current
+            // Pending evidence survives process restarts. Count a provider period
+            // only once even if a newly started monitor reads it again.
+            let provider = signal.subject.source == .monitoring && signal.basis == .applicationReported
+            let sampleTime = provider ? observed : now
+            if provider, let current = track.run, sampleTime <= current.lastFreshAt { return effects }
+            if var current = track.run, sampleTime >= current.lastFreshAt, sampleTime.timeIntervalSince(current.lastFreshAt) <= evidence.maxGap {
+                current.count += 1; current.lastFreshAt = sampleTime; run = current
             } else {
                 // A gap longer than the producer trusts (sleep, restart, outage of the
                 // producer itself) means earlier evidence is stale: start a new run.
-                run = Run(since: evidence.since ?? now, count: 1, lastFreshAt: now, persistedAt: nil)
+                run = Run(since: evidence.since ?? now, count: 1, lastFreshAt: sampleTime, persistedAt: nil)
             }
             if let hint = evidence.since, hint < run.since { run.since = hint }
 
@@ -416,11 +434,12 @@ public struct AlertEngineCore: Sendable {
 
         incident.escalatedAt = nil
         incident.heldForMaintenance = nil
-        if muted(incident.subject, now) {
-            incident.heldForMaintenance = true
-            incident.needsOpenNotice = true
+        if let reason = openingSuppression(rule, incident, track, now) {
+            if incident.flapCount >= policy.flapThreshold { incident.flapping = true }
+            incident.heldForMaintenance = muted(incident.subject, now) ? true : nil
+            incident.needsOpenNotice = !incident.flapping
             effects.append(.history(makeEntry(.opened, rule, signal.subject, incident: incident, title: signal.title,
-                                              detail: signal.detail, severity: severity, now: now, suppressed: "planned maintenance"), nil))
+                                              detail: signal.detail, severity: severity, now: now, suppressed: reason), nil))
         } else if incident.flapCount >= policy.flapThreshold {
             if !incident.flapping {
                 incident.flapping = true
@@ -433,14 +452,6 @@ public struct AlertEngineCore: Sendable {
                                                   detail: signal.detail, severity: severity, now: now, suppressed: "flapping"), nil))
             }
             incident.needsOpenNotice = false
-        } else if !cooldownElapsed(rule, track.lastOpenNoticeAt, now) {
-            incident.needsOpenNotice = true
-            effects.append(.history(makeEntry(.opened, rule, signal.subject, incident: incident, title: signal.title,
-                                              detail: signal.detail, severity: severity, now: now, suppressed: "cooldown"), nil))
-        } else if isQuiet(rule, severity, now) {
-            incident.needsOpenNotice = true
-            effects.append(.history(makeEntry(.opened, rule, signal.subject, incident: incident, title: signal.title,
-                                              detail: signal.detail, severity: severity, now: now, suppressed: "quiet hours"), nil))
         } else {
             effects += notify(.opened, rule, descriptor, &incident, severity: severity, now: now,
                               title: signal.title, body: signal.detail, track: &track)
@@ -481,8 +492,9 @@ public struct AlertEngineCore: Sendable {
             effects.append(record("quiet hours", notification: nil))
             incident.noticeOutstanding = false
         } else {
-            let note = makeNotification(.recovered, rule, incident.subject, title: signal.title, body: signal.detail,
+            var note = makeNotification(.recovered, rule, incident.subject, title: signal.title, body: signal.detail,
                                         severity: .info, basis: signal.basis)
+            note.openingID = incident.openingID
             effects.append(record(nil, notification: note))
             incident.noticeOutstanding = false
             incident.lastNotifiedAt = now; incident.notificationCount += 1
@@ -502,7 +514,7 @@ public struct AlertEngineCore: Sendable {
         tracks[key]?.incidentID = nil
         let entry = AlertHistoryEntry(
             id: 0, time: now, ruleID: incident.ruleID, ruleName: incident.ruleName, incidentID: incident.id,
-            trigger: incident.trigger, subjectName: incident.subject.name, kind: .archived, title: incident.title,
+            trigger: incident.trigger, subjectName: incident.subject.name, guardedServiceID: incident.subject.guardedServiceID, kind: .archived, title: incident.title,
             detail: reason.title + ". Ruru did not observe a recovery.", severity: .info,
             showInActivity: rules[incident.ruleID]?.recordActivity ?? false, suppressedReason: nil, deliveries: [])
         return [.incident(closed), .history(entry, nil), .clearEvidence(ruleID: incident.ruleID, subjectKey: incident.subject.key)]
@@ -520,6 +532,14 @@ public struct AlertEngineCore: Sendable {
         return now.timeIntervalSince(last) >= TimeInterval(rule.cooldownSeconds)
     }
 
+    private func openingSuppression(_ rule: AlertRule, _ incident: AlertIncident, _ track: Track, _ now: Date) -> String? {
+        if muted(incident.subject, now) { return "planned maintenance" }
+        if isQuiet(rule, incident.severity, now) { return "quiet hours" }
+        if !cooldownElapsed(rule, track.lastOpenNoticeAt, now) { return "cooldown" }
+        if now > (track.validThrough ?? .distantPast) { return "awaiting current evidence" }
+        return nil
+    }
+
     private func isQuiet(_ rule: AlertRule, _ severity: AlertSeverity, _ now: Date) -> Bool {
         guard let quiet = rule.quietHours else { return false }
         if quiet.allowCritical, severity == .critical { return false }
@@ -531,19 +551,25 @@ public struct AlertEngineCore: Sendable {
                                  title: String, body: String, track: inout Track) -> [Effect] {
         incident.lastNotifiedAt = now
         incident.notificationCount += 1
-        if kind == .opened || kind == .flapping { incident.noticeOutstanding = true }
-        if kind == .opened { track.lastOpenNoticeAt = now }
+        if kind == .opened || kind == .flapping {
+            incident.noticeOutstanding = true
+            incident.openingID = UUID()
+            incident.acceptedDestinations = []
+            track.lastOpenNoticeAt = now
+        }
         let entry = makeEntry(kind, rule, incident.subject, incident: incident, title: title, detail: body,
                               severity: severity, now: now)
-        return [.history(entry, makeNotification(kind, rule, incident.subject, title: title, body: body,
-                                                 severity: severity, basis: incident.basis))]
+        var note = makeNotification(kind, rule, incident.subject, title: title, body: body,
+                                    severity: severity, basis: incident.basis)
+        note.openingID = incident.openingID
+        return [.history(entry, note)]
     }
 
     private func makeEntry(_ kind: AlertHistoryEntry.Kind, _ rule: AlertRule, _ subject: SubjectRef,
                            incident: AlertIncident?, title: String, detail: String, severity: AlertSeverity,
                            now: Date, suppressed: String? = nil) -> AlertHistoryEntry {
         AlertHistoryEntry(id: 0, time: now, ruleID: rule.id, ruleName: rule.name, incidentID: incident?.id,
-                          trigger: rule.trigger, subjectName: subject.name, kind: kind, title: title, detail: detail,
+                          trigger: rule.trigger, subjectName: subject.name, guardedServiceID: subject.guardedServiceID, kind: kind, title: title, detail: detail,
                           severity: severity, showInActivity: rule.recordActivity, suppressedReason: suppressed, deliveries: [])
     }
 

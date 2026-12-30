@@ -147,7 +147,10 @@ public actor WitnessInternetAccess {
 
     public func stop() async { await manager.stopForAppTermination() }
 
-    /// The Cloudflare connector's recent output (secrets redacted).
+    /// A failed stop must remain visible while the operator verifies ownership.
+    public func stopAndReport() async -> WitnessInternetStatus { await manager.stopForAppTermination() }
+
+    /// The connector's recent supervisor activity. Excludes all raw helper output.
     public func diagnostics() async -> [String] { await manager.recentOutput() }
 
     /// Checks the local listener and the public tunnel route without changing
