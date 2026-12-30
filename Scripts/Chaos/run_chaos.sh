@@ -74,7 +74,9 @@ cleanup_helpers() {
   done < <(ps -axo pid=,comm=)
   true
 }
-trap cleanup_helpers EXIT INT TERM
+trap cleanup_helpers EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "Building RuruChaos…"
 if ! xcodebuild -project Ruru.xcodeproj -scheme RuruChaos -derivedDataPath "$DD" -onlyUsePackageVersionsFromResolvedFile build-for-testing \

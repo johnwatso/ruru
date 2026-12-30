@@ -42,6 +42,7 @@ jobs:
       - name: Check qualification gate and observer
         run: |
           swift Scripts/test_release_gate.swift
+          Scripts/test_qualification.sh
           swiftc -swift-version 6 -typecheck Scripts/watch_service.swift
 
       - name: Build universal Release
