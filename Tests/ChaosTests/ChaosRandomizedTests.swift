@@ -103,10 +103,41 @@ final class ChaosRandomizedTests: ChaosBase {
         await env.sleep(3)
         env.extra["actions"] = actions
         let a = env.finish()
+        XCTAssertFalse(a.effects.isEmpty, "Local fencing must still allow valid work")
         assertSafe(a, fencedToo: !suspend, unfencedToo: !suspend)
         print("26 \(name) actions=\(actions) transitions=\(a.transitions) stale=\(a.fencedRejected) concurrent=\(a.unfencedConcurrentPairs) noOwner=\(a.summary()["noOwnerTimeS"]!)")
         let data = try JSONSerialization.data(withJSONObject: env.extra, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: env.logDir.appendingPathComponent("extra.json"))
+    }
+
+    /// Hold the only worker immediately before its second commit. No successor
+    /// can rescue a term-only receiver by delivering a higher term first.
+    func test26dLocalCommitRefusesExpiredWorkBeforeAnySuccessor() async throws {
+        let env = try env("26d-local-commit-after-pause", seed: 304)
+        let worker = try env.startParticipant("A", pauseBeforeCommit: true)
+        let journal = env.logDir.appendingPathComponent("p-\(worker).jsonl")
+        let limit = ContinuousClock.now + .seconds(12)
+        while ContinuousClock.now < limit {
+            if ChaosEnv.readJSONL(journal).contains(where: { $0["ev"] as? String == "pause_before_commit" }) { break }
+            await env.sleep(0.05)
+        }
+        await env.sleep(11)
+        env.signal(worker, SIGCONT)
+        await env.sleep(2)
+        let a = env.finish()
+        assertSafe(a)
+        XCTAssertGreaterThan(a.localCommitRefusals, 0)
+        XCTAssertGreaterThan(a.effects.count, 0)
+        XCTAssertEqual(a.effectsAfterDeadline, 0)
+        let events = try XCTUnwrap(a.participantEvents[worker])
+        let paused = try XCTUnwrap(events.first { $0["ev"] as? String == "pause_before_commit" })
+        let begin = try XCTUnwrap(paused["begin"] as? NSNumber)
+        let rejected = try XCTUnwrap(events.first { ($0["ev"] as? String) == "commit_refused" && ($0["begin"] as? NSNumber) == begin })
+        let deadline = try XCTUnwrap(rejected["deadline"] as? NSNumber)
+        let time = try XCTUnwrap(rejected["t"] as? NSNumber)
+        XCTAssertLessThan(begin.int64Value, deadline.int64Value)
+        XCTAssertGreaterThanOrEqual(time.int64Value, deadline.int64Value)
+        XCTAssertFalse(a.effects.contains { $0.begin == begin.int64Value })
     }
 
     func test26aRandomized10sWithSuspendAndAuthorityFaults() async throws {

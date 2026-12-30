@@ -27,6 +27,30 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 }
 
 final class RuruClientTests: XCTestCase {
+    func testLocalCommitRequiresLiveOriginalAndCurrentSession() async throws {
+        func lease(_ seconds: Int = 5, term: Int64 = 7, owner: String = "A", id: String? = "fixture") -> RuruLease {
+            .init(term: term, ownerNodeID: owner, deadline: .now + .seconds(seconds), duration: .seconds(10),
+                  leaseID: id, isSessionBound: id != nil)
+        }
+        var commits = 0
+        let held = lease()
+        XCTAssertTrue(held.commitIfCurrent(lease(10)) { commits += 1 })
+        for invalid in [nil, lease(0), lease(-1), lease(term: 8), lease(owner: "B"), lease(id: nil),
+                        lease(id: ""), lease(id: "new")] as [RuruLease?] {
+            XCTAssertFalse(held.commitIfCurrent(invalid) { commits += 1 })
+        }
+        let expired = lease(-1)
+        XCTAssertFalse(expired.commitIfCurrent(held) { commits += 1 })
+        XCTAssertFalse(lease(id: nil).commitIfCurrent(lease(id: nil)) { commits += 1 })
+        XCTAssertEqual(commits, 1)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return held.commitIfCurrent(held) { XCTFail("Cancelled work committed") }
+        }
+        let allowed = await task.value
+        XCTAssertFalse(allowed)
+    }
+
     private func client(node: String = "home") -> RuruLeaseClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]

@@ -10,11 +10,11 @@ defer { try? fm.removeItem(at: directory) }
 let binary = directory.appendingPathComponent("gate")
 let candidate = "fixture 0 0\n"
 let progress = ["ChaosScenarioTests 24", "ChaosStorageTests 3", "ChaosLoadTests 10",
-                "ChaosRandomizedTests 3", "AuthorityCampaign 2"].map {
+                "ChaosRandomizedTests 4", "AuthorityCampaign 2"].map {
     let parts = $0.split(separator: " ")
     return "END \(parts[0]) 12:00:00 exit=0 passed=\(parts[1]) failed=0"
 }.joined(separator: "\n")
-let tests = [("WitnessKitTests", 444), ("RuruClientTests", 25)].map { suite, count in
+let tests = [("WitnessKitTests", 444), ("RuruClientTests", 26)].map { suite, count in
     (0..<count).map { "Test Case '-[\(suite).Example test\($0)]' passed (0.010 seconds).\n" }.joined()
         + "Test Suite '\(suite).xctest' passed\n"
 }.joined() + "** TEST SUCCEEDED **\n"
@@ -39,7 +39,8 @@ let archive = try String(contentsOfFile: "Documentation/Audit/2026-12/chaos-0.4.
 try put("candidate", candidate)
 try put("logs/progress.log", progress)
 try put("tests.log", tests)
-try put("logs/all-summaries.jsonl", archive)
+let refusal = #"{"scenario":"26d-local-commit-after-pause","overlaps":0,"termViolations":0,"authorityDefiniteOverlaps":0,"authorityPossibleOverlaps":0,"authorityTermReuse":0,"fencedAcceptedAfterDeadline":0,"fencedSameTermOtherInstance":0,"effectsAfterDeadline":0,"fencedRejected":0,"grantsSeen":2,"authorityMatchedGrants":2,"effects":2,"localCommitRefusals":1}"#
+try put("logs/all-summaries.jsonl", archive + "\n" + refusal)
 try put("complete", candidate)
 try check() // historical 26a must always block
 let hypothetical = try archive.split(separator: "\n").map { line -> String in
@@ -49,7 +50,9 @@ let hypothetical = try archive.split(separator: "\n").map { line -> String in
         event["safetyHolds"] = true
     }
     return String(decoding: try JSONSerialization.data(withJSONObject: event), as: UTF8.self)
-}.joined(separator: "\n")
+}.joined(separator: "\n") + "\n" + refusal
+try put("logs/all-summaries.jsonl", hypothetical.replacingOccurrences(of: #""localCommitRefusals":1}"#, with: #""localCommitRefusals":0}"#))
+try check()
 try put("logs/all-summaries.jsonl", hypothetical)
 try check(true)
 try check(build: "1")

@@ -528,9 +528,9 @@ final class ChaosScenarioTests: ChaosBase {
     /// an unfenced one (Discord-like) accepts a duplicate/out-of-order effect.
     func test16SuspendedOwnerGCPause() async throws {
         let env = try env("16-sigstop-owner", seed: 16)
-        try env.startParticipant("A", effectMs: 400, periodMs: 20)
+        try env.startParticipant("A", effectMs: 400, periodMs: 20, externalEffect: true)
         _ = await env.waitForOwner(timeout: 10)
-        try env.startParticipant("B", effectMs: 400, periodMs: 20)
+        try env.startParticipant("B", effectMs: 400, periodMs: 20, externalEffect: true)
         var resumedLateness: [Double] = []
         for _ in 0..<3 {
             guard let (owner, _) = await env.waitForOwner(timeout: 30) else { break }

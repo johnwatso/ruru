@@ -20,6 +20,11 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
+## 2026-12-31 — Receiver commit boundary
+
+- Qualification rejected a second delayed acceptance in 26a. Check the captured session, installed lease and both deadlines before committing local work. Preserve refused attempts and exercise a forced pause without a successor in 26d. Keep the term-only external receiver and archived failure as negative controls. Remote delivery still needs receiver enforcement or reconciliation.
+- Require all 85 summaries, including local refusal evidence, for a new qualification. A passed test of a local receiver cannot verify Discord delivery.
+
 ## 2026-12-31 — Production review fixes under validation
 
 - Retire released terms before network suspension. Guard late acquire and renewal responses. Keep application confirmation bound to the active session. The shared protocol and restart quarantine remain unchanged.

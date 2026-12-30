@@ -83,6 +83,16 @@ local changes. A receiver that checks only the highest term can accept late
 work until it observes a newer term. A sender cannot recall work that an
 external provider has already accepted.
 
+For a short synchronous mutation, use `captured.commitIfCurrent(current) { ... }`
+under the same actor or lock that installs and retires the current grant.
+Always read the latest installed lease at the commit boundary. A missing,
+expired, unbound, cancelled or superseded grant returns false. Even a valid
+renewal cannot extend the budget of the captured operation. The helper has
+no network or persistence side effects. It cannot undo a dispatched write
+or prevent suspension inside the closure. Keep the mutation synchronous and
+use a conditional write at the actual resource if it can enforce expiry.
+This additive Swift API requires no wire change.
+
 ```swift
 import RuruClient
 

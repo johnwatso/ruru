@@ -16,12 +16,17 @@ let effects = JSONLWriter(path: args["effects"]!)
 let retryMs = Int(args["retry-ms"] ?? "5000")!
 let effectMs = Int(args["effect-ms"] ?? "5")!
 let periodMs = Int(args["period-ms"] ?? "50")!
+let external = args["external-effect"] == "yes"
+let pauseBeforeCommit = args["pause-before-commit"] == "yes"
 
 final class LeaseBox: @unchecked Sendable {
     private let lock = NSLock()
     private var lease: RuruLease?
     func set(_ value: RuruLease?) { lock.lock(); lease = value; lock.unlock() }
     func get() -> RuruLease? { lock.lock(); defer { lock.unlock() }; return lease }
+    func commit(_ captured: RuruLease, _ operation: () -> Void) -> Bool {
+        lock.withLock { captured.commitIfCurrent(lease, operation) }
+    }
 }
 
 let box = LeaseBox()
@@ -68,18 +73,36 @@ let maintainTask = Task {
     log.write(["ev": "maintain_exit", "inst": instance, "node": nodeID])
 }
 
-// Reserve the known operation time plus one scheduling interval. Once sent,
-// always record the outcome, including late arrivals after a process pause.
+// Prepare off the lease lock, then commit the local state under the lock.
+// The external control has already dispatched and cannot retract a late write.
+// Record every completed effect and every refusal, including after SIGCONT.
 let worker = Thread {
     var sequence = 0
+    var paused = false
     var reportedTerm: Int64?
     let required = Duration.milliseconds(effectMs) + .milliseconds(periodMs)
     while true {
         if let lease = box.get(), ContinuousClock.now + required < lease.deadline {
             let begin = ChaosTime.nowNs()
             if effectMs > 0 { usleep(useconds_t(effectMs * 1000)) }
-            let land = ChaosTime.nowNs()
-            sequence += 1
+            if pauseBeforeCommit, !paused, sequence == 1 {
+                paused = true
+                log.write(["ev": "pause_before_commit", "inst": instance, "begin": begin, "term": lease.term])
+                raise(SIGSTOP)
+            }
+            var land: Int64?
+            let apply = {
+                sequence += 1
+                land = ChaosTime.nowNs()
+            }
+            if external { apply() }
+            else { _ = box.commit(lease, apply) }
+            guard let land else {
+                log.write(["ev": "commit_refused", "inst": instance, "node": nodeID, "begin": begin,
+                           "term": lease.term, "deadline": ChaosTime.ns(lease.deadline)])
+                usleep(useconds_t(periodMs * 1000))
+                continue
+            }
             effects.write(["t": land, "begin": begin, "land": land, "inst": instance, "node": nodeID,
                            "term": lease.term, "deadline": ChaosTime.ns(lease.deadline), "seq": sequence])
             // Only the worker can attest to a completed test effect. No HTTP

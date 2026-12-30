@@ -69,6 +69,20 @@ public struct RuruLease: Sendable, Equatable {
     public let isSessionBound: Bool
 
     public var isValid: Bool { ContinuousClock.now < deadline }
+
+    /// Admit a short, synchronous local commit after queued work. Call under
+    /// the same isolation as the current lease and supply its latest value.
+    /// Neither a renewal nor a different session may revive an old operation.
+    /// This is a final local check, not a guarantee about a remote delivery.
+    @discardableResult
+    public func commitIfCurrent(_ current: RuruLease?, _ commit: () throws -> Void) rethrows -> Bool {
+        guard !Task.isCancelled, let current, isSessionBound, current.isSessionBound,
+              let leaseID, !leaseID.isEmpty, current.leaseID == leaseID,
+              current.ownerNodeID == ownerNodeID, current.term == term,
+              ContinuousClock.now < min(deadline, current.deadline) else { return false }
+        try commit()
+        return true
+    }
 }
 
 extension RuruLease: CustomStringConvertible, CustomDebugStringConvertible {

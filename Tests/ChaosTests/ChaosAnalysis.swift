@@ -61,6 +61,11 @@ final class ChaosAnalysis {
     var fencedAccepted = 0, fencedRejected = 0, fencedSameTermOtherInstance = 0
     var fencedAcceptedAfterDeadline = 0
     var unfencedStaleLandings = 0, unfencedConcurrentPairs = 0, effectsAfterDeadline = 0
+    var localCommitRefusals: Int {
+        participantEvents.values.reduce(0) { count, events in
+            count + events.filter { $0["ev"] as? String == "commit_refused" }.count
+        }
+    }
     var maxEffectLatenessMs = 0.0
     var concurrentExamples: [[String: Any]] = []
     var transitions = 0
@@ -394,6 +399,7 @@ final class ChaosAnalysis {
             "authorityPossibleExamples": Array(authorityPossibleOverlaps.prefix(3)),
             "authorityTermReuse": authorityTermReuse.count,
             "grantsSeen": grants.count, "distinctTerms": Set(grants.map(\.term)).count,
+            "localCommitRefusals": localCommitRefusals,
             "effects": effects.count, "fencedAccepted": fencedAccepted, "fencedRejected": fencedRejected,
             "fencedAcceptedAfterDeadline": fencedAcceptedAfterDeadline,
             "fencedSameTermOtherInstance": fencedSameTermOtherInstance,
