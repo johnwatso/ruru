@@ -51,7 +51,11 @@ final class WitnessAppModel: ObservableObject {
     /// Custom service icons by service ID. Display-only; absent means the template icon.
     @Published private(set) var serviceIcons: [String: NSImage] = [:]
     /// Latest check state by monitor target ID. Observation only.
-    @Published var monitorStates: [String: MonitorState] = [:]
+    @Published var monitorStates: [String: MonitorState] = [:] {
+        didSet { rememberMaintenance() }
+    }
+    /// Keep maintenance labels only while the corresponding samples remain in memory.
+    var monitoredDuringMaintenance: [String: Set<Date>] = [:]
 #if DEBUG
     /// Experimental app-status documents remain available to developers without
     /// making them part of the Release product surface.
@@ -85,7 +89,9 @@ final class WitnessAppModel: ObservableObject {
     @Published var alertDeliveryError: String?
     let alertState = AppAlertState()
     private var monitoringTask: Task<Void, Never>?
-    @Published var alertSnapshot = AlertSnapshot()
+    @Published var alertSnapshot = AlertSnapshot() {
+        didSet { if oldValue.maintenance != alertSnapshot.maintenance { rememberMaintenance() } }
+    }
     /// True when alert rules decide notifications. False only if rules couldn't be
     /// saved, in which case the earlier fixed alert settings keep working.
     @Published var alertRulesActive = false
@@ -192,8 +198,9 @@ final class WitnessAppModel: ObservableObject {
         candidateStatus = fixture.candidateStatus
         pairedNodes = fixture.pairedNodes
         internetStatus = fixture.internetStatus
-        monitorStates = fixture.monitorStates
+        monitoredDuringMaintenance = [:]
         alertSnapshot = fixture.alertSnapshot
+        monitorStates = fixture.monitorStates
         alertRulesActive = fixture.alertRulesActive
         if let icon = fixture.monitorIcon { setServiceIcon(icon.data, for: icon.id) }
         guard fixture.simulateRenewals else { return }
@@ -278,11 +285,14 @@ final class WitnessAppModel: ObservableObject {
     }
 
     func saveConfiguration(_ draft: WitnessConfiguration) async throws {
-        // Saves app-wide settings only; services have their own operations.
+        // Service, monitor and link edits have dedicated operations. An older
+        // settings draft must not overwrite them or revive a removed check.
         var draft = draft
         draft.services = configuration.services
         draft.servicePrimaryPreferences = configuration.servicePrimaryPreferences
         draft.serviceCoordinationPolicies = configuration.serviceCoordinationPolicies
+        draft.monitorTargets = configuration.monitorTargets
+        draft.serviceMonitorLinks = configuration.serviceMonitorLinks
         guard draft.isValid else { throw WitnessStorage.ConfigurationError.invalid }
         try validateClientRoute(draft.publicEndpoint, port: draft.port)
         guard !busy, !internetBusy, !savingConfiguration else { throw WitnessStorage.ConfigurationError.invalid }

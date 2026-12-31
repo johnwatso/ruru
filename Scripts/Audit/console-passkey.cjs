@@ -9,7 +9,7 @@ async function rehearsal(folder) {
   for (let i=0; i<180 && !fs.existsSync(folder+'/ready'); i++) await wait(500);
   const [port, code] = fs.readFileSync(folder+'/ready','utf8').split('\n');
   assert.match(port, /^\d+$/);
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({channel:'chromium'});
   try {
     const context = await browser.newContext({viewport:{width:375,height:844}});
     const page = await context.newPage();
@@ -30,6 +30,22 @@ async function rehearsal(folder) {
     await page.click('#register');
     await page.getByText(/Passkey created/).waitFor();
     await page.click('#signin');
+    await page.click('.bottom [data-page=More]');
+    await page.click('.more [data-page=Users]');
+    const editor=page.locator('.person').filter({has:page.locator('[data-target=owner]')});
+    await editor.locator('summary').click();
+    await editor.locator('input').fill('Discard me');
+    await editor.locator('[data-cancel-rename]').click();
+    await editor.locator('summary').click();
+    assert.equal(await editor.locator('input').inputValue(),'Owner');
+    await editor.locator('input').fill('Taylor');
+    await editor.locator('button[type=submit]').click();
+    const renamedOwner = editor.locator('.row').getByText('Taylor',{exact:true});
+    await renamedOwner.waitFor();
+    await page.reload();
+    await renamedOwner.waitFor();
+    assert.equal(await page.locator('.profile').textContent().then(t=>t.includes('Taylor')),true);
+    console.log('Owner rename, cancellation, passkey step-up and reload passed');
     await page.click('.bottom [data-page=Services]');
     await page.waitForSelector('[data-action=stop]');
     await page.locator('#topology .states').getByText('Protected',{exact:true}).waitFor();
@@ -48,7 +64,7 @@ async function rehearsal(folder) {
     await page.waitForSelector('#app:not(.past) [data-action=stop] button:enabled');
     await page.click('[data-action=stop] button');
     await page.click('dialog .danger');
-    await page.getByText('Stopping',{exact:true}).waitFor();
+    await page.locator('#topology .states').getByText('Stopping',{exact:true}).waitFor();
     console.log('Disconnect, recovery, step-up and Stop passed');
     await page.click('.bottom [data-page=More]');
     await page.click('.more [data-page=Settings]');

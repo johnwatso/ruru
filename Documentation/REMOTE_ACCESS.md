@@ -80,11 +80,17 @@ admin account, remove it and issue a new invitation.
 
 ## Identify people
 
-On the Ruru Mac, open **Settings → WebUI → Administrators** after enrolment.
-Replace the default labels **Owner** and **Admin 1** with distinct names such
-as John and Max, then choose **Save** for each. Only the Mac can set these
-names. They appear in the WebUI and new audit entries. Changing a name leaves
-the person's role, passkeys and sign-in process unchanged.
+In the WebUI, sign in as the owner with Full management. Open **Users** or
+**More → Users** on a phone. Choose **Rename** next to **Owner** or an admin,
+enter a distinct display name, choose **Save name** and verify with your
+passkey. **Cancel** discards the draft. An account changed elsewhere needs
+a refresh before another edit. Names can have up to 40 characters. The role
+label Owner is reserved. You can also rename people on the Mac under
+**Settings → WebUI → Administrators** without enabling browser changes.
+
+Names appear in the WebUI and new audit entries. Each change records the
+previous and new name. Earlier entries keep their original wording. Roles,
+passkeys and active sessions stay with the same person.
 
 ## Audit Log
 

@@ -3,15 +3,31 @@ import Foundation
 import RuruAlerting
 import WitnessKit
 
+/// A strip partitions actual observations, with no synthesized samples for gaps.
+enum MonitorMark: String {
+    case passed = "Passed", failed = "Failed", unknown = "Unknown", cellular = "Cellular"
+    case degraded = "Degraded", maintenance = "Maintenance"
+
+    init(_ sample: MonitorResult, maintenance: Bool) {
+        if maintenance { self = .maintenance }
+        else if sample.inconclusive { self = .unknown }
+        else if sample.isFailure { self = .failed }
+        else if sample.uplink == .likelyCellular { self = .cellular }
+        else if sample.reportedState == .unknown { self = .unknown }
+        else if let state = sample.reportedState, state != .ready { self = .degraded }
+        else { self = .passed }
+    }
+}
+
 /// Presentation only. Never feed inferred freshness back to monitoring or alerts.
 enum CheckDisplay: String, CaseIterable {
     case down = "Down", degraded = "Degraded", stale = "Stale", unknown = "Unknown"
     case pending = "Pending", healthy = "Healthy", paused = "Paused"
 
-    init(_ target: MonitorTarget, _ state: MonitorState?, slow: Bool = false) {
+    init(_ target: MonitorTarget, _ state: MonitorState?, slow: Bool = false, now: Date = Date()) {
         guard target.enabled else { self = .paused; return }
         guard let state, let last = state.last else { self = .pending; return }
-        let age = -(state.lastPollAt ?? last.time).timeIntervalSinceNow
+        let age = now.timeIntervalSince(state.lastPollAt ?? last.time)
         if age < -5 || age > Double(2 * target.intervalSeconds + target.timeoutSeconds) { self = .stale }
         else if last.inconclusive { self = .unknown }
         else if state.status == .down { self = .down }
@@ -26,7 +42,7 @@ enum CheckDisplay: String, CaseIterable {
         switch self {
         case .down: .bad
         case .healthy: .good
-        case .degraded, .stale: .warn
+        case .degraded: .warn
         default: .quiet
         }
     }
@@ -153,11 +169,20 @@ extension WitnessAppModel {
             """
     }
 
-    private func observation(_ sample: MonitorResult, target: MonitorTarget) -> String {
-        let result = sample.inconclusive ? "Unknown" : !sample.ok ? "Failed" :
-            sample.uplink == .likelyCellular ? "Passed · Likely cellular" : "Passed"
+    func observation(_ sample: MonitorResult, target: MonitorTarget) -> String {
+        let result = sample.inconclusive ? "Unknown" : !sample.ok ? "Failed" : "Passed"
         let kind = target.uniFiSite != nil ? "UniFi" : target.purpose == .heartbeat ? "Heartbeat" : target.kind.rawValue.uppercased()
         var parts = [sample.time.formatted(date: .abbreviated, time: .standard), kind, result]
+        if inMaintenance(target.id, at: sample.time) { parts.append("Maintenance") }
+        if let state = sample.reportedState { parts.append("Application " + state.rawValue) }
+        if sample.ok {
+            switch sample.uplink {
+            case .primary: parts.append("Primary ISP reported")
+            case .likelyCellular: parts.append("Likely cellular")
+            case .unidentified: parts.append("Route uncertain")
+            case nil: break
+            }
+        }
         if let reading = sample.siteReading {
             parts.append(reading.summary)
         }
@@ -173,47 +198,35 @@ extension WitnessAppModel {
         return parts.joined(separator: " · ")
     }
 
-    private func historyStrip(_ samples: [MonitorResult], target: MonitorTarget) -> String {
+    func historyStrip(_ samples: [MonitorResult], target: MonitorTarget) -> String {
         guard !samples.isEmpty else { return "<small>Waiting for observations</small>" }
-        let known = samples.filter { !$0.inconclusive }
-        let ok = known.filter(\.ok).count
-        let unknown = samples.count - known.count
+        var counts: [MonitorMark: Int] = [:]
+        var previous: Date?
+        var gap = false
+        var newest = ""
+        let expected = target.uniFiSite == nil ? target.intervalSeconds : max(300, target.intervalSeconds)
         let bars = samples.map { sample in
-            let label = sample.inconclusive ? "Unknown" : !sample.ok ? "Failed" : sample.uplink == .likelyCellular ? "Cellular" : "Passed"
-            return "<span class='\(label)' data-reading='\(observation(sample, target: target).escaped)'></span>"
+            let mark = MonitorMark(sample, maintenance: inMaintenance(target.id, at: sample.time))
+            counts[mark, default: 0] += 1
+            newest = observation(sample, target: target)
+            if let previous, sample.time.timeIntervalSince(previous) > Double(2 * expected + target.timeoutSeconds) {
+                gap = true
+                newest += " · Gap since " + previous.formatted(date: .abbreviated, time: .standard)
+            }
+            previous = sample.time
+            return "<span class='\(mark.rawValue)' data-reading='\(newest.escaped)'></span>"
         }.joined()
-        let caption = "\(ok) passed · \(known.count - ok) failed · \(unknown) unknown"
-        let cellular = samples.filter { $0.uplink == .likelyCellular && $0.ok }.count
-        let hint = cellular > 0 ? " · \(cellular) on likely cellular" : ""
-        let newest = observation(samples[samples.count - 1], target: target)
+        var caption = "\(counts[.passed, default: 0]) passed · \(counts[.failed, default: 0]) failed · \(counts[.unknown, default: 0]) unknown"
+        if let count = counts[.degraded] { caption += " · \(count) degraded" }
+        if let count = counts[.cellular] { caption += " · \(count) likely cellular" }
+        if let count = counts[.maintenance] { caption += " · \(count) maintenance" }
+        if gap { caption += " · Gaps in observations" }
         return """
             <span class=history role=slider tabindex=0 data-strip='\(target.id.escaped)'
             aria-label='\(target.name.escaped) observations, oldest first' aria-valuemin=1
             aria-valuemax=\(samples.count) aria-valuenow=\(samples.count) aria-valuetext='\(newest.escaped)'>\(bars)</span>
-            <small>\(caption)\(hint)</small><small class=reading hidden></small>
+            <small>\(caption)</small><small class=reading hidden></small>
             """
-    }
-
-    func recentChecks() -> String {
-        let targets = configuration.monitorTargets
-        guard !targets.isEmpty else { return "" }
-        // Limit the dashboard to the six most actionable checks. The monitor list shows all.
-        let groups = Dictionary(grouping: targets) { checkDisplay($0) }
-        let rows = CheckDisplay.allCases.flatMap { groups[$0] ?? [] }.prefix(6).map { target in
-            let state = monitorStates[target.id]
-            let status = checkDisplay(target)
-            let chart = historyStrip(Array((state?.history ?? []).suffix(30)), target: target)
-            return """
-                <div class=checkRow>
-                <button class="link resource" data-page=Monitors data-check='\(target.id.escaped)'>
-                <span><b>\(target.name.escaped)</b><small>Every \(target.intervalSeconds)s</small>
-                <small class=warningText>\(checkReason(target).escaped)</small>\(windowNotice(target.id))</span></button>
-                <span>\(chart)</span>\(UI.badge(status.rawValue, status.tone))\(UI.icon(21))</div>
-                """
-        }.joined()
-        let hint = targets.count > 6 ? "Showing 6 of \(targets.count). " : ""
-        return UI.section("Recent checks", UI.link("Monitors", "All monitors" + UI.icon(21)),
-                          "<small>\(hint)Up to 30 observations per check, oldest first. Gaps in time are not counted. Tap a bar or use the arrow keys to inspect.</small>" + rows)
     }
 
     func windowRevision(_ id: String, base: String) -> String {
@@ -224,6 +237,42 @@ extension WitnessAppModel {
     func windowNotice(_ id: String) -> String {
         guard let window = alertSnapshot.maintenance[id] else { return "" }
         return "<small class='warningText observed'>\(window.summary(at: Date()).escaped)</small>"
+    }
+
+    /// WANs report activity over a period. Neither a port number nor a single
+    /// ISP sighting establishes how traffic was routed or which link failed.
+    func wanEvidence(_ target: MonitorTarget) -> String {
+        guard target.uniFiSite != nil else { return "" }
+        let state = monitorStates[target.id]
+        var notes = [String]()
+        switch checkDisplay(target) {
+        case .pending, .unknown, .paused, .stale:
+            notes.append("Current WAN status unavailable")
+        case .healthy, .degraded, .down:
+            if let sample = state?.last {
+                switch sample.isFailure ? nil : sample.uplink {
+                case .primary:
+                    let prior = state?.history.dropLast().last { $0.uplink == .likelyCellular || $0.uplink == .primary }
+                    notes.append(prior?.uplink == .likelyCellular ? "Primary ISP reported again" : "Primary ISP reported")
+                case .likelyCellular: notes.append("Likely cellular backup · primary route unconfirmed")
+                case .unidentified: notes.append("WAN activity reported · route uncertain")
+                case nil:
+                    if sample.isFailure, let reading = sample.siteReading {
+                        notes.append(reading.period == nil ? "Gateway reported offline" : "No WAN uptime reported")
+                    } else { notes.append("Current route unknown") }
+                }
+                if let reading = sample.siteReading { notes.append(reading.summary) }
+            }
+        }
+        let incidents = alertSnapshot.openIncidents.filter { $0.subject.source == .monitoring && $0.subject.id == target.id }
+        var html = notes.isEmpty ? "" : "<small class=observed>\(notes.joined(separator: " · ").escaped)</small>"
+        for incident in incidents.prefix(3) {
+            let label = incident.trigger == .monitorCellular ? "Cellular warning" :
+                incident.trigger == .monitorSlow ? "Latency warning" : "Site incident"
+            let suffix = incident.verification == .verified ? "" : " · unverified"
+            html += UI.destination("Incidents", incident.id, label + suffix)
+        }
+        return html
     }
 
     private func maintenanceForm(_ target: MonitorTarget, _ rev: String) -> String {
@@ -271,24 +320,25 @@ extension WitnessAppModel {
             settings += UI.form("heartbeat", "Issue heartbeat key", t.id, rev, "", "Replace the current key?")
         }
         settings += UI.form("removeCheck", "Remove check", t.id, rev, "", "Delete \(t.name)?", css: "danger")
-        var note = t.uniFiSite != nil ? last?.detail ?? "" : ""
-        let reason = checkReason(t)
-        if !reason.isEmpty { note = [reason, note].filter { !$0.isEmpty }.joined(separator: " · ") }
+        let note = checkReason(t)
+        let services = configuration.guardedServices.filter { configuration.serviceMonitorLinks[$0.id]?[t.id] != nil }
+        let linked = services.isEmpty ? "" : UI.details("Linked services · \(services.count)",
+            services.map { UI.link("Services", $0.name.escaped, $0.id) }.joined(separator: " · "))
         var chart = historyStrip(samples, target: t)
         if let start = samples.first, let end = samples.last {
             chart += "<small>\(start.time.formatted()) – \(end.time.formatted()) · Sample order</small>"
         }
         let rank = CheckDisplay.allCases.firstIndex(of: status) ?? 0
         return """
-            <article data-id='\(t.id.escaped)' data-category='\(status.rawValue)' data-name='\(t.name.escaped)' data-status='\(rank)'
+            <article data-id='\(t.id.escaped)' data-anchor='\(UI.routeID("Monitors", t.id))' data-category='\(status.rawValue)' data-name='\(t.name.escaped)' data-status='\(rank)'
             data-recent='\(last?.time.timeIntervalSince1970 ?? 0)' data-latency='\(last?.latencyMilliseconds ?? -1)'>
-            <div class=row><h3>\(t.name.escaped)</h3>\(UI.badge(status.rawValue,status.tone))</div>
+            <div class=row><h3>\(monitorLabel(t).escaped)</h3>\(UI.badge(status.rawValue,status.tone))</div>
             <p>\(address.escaped) · \(location.escaped)</p><small>\(source.escaped) · every \(t.intervalSeconds)s</small>
-            \(windowNotice(t.id))\(chart)\(latencyTrend(samples))<p>\(note.escaped)</p>
+            \(windowNotice(t.id))\(wanEvidence(t))\(chart)\(latencyTrend(samples))<p>\(note.escaped)</p>
             <small>Last check · \(state?.lastPollAt?.formatted() ?? "Pending") · \(latency)</small>
             <small>Last success · \(success)</small>
             \(history.isEmpty ? "" : "<details data-results><summary>Recent results</summary>\(history)</details>")
-            <div class=actions>\(actions)</div>\(maintenanceForm(t, rev))\(UI.details("Manage check",settings))</article>
+            <div class=actions>\(actions)</div>\(linked)\(maintenanceForm(t, rev))\(UI.details("Manage check",settings))</article>
             """
     }
 
@@ -296,7 +346,11 @@ extension WitnessAppModel {
         let rev = consoleRevision
         let list = configuration.monitorTargets.filter { page != "Internet" || $0.purpose == .internet || $0.uniFiSite != nil }
         let groups = Dictionary(grouping: list) { $0.location.isEmpty ? "Unassigned" : $0.location }
-        var result = ""
+        let tabs = [("Monitors", "All checks"), ("Locations", "Locations"), ("Internet", "Internet")].map { route, label in
+            let selected = page == route ? " class=selected aria-current=page" : ""
+            return "<button data-page='\(route)'\(selected)>\(label)</button>"
+        }.joined()
+        var result = "<nav class=actions aria-label='Monitor views'>\(tabs)</nav>"
         if list.isEmpty {
             let title = page == "Internet" ? "No internet checks configured" : "No checks configured"
             result += UI.panel(title, "<p>Choose Add check, select a purpose and assign a location. You can also discover devices on the Ruru Mac’s network.</p>")

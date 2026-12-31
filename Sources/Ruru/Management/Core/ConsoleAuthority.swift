@@ -125,6 +125,7 @@ struct ConsoleIdentity: Sendable {
     var name = "Owner"
     var ownerName = "Owner"
     var isOwner = true
+    var memberID = "owner"
     var people: [Person] = []
     var pending: (id: String, name: String, registering: Bool, secondsLeft: Int)?
 }
@@ -321,7 +322,7 @@ actor ConsoleAuthority {
         return .init(
             keys: keys, sessions: logins, audit: journal.entries, origin: origin,
             name: account.name(for: id), ownerName: account.name(for: "owner"),
-            isOwner: id == "owner", people: directory(),
+            isOwner: id == "owner", memberID: id, people: directory(),
             pending: id == "owner"
                 ? inviteAdmin.map {
                     ($0.admin.id, $0.admin.name, $0.token == nil, max(0, Int(($0.until - now()).components.seconds)))

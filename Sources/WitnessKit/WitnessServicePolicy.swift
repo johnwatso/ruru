@@ -92,7 +92,8 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
 
     init(service: WitnessServiceCredential, lease: LeaseStatus?, recoverySeconds: Double,
          authorityVersion: String?, authorityBuild: String?,
-         rotationAvailable: Bool = false, rotationPending: Bool = false, standbyEvidence: StandbyEvidence? = nil) {
+         rotationAvailable: Bool = false, rotationPending: Bool = false, standbyEvidence: StandbyEvidence? = nil,
+         applicationDiagnostics: Bool = false) {
         self.standbyEvidence = standbyEvidence
         credentialRotation = rotationAvailable
         credentialRotationPending = rotationAvailable && rotationPending
@@ -113,6 +114,7 @@ public struct WitnessServiceDescription: Codable, Equatable, Sendable {
             "ownerLocation": .init(version: 1, enabled: true),
             "applicationConfirmation": .init(version: 1, enabled: true),
             "operationalStatus": .init(version: 1, enabled: true),
+            "applicationDiagnostics": .init(version: 1, enabled: applicationDiagnostics),
             "coordination": .init(version: 1, enabled: service.coordinationPolicy.enabled),
             "leaseSessions": .init(version: 1, enabled: true),
             "leaseSessionsRequired": .init(version: 1, enabled: service.requireLeaseSessions)

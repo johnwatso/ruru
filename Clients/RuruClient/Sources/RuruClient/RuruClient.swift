@@ -486,6 +486,31 @@ public actor RuruLeaseClient {
     /// Discover `operationalStatus` first. Reporting has no authority effect.
     public func reportOperationalStatus(state: RuruOperationalState,
                                         components: [RuruOperationalComponent]) async throws {
+        try await sendOperationalStatus(state: state, components: components, diagnostics: nil)
+    }
+
+    /// Discover applicationDiagnostics v1 and use the current paired credential.
+    /// Sends one bounded projection. Links, version, build and uptime stay local.
+    /// Dependency IDs identify checks in this report, never other Ruru services.
+    public func reportOperationalStatus(document: RuruStatusDocument, dependencies: Set<String> = []) async throws {
+        guard document.components.count <= RuruStatusDocument.maxComponents,
+              document.metrics.count <= RuruApplicationDiagnostics.maxMetrics,
+              dependencies.count <= document.components.count else { throw RuruError.invalidRequest }
+        let components = document.components.map {
+            RuruOperationalComponent(namespace: document.app.id, id: $0.id, state: $0.state, reasonCode: $0.reasonCode)
+        }
+        let diagnostics = RuruApplicationDiagnostics(
+            app: .init(id: document.app.id, name: document.app.name), reasonCode: document.reasonCode,
+            labels: document.components.map { .init(id: $0.id, name: $0.name, dependency: dependencies.contains($0.id)) },
+            metrics: document.metrics.map { .init(id: $0.id, name: $0.name, value: $0.value, unit: $0.unit) })
+        guard dependencies.isSubset(of: Set(document.components.map(\.id))),
+              diagnostics.isValid(for: components.map { ($0.namespace, $0.id, $0.reasonCode) })
+        else { throw RuruError.invalidRequest }
+        try await sendOperationalStatus(state: document.state, components: components, diagnostics: diagnostics)
+    }
+
+    private func sendOperationalStatus(state: RuruOperationalState, components: [RuruOperationalComponent],
+                                       diagnostics: RuruApplicationDiagnostics?) async throws {
         struct Report: Encodable {
             let version = 1
             let clusterID: String
@@ -493,9 +518,11 @@ public actor RuruLeaseClient {
             let nodeName: String?
             let state: RuruOperationalState
             let components: [RuruOperationalComponent]
+            let diagnostics: RuruApplicationDiagnostics?
         }
         let body = try JSONEncoder().encode(Report(clusterID: configuration.clusterID, nodeID: configuration.nodeID,
-            nodeName: configuration.nodeName, state: state, components: components))
+            nodeName: configuration.nodeName, state: state, components: components, diagnostics: diagnostics))
+        if diagnostics != nil, body.count > RuruApplicationDiagnostics.maxReportBytes { throw RuruError.invalidRequest }
         let data = try await send("/v1/operational-status/report", body: body)
         struct Reply: Decodable { let version: Int; let accepted: Bool }
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.version == 1, reply.accepted else {

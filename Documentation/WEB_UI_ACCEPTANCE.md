@@ -6,6 +6,37 @@ the outcome independently. Test on a phone and desktop with Ruru's native
 window closed and no VNC session. Use disposable credentials, services and
 backups. Record the build pair, host OS, browser, result and evidence.
 
+## Adaptive console · 31 December 2026 · Local only
+
+On Apple M1 and macOS 27.2.1 the development build passed 470 WitnessKit tests
+and 28 RuruClient tests. See the [fixture guide](WEB_UI_FIXTURES.md) and
+[console guide](WEB_UI_OPERATIONS.md). The examples below contain synthetic data.
+
+| What to inspect | Captures |
+| --- | --- |
+| Priorities across services | [Overview in light mode](Audit/2026-12/adaptive/Overview.png) |
+| One reconnecting application | [Service in dark mode](Audit/2026-12/adaptive/Service.png) |
+| Phone layout | [Stale reports](Audit/2026-12/adaptive/Stale.png) · [Name editor](Audit/2026-12/adaptive/Rename.png) |
+
+- Chromium and WebKit each passed 848 render checks across 53 views, eight
+  viewport sizes and two appearances. The set includes 20 installations
+  and seven comparisons. Browser tests exercised selection, navigation,
+  focus, disclosure controls, stale output, history, direct links and reload.
+- A virtual passkey on an isolated listener exercised enrollment, sign-in,
+  renaming Owner to Taylor, cancellation, step-up verification, persistence on
+  reload, loss of connectivity, a test stop, backup and logout. The fixture
+  recorded 131 renewals during the browser exercise and 27 verified transfers.
+  No production credentials or external messages were involved.
+- The accessibility scan reported no violations on 212 renders. Automated
+  contrast checks were inconclusive on 108. The smallest separately measured
+  navigation text ratio was 4.828 to 1. Review other translucent combinations,
+  physical touch input and VoiceOver manually before claiming conformance.
+- For the 32-service and 32-monitor fixture, Overview rendered in a median
+  17.32 ms elapsed and 16.66 ms thread CPU time over ten Debug samples.
+  The HTML measured 32,493 bytes. The entire monitor list reached 250,918
+  bytes. Remeasure on the target Intel host with production-like histories.
+  These local observations do not establish a latency target or remote acceptance.
+
 ## Ruru 2.2 · 18 December 2026 · Local only
 
 All examples use synthetic data in the development build on macOS 27.2.1 with Xcode 27. See the [resilience guide](RESILIENCE.md) for evidence limits.

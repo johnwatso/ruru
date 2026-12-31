@@ -1,4 +1,5 @@
 import Foundation
+import RuruAlerting
 import WitnessKit
 
 extension WitnessAppModel {
@@ -152,7 +153,7 @@ extension WitnessAppModel {
               configuration.monitorTargets.contains(where: { $0.id == id }) else { throw WitnessStorage.ConfigurationError.invalid }
         var saved = configuration
         let old = saved.monitorTargets.first { $0.id == id }
-        saved.monitorTargets.removeAll { $0.id == id }
+        saved.removeMonitor(id: id)
         try checkpointConfiguration(saved)
         if !preview {
             await refreshHeartbeatTokens()
@@ -166,6 +167,20 @@ extension WitnessAppModel {
         setServiceIcon(nil, for: id)
         if !preview { await monitor.configure(runtimeMonitorTargets(saved.monitorTargets)) }
         console.recordLocal("Removed monitor", target: id)
+    }
+
+    func rememberMaintenance() {
+        guard !alertSnapshot.maintenance.isEmpty || !monitoredDuringMaintenance.isEmpty else { return }
+        var retained: [String: Set<Date>] = [:]
+        for (id, state) in monitorStates {
+            let window = alertSnapshot.maintenance[id]
+            let previous = monitoredDuringMaintenance[id]
+            guard window != nil || previous != nil else { continue }
+            for sample in state.history where window?.active(at: sample.time) == true || previous?.contains(sample.time) == true {
+                retained[id, default: []].insert(sample.time)
+            }
+        }
+        monitoredDuringMaintenance = retained
     }
 
     func checkMonitorNow(_ id: String) async {

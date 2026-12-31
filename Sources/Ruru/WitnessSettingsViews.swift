@@ -837,7 +837,7 @@ private struct WitnessAlertSettings: View {
                 }
                 Toggle(isOn: $preferences.operationalStatus) {
                     Text("Operational readiness or failover protection changes")
-                    Text("SwiftBot-reported readiness and Ruru-observed standby protection changes.")
+                    Text("Application-reported readiness and Ruru-observed standby protection changes.")
                 }
                 Toggle(isOn: $preferences.monitoring) {
                     Text("A monitored target goes down")

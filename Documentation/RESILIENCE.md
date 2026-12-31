@@ -93,7 +93,7 @@ The operational detector skips paused and quarantined services. On resume it rec
 
 ## Related failures and future work
 
-Incidents can point to other affected monitors at the same explicit location. The grouping makes no causal claim. Every incident and notification remains independent. For future dependency-aware routing, add optional stable upstream monitor IDs with cycle, size and deletion validation. Require fresh verified upstream failures and explicit notification policy before combining notices. Keep all underlying checks and incident transitions visible. Any automatic suppression or service failover change needs a separate operational review.
+Incidents can point to other affected monitors at the same explicit location. The WebUI also flags [possible shared connectivity issues](MONITOR_EVIDENCE.md#possible-shared-connectivity-issues) when two or more explicitly linked services lose reports close to a qualifying Internet or UniFi transition. Review the contributing observations and recovery times separately. The grouping makes no causal claim. Every incident and notification remains independent. For future dependency-aware routing, add optional stable upstream monitor IDs with cycle, size and deletion validation. Require fresh verified upstream failures and explicit notification policy before combining notices. Keep all underlying checks and incident transitions visible. Any automatic suppression or service failover change needs a separate operational review.
 
 ## Independent route and workload observation
 

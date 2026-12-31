@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum ConsolePage {
@@ -41,36 +42,46 @@ enum ConsolePage {
     static func icon(_ n: Int) -> String {
         "<svg aria-hidden=true viewBox='0 0 24 24'><path d='\(paths[n])'/></svg>"
     }
+    /// A locator is for navigation only. It confers no access and contains no raw identifier.
+    static func routeID(_ page: String, _ id: String) -> String {
+        SHA256.hash(data: Data("\(page)/\(id)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
     static func link(_ page: String, _ text: String, _ service: String = "", css: String = "link") -> String {
-        "<button class='\(css)' data-page='\(page.escaped)' data-service='\(service.escaped)'>\(text)</button>"
+        let ref = service.isEmpty ? "" : " data-ref='\(routeID("Services", service))'"
+        return "<button class='\(css)' data-page='\(page.escaped)' data-service='\(service.escaped)'\(ref)>\(text)</button>"
+    }
+    static func destination(_ page: String, _ id: String, _ label: String, css: String = "link") -> String {
+        "<button class='\(css)' data-page='\(page)' data-ref='\(routeID(page, id))'>\(label)</button>"
     }
     static let groups = [
-        ("Main", ["Overview", "Services", "Incidents"]),
-        ("Monitoring", ["Monitors", "Locations", "Internet", "Activity"]),
+        ("Workspace", ["Overview", "Services", "Incidents", "Monitors", "Activity"]),
         ("Administration", ["Remote Access", "Users", "Settings"])
     ]
     static func parent(_ page: String) -> String {
         switch page {
         case "Manage", "Choose": "Services"
         case "Audit Log": "Activity"
+        case "Internet", "Locations": "Monitors"
         case "Notifications", "Passkeys", "Storage": "Settings"
         default: page
         }
     }
     static func nav(_ page: String, bottom: Bool = false, more: Bool = false, incidents: Int = 0) -> String {
         let current = parent(page)
+        let mobile = Array(groups[0].1.prefix(4))
         func item(_ name: String) -> String {
-            let selected = current == name || (name == "More" && !groups[0].1.contains(current))
-            let symbol = ["Users": 20, "Settings": 8, "More": 10][name] ?? names.firstIndex(of: name) ?? 0
+            let selected = current == name || (name == "More" && !mobile.contains(current))
+            let symbol = ["Incidents": 23, "Users": 20, "Settings": 8, "More": 10][name] ?? names.firstIndex(of: name) ?? 0
             let count = name == "Incidents" && incidents > 0
                 ? "<span class=incidentCount>\(incidents)<span class=sr> open \(incidents == 1 ? "incident" : "incidents")</span></span>" : ""
             let label = icon(symbol) + "<span>\(name)</span>" + count + (more ? icon(21) : "")
             return "<button class='\(selected ? "selected" : "")' data-page='\(name)'"
                 + (selected ? " aria-current=page" : "") + ">\(label)</button>"
         }
-        if bottom { return (groups[0].1 + ["More"]).map(item).joined() }
-        return groups.dropFirst(more ? 1 : 0).map { title, pages in
-            "<div class=navGroup><b>\(title)</b>" + pages.map(item).joined() + "</div>"
+        if bottom { return (mobile + ["More"]).map(item).joined() }
+        return groups.map { title, items in
+            let pages = more ? items.filter { !mobile.contains($0) } : items
+            return "<div class=navGroup><b>\(title)</b>" + pages.map(item).joined() + "</div>"
         }.joined()
     }
     static let wordmark = "<span>Ruru<span class=brand-dot aria-hidden=true>.</span></span>"
@@ -85,11 +96,12 @@ enum ConsolePage {
         let account = "<i>\(passkeyIcon)</i><span>\(user?.name.escaped ?? "Owner")<small>\(user?.isOwner == false ? "Admin" : "Owner") · Passkey</small></span>"
         let access = scope == .full ? "" : link("Remote Access", icon(18) + scope.title, css: "access")
         let context = parent(page)
-        let crumb = context == page ? "" : link(context, context) + icon(21) + page.escaped
+        let crumb = !title.isEmpty ? link("Overview", "Overview") + icon(21) + link("Choose", "Services")
+            : context == page ? "" : link(context, context) + icon(21) + page.escaped
         return """
             <a class=skip tabindex=0 href=#content>Skip to content</a>
             <aside>\(brand)<nav aria-label=Main>\(nav(page, incidents: incidents))</nav>
-            <footer>\(link("Settings", account, css: "profile"))\(form("logout", icon(25) + "<span class=sr>Sign out</span>"))</footer></aside>
+            <footer>\(link("Users", account, css: "profile"))\(form("logout", icon(25) + "<span class=sr>Sign out</span>"))</footer></aside>
             <main><header>\(brand)<span class=crumb>\(crumb)</span>
             \(access)<div class=connection><b id=connection>Management connected</b><small id=fresh>Just updated</small></div>
             <button id=refresh aria-label="Refresh view" title="Refresh view">\(icon(13))</button></header>

@@ -10,7 +10,7 @@ async function run(browser) {
   const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(15000);
   page.on('pageerror', e => problems.push(e.message));
-  let scenario = sample, destination, fail = false, acceptSwitch = false, writes = [];
+  let visits = 0, scenario = sample, destination, fail = false, acceptSwitch = false, writes = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== 'https://fixture.invalid') return route.abort();
@@ -45,8 +45,10 @@ async function run(browser) {
   });
   async function visit(name, fixture = sample) {
     scenario = fixture;
-    destination = name;
-    await page.goto('https://fixture.invalid/');
+    destination = (process.env.BASELINE || name === 'Login') ? name : null;
+    // A unique query ensures this is a new document even when only the fragment changes.
+    const hash = destination ? '' : '#' + encodeURIComponent(name);
+    await page.goto('https://fixture.invalid/?visit=' + (++visits) + hash);
     await page.waitForSelector(name === 'Login' ? '#signin' : 'main');
     await page.evaluate(async () => {
       await document.fonts.ready;
@@ -62,19 +64,21 @@ async function run(browser) {
       for (const width of widths) {
         await page.setViewportSize({ width, height: width < 600 ? 844 : 960 });
         await page.mouse.move(1,1);
-        const focus={Recovery:'.recovery',Slow:'article:has-text("Open latency warning")',Unavailable:'.assessment .grid section:last-child',Maintenance:'form[data-action=planWindow]',Escalation:'[name=grace]',Restricted:'form[data-action=planWindow]',Scheduled:'article:has([data-action=cancelWindow])',Observation:'.history:focus'}[name];
+        const focus={Rename:'.rename[open]',Recovery:'.serviceControls details[open]',Slow:'article:has-text("Open latency warning")',Unavailable:'.assessment .grid section:last-child',Maintenance:'form[data-action=planWindow]',Escalation:'[name=grace]',Restricted:'form[data-action=planWindow]',Scheduled:'article:has([data-action=cancelWindow])',Observation:'.history:focus'}[name];
         if(focus)await page.locator(focus).first().evaluate(el=>el.scrollIntoView({block:'center'}));
         if(process.env.AXE && (width===1440 || width===375)){
           if(!await page.evaluate(()=>!!window.axe))await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
-          const issues=await page.evaluate(async()=> (await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa','wcag22aa']}})).violations.map(v=>[v.id,v.nodes[0].target,v.nodes[0].failureSummary]));
+          const issues=await page.evaluate(async()=> (await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v=>[v.id,v.nodes[0].target,v.nodes[0].failureSummary]));
           if(issues.length)problems.push([theme,name,width,issues]);
         }
         const overflow = await page.evaluate(()=>Math.max(document.documentElement.scrollWidth - innerWidth,
-          ...Array.from(document.querySelectorAll('dialog[open],.device,.checkRow,.nodePanel,.authority,.bottom button'),el=>el.scrollWidth-el.clientWidth)));
+          ...Array.from(document.querySelectorAll('dialog[open],.pathPoint,.signal,.nodePanel,.vital,.bottom button'),el=>el.scrollWidth-el.clientWidth)));
         if (overflow > 1) problems.push([theme,name,width,overflow]);
         const review=['Overview','Services','Activity','Incidents','Monitors','Node','Handover','Availability','Standbys','Readiness','Observation','Recovery','Maintenance','Escalation','Unprotected','Scheduled','Restricted','Empty','Stale','Slow','Large','Unavailable'];
         if (!process.env.CHECK && (width === 1440 || width === 375 || process.env.REVIEW && review.includes(name)))
-          await page.screenshot({path:dir+'/'+name+'-'+width+'-'+theme+'.png',fullPage:width>600 && !focus && !await page.locator('dialog[open]').count()});
+          // Hiding the caret writes an inline style into the focused form.
+          // Keep the DOM intact for the server revision comparison.
+          await page.screenshot({caret:'initial',path:dir+'/'+name+'-'+width+'-'+theme+'.png',fullPage:width>600 && !focus && !await page.locator('dialog[open]').count()});
       }
     }
     for (const name of [...Object.keys(sample),'Login']) {
@@ -82,8 +86,24 @@ async function run(browser) {
       await inspect(name);
     }
     if(!process.env.BASELINE){
+      await visit('Users');
+      const owner = page.locator('[data-record=rename-owner]');
+      await owner.locator('summary').press('Enter');
+      await owner.locator('input').fill('Edited owner');
+      await inspect('Rename');
+      await page.evaluate(()=>refresh(false));
+      assert.equal(await owner.locator('input').inputValue(),'Edited owner');
+      assert.ok(await owner.locator('button[type=submit]').isEnabled());
+      const original = scenario;
+      scenario = views('readonly');
+      await page.evaluate(()=>refresh(false));
+      assert.ok(await owner.locator('button[type=submit]').isDisabled());
+      assert.equal(await owner.locator('input').inputValue(),'Edited owner');
+      await owner.locator('[data-cancel-rename]').click();
+      await page.waitForSelector('.rename',{state:'detached'});
+      scenario = original;
       await visit('Overview');
-      await page.locator('.serviceCard [data-page]:has-text("SwiftBot")').first().click();
+      await page.locator('.serviceCard [data-page=Services]:has-text("SwiftBot")').first().click();
       await page.click('[data-node=backup-mac]');
       await page.waitForSelector('[data-panel=backup-mac]:visible');
       assert.ok(await page.isHidden('#topology'));
@@ -119,13 +139,15 @@ async function run(browser) {
       assert.equal(await strip.getAttribute('aria-valuenow'),await strip.getAttribute('aria-valuemax'));
       await strip.scrollIntoViewIfNeeded();
       await inspect('Observation');
-      await page.locator('[data-check]').first().click();
+      await page.locator('.signal [data-page=Monitors][data-ref]').first().click();
       await page.waitForSelector('article details[open]');
       await page.locator('article:has(details[open]) [data-action=history] button').first().click();
       await page.waitForSelector('dialog .coverage');
       const report=await page.locator('dialog').innerText();
-      assert.match(report,/No conclusive checks/);
-      assert.match(report,/98.75%/);
+      assert.match(report,/0 passed · 0 failed · 3 unknown/);
+      assert.match(report,/79 passed · 1 failed · 5 unknown/);
+      assert.match(report,/cannot establish uptime/i);
+      assert.doesNotMatch(report,/98.75%/);
       const ratio=await page.locator('.coverage').nth(1).evaluate(el=>el.querySelector('.passed').getBoundingClientRect().width/el.getBoundingClientRect().width);
       assert.ok(Math.abs(ratio-79/85)<0.001);
       await inspect('Availability');
@@ -133,11 +155,11 @@ async function run(browser) {
       await visit('Services',views('manyReady'));
       await inspect('Standbys');
       await visit('Services',views('healthy'));
-      await page.locator('.recovery summary').click();
-      await page.locator('.recovery').scrollIntoViewIfNeeded();
+      await page.getByText('Recovery history',{exact:true}).click();
+      await page.locator('.serviceControls details[open]').scrollIntoViewIfNeeded();
       await inspect('Recovery');
       await visit('Overview',views('standbyIssue'));
-      await page.locator('button[data-inspect]').click();
+      await page.locator('.comparison button[data-inspect]').click();
       await page.waitForSelector('#readiness:visible');
       assert.match(await page.locator('#readiness').innerText(),/Not ready/);
       await inspect('Unprotected');
@@ -195,8 +217,7 @@ async function run(browser) {
     assert.ok(sizes.length>1 && sizes.every(([w,h])=>w>0 && w===h && w===sizes[0][0]));
     await page.keyboard.press('Tab');
     assert.ok(await page.locator('.skip:focus-visible').count());
-    await page.click('.bottom [data-page=More]');
-    await page.click('.more [data-page=Monitors]');
+    await page.click('.bottom [data-page=Monitors]');
     await page.fill('#filter','router');
     assert.equal(await page.locator('article:visible').count(),1);
     await page.fill('#filter','');
@@ -233,12 +254,15 @@ async function run(browser) {
     await page.locator('.record:visible summary').first().click();
     assert.match(await page.locator('.record[open]>small').innerText(),/Ownership #\d+ · Acquired/);
     await page.click('#content [data-page="Audit Log"]');
+    // Activity and Audit Log both have a filter. Wait for the authenticated
+    // route transition before typing so slow local builds cannot edit Activity.
+    await page.getByRole('heading',{name:'Audit Log',exact:true}).waitFor();
     await page.fill('#filter','missing');
     await page.waitForSelector('#noResults');
     await visit('Choose');
     await page.fill('#filter','swiftbot');
     assert.equal(await page.locator('.serviceCard:visible').count(),1);
-    await page.click('.serviceCard:visible [data-page]');
+    await page.click('.serviceCard:visible [data-page=Services]');
     await page.waitForSelector('[data-action=stop]');
     assert.equal(await page.locator('.bottom [aria-current]').innerText(),'Services');
     await page.click('[data-action=stop] button');
@@ -280,24 +304,25 @@ async function run(browser) {
     await page.click('#refresh');
     await page.waitForSelector('#content');
     await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
-    await page.waitForSelector('.health .outdated:visible');
-    assert.ok(await page.locator('.health h2').isHidden());
+    await page.waitForSelector('.overviewTitle .outdated:visible');
+    assert.ok(await page.locator('.overviewTitle h2').isHidden());
     await page.click('#refresh');
-    await page.waitForSelector('.health h2:visible');
+    await page.waitForSelector('.overviewTitle h2:visible');
     await visit('Services',views('readonly'));
     assert.equal(await page.locator('header .access').innerText(),'Read only');
     assert.ok(await page.isDisabled('[data-action=stop] button'));
     await visit('Users',views('restricted'));
+    assert.equal(await page.locator('.rename,[data-action=adminRename]').count(),0);
     assert.equal(await page.locator('[data-action=adminInvite]').count(),0);
     assert.equal(await page.locator('header .access').innerText(),'One service');
     await page.click('header .access');
     await page.waitForSelector('#content h1:text-is("Remote Access")');
     await visit('Overview',views('empty'));
     assert.equal(await page.locator('.incidentCount').count(),0);
-    assert.equal(await page.locator('.checkRow').count(),0);
+    assert.equal(await page.locator('.signal').count(),0);
     await visit('Overview',views('partial'));
-    assert.equal(await page.locator('.checkRow .Unknown').count(),1);
-    assert.equal(await page.locator('.checkRow .Passed').count(),1);
+    assert.equal(await page.locator('.signal .Unknown').count(),1);
+    assert.equal(await page.locator('.signal .Passed').count(),1);
     await visit('Services',views('authority'));
     assert.equal(await page.locator('#connection').innerText(),'Management connected');
     assert.doesNotMatch(await page.locator('#topology .states').innerText(),/Protected/);
@@ -312,8 +337,8 @@ async function run(browser) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
     await visit('Overview',views('large'));
-    assert.equal(await page.locator('.checkRow').count(),6);
-    await page.locator('.metric').last().click();
+    assert.equal(await page.locator('.signal').count(),6);
+    await page.locator('.facts [data-page=Monitors]').click();
     await page.waitForSelector('article');
     assert.equal(await page.locator('article').count(),48);
     await page.fill('#filter','Endpoint 40');
@@ -339,6 +364,6 @@ async function run(browser) {
   assert.deepEqual(problems, []);
 }
 (async()=>{
-  const browser = await (process.env.WEBKIT ? webkit : chromium).launch();
+  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({channel:'chromium'});
   try { await run(browser); } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

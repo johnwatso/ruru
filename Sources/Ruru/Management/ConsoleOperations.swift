@@ -55,6 +55,8 @@ extension WitnessAppModel {
             return .init(
                 message: alertDeliveryError == nil
                     ? "Test sent." : "A destination failed. Check its settings.")
+        case "monitorLink":
+            return try changeMonitorLink(c)
         case "planWindow", "cancelWindow":
             guard configuration.monitorTargets.contains(where: { $0.id == c.target }),
                   c.revision == windowRevision(c.target, base: consoleRevision) else { throw ConsoleError.conflict }

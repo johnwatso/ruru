@@ -9,31 +9,49 @@ extension ConsolePage {
           if($('#appearance'))$('#appearance').value=document.documentElement.dataset.theme;
         }
         try{theme(localStorage.getItem('ruru.appearance'))}catch{theme('system')}
-        let page=location.hash==='#Incidents'?'Incidents':'Overview', service='', csrf='', busy=false, reading=false, last=0, delay=5000, timer, note;
-        // Store only random keys in history. Resource identities live in this signed-in tab.
+        // Fragments carry opaque, stable locators for authenticated reads. Node identities,
+        // drafts, filters and other interaction state remain in this tab only.
+        function locationRoute(){
+          const match=/^#(Services|Manage|Choose|Overview|Activity|Monitors|Locations|Internet|Incidents|More|Remote%20Access|Users|Settings|Notifications|Passkeys|Storage|Audit%20Log)(?:\/([a-f0-9]{32}))?$/.exec(location.hash);
+          const page=match?decodeURIComponent(match[1]):'Overview', ref=match?.[2]||'';
+          return {page,ref,service:ref&&['Services','Manage','Activity'].includes(page)?'@'+ref:''};
+        }
+        let {page,service,ref}=locationRoute(), csrf='', busy=false, reading=false, last=0, delay=5000, timer, note;
         const routes=new Map();
-        let position='', node='', check='', readiness=false;
+        let position='', node='', check='', readiness=false, restore;
+        history.scrollRestoration='manual';
+        const address=()=>'#'+encodeURIComponent(page)+(ref?'/'+ref:'');
         function remember(replace){
           position=crypto.randomUUID();
-          routes.set(position,{page,service,node,check,readiness});
+          routes.set(position,{page,service,node,check,readiness,ref});
           if(routes.size>100)routes.delete(routes.keys().next().value);
-          history[replace?'replaceState':'pushState']({key:position},'');
+          history[replace?'replaceState':'pushState']({key:position},'',address());
+        }
+        const fields=()=>[...app.querySelectorAll('#filter,.filters select,#range')];
+        const disclosureKey=el=>el.dataset.record||JSON.stringify([el.closest('article')?.dataset.id,
+          el.closest('section')?.querySelector('h2')?.textContent,el.querySelector('summary')?.textContent]);
+        function context(){
+          return {y:scrollY,values:fields().map(el=>el.value),
+            open:new Set([...app.querySelectorAll('details[open]')].map(disclosureKey))};
         }
         function navigate(route,push){
-          ({page,service='',node='',check='',readiness=false}=route);
+          if(routes.has(position)&&!navigating)routes.get(position).context=context();
+          ({page,service='',node='',check='',readiness=false,ref=''}=route);
+          restore=route.context;
           if(push)remember(false);
           navigating=true;stale();refresh();
         }
         window.addEventListener('popstate',event=>{
           if(!csrf)return;
           const key=event.state?.key, route=routes.get(key);
-          if(key===position)return;
+          if(key===position&&location.hash===address())return;
           if(busy||dirty&&!confirm('Discard unsaved changes?')){
-            history.pushState({key:position},'');return
+            history.pushState({key:position},'',address());return
           }
           if(box.open)box.close('cancel');
+          navigate(route||locationRoute(),false);
           position=key||'';
-          navigate(route||{page:'Overview'},false);
+          if(!route)remember(true);
         });
         function tell(text,timeout=6500){
           clearTimeout(note); $('#notice').textContent=text;
@@ -55,7 +73,7 @@ extension ConsolePage {
           if(slot.isConnected&&!document.hidden)invitationTimer=setTimeout(checkInvitation,10000);
         }
         function locked(){
-          routes.clear();readiness=false;position=node=check=service='';page=location.hash==='#Incidents'?'Incidents':'Overview';
+          routes.clear();readiness=false;position=node=check='';restore=undefined;({page,service,ref}=locationRoute());
           document.title='Ruru';tell('');epoch++; previous=''; throttled=disconnected=navigating=submitted=pendingRefresh=false; refreshed=0;
           csrf=''; last=0; dirty=false; app.classList.remove('old','past'); clearTimeout(timer); box.close(); box.replaceChildren();
           const login=$('#login').content;
@@ -205,17 +223,30 @@ extension ConsolePage {
           }
         }
         setInterval(stale,1000);
+        function applyRange(){
+          const range=$('#range')?.value;
+          if(!range)return;
+          let count=0;
+          for(const entry of app.querySelectorAll('[data-ranges]')){
+            entry.hidden=!entry.dataset.ranges.split(' ').includes(range);
+            if(!entry.hidden)count++;
+          }
+          $('#rangeEmpty').hidden=count>0;
+        }
         function render(html,force){
-          const filters=[...app.querySelectorAll('#filter,.filters select')];
-          const values=filters.map(el=>el.value);
+          const filters=fields(), prior=restore||context(), values=prior.values;
+          const anchor=!force&&scrollY>20?[...app.querySelectorAll('[data-stable]')].find(el=>el.getBoundingClientRect().bottom>0):null;
+          const offset=anchor?.getBoundingClientRect().top;
           const focused=filters.indexOf(document.activeElement);
           const caret=focused===0?filters[0].selectionStart:null;
+          const pickerOpen=!force&&$('#serviceMenu')?.hidden===false;
+          const pickerOffset=$('#serviceMenu')?.scrollTop;
           const active=document.activeElement;
           const reading=active.matches('[data-strip]')?active.getAttribute('aria-valuetext'):null;
           const activeArticle=active.closest('article')?.dataset.id;
-          const disclosureKey=el=>el.dataset.record||JSON.stringify([el.closest('article')?.dataset.id,el.closest('section')?.querySelector('h2')?.textContent,el.querySelector('summary').textContent]);
-          const open=new Set([...app.querySelectorAll('details[open]')].map(disclosureKey));
+          const open=prior.open;
           app.innerHTML=html;
+          if(pickerOpen&&$('#serviceMenu')){setPicker(true);$('#serviceMenu').scrollTop=pickerOffset}
           let heading=$('#content h1');
           if(readiness&&$('#readiness')){
             $('#readiness').hidden=false;$('#topology').hidden=true;
@@ -227,15 +258,15 @@ extension ConsolePage {
             }else{node='';tell('The node is no longer listed. Review the current topology.')}
           }
           theme(document.documentElement.dataset.theme);
-          if(!force){
+          if(!force||restore){
             for(const el of app.querySelectorAll('details')){
               if(open.has(disclosureKey(el)))el.open=true;
             }
-            [...app.querySelectorAll('#filter,.filters select')].forEach((el,i)=>{
+            fields().forEach((el,i)=>{
               if(values[i]!==undefined)el.value=values[i];
-              if(i===focused){el.focus({preventScroll:true});if(caret!==null)el.setSelectionRange(caret,caret)}
+              if(!force&&i===focused){el.focus({preventScroll:true});if(caret!==null)el.setSelectionRange(caret,caret)}
             });
-            if(reading){
+            if(!force&&reading){
               const strip=[...app.querySelectorAll('[data-strip]')].find(s=>s.dataset.strip===active.dataset.strip);
               if(strip){
                 const index=[...strip.children].findIndex(b=>b.dataset.reading===reading);
@@ -243,23 +274,27 @@ extension ConsolePage {
                 strip.focus({preventScroll:true});
               }
             }
-            if(active.matches('button,summary')){
+            if(!force&&active.matches('button,summary')){
               const equivalent=[...app.querySelectorAll(active.tagName)].find(el=>
-                (el.outerHTML===active.outerHTML||el.dataset.node&&el.dataset.node===active.dataset.node||
-                  el.closest('[data-record]')?.dataset.record&&el.closest('[data-record]').dataset.record===active.closest('[data-record]')?.dataset.record)&&el.form?.dataset.target===active.form?.dataset.target&&el.closest('article')?.dataset.id===activeArticle);
+                (el.outerHTML===active.outerHTML||el.dataset.ref&&el.dataset.ref===active.dataset.ref&&el.dataset.page===active.dataset.page||el.dataset.node&&el.dataset.node===active.dataset.node||
+                  el.closest('[data-record]')?.dataset.record&&el.closest('[data-record]').dataset.record===active.closest('[data-record]')?.dataset.record)&&!!el.closest('.picker')===!!active.closest('.picker')&&el.form?.dataset.target===active.form?.dataset.target&&el.closest('article')?.dataset.id===activeArticle);
               equivalent?.focus({preventScroll:true});
             }
           }else if(navigating){
             scrollTo(0,0);$('#content').focus({preventScroll:true});
           }
-          filter();
-          if(force&&check){
-            const target=[...app.querySelectorAll('article')].find(el=>el.dataset.id===check);
+          filter();applyRange();
+          if(restore){scrollTo(0,restore.y);restore=undefined}
+          else if(anchor){
+            const item=[...app.querySelectorAll('[data-stable]')].find(el=>el.dataset.stable===anchor.dataset.stable);
+            if(item)scrollBy(0,item.getBoundingClientRect().top-offset);
+          }else if(force&&(check||ref&&['Monitors','Incidents'].includes(page))){
+            const target=[...app.querySelectorAll('[data-anchor]')].find(el=>ref?el.dataset.anchor===ref:el.dataset.id===check);
             if(target){
               target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
               const results=target.querySelector('[data-results]');
               if(results)results.open=true;
-            }
+            }else tell('This item is no longer in the current view.');
           }
           document.title=(heading?.textContent||page)+' · Ruru';
         }
@@ -347,14 +382,13 @@ extension ConsolePage {
         function availability(result,form){
           const name=form.closest('article')?.dataset.name;
           show(name?'Availability · '+name:'Availability',result.periods?.length?
-            'Successful share of conclusive checks in hourly buckets. Unknown, paused and missed checks add no uptime. This measures checks, not elapsed time.':
+            'Recorded checks in hourly buckets. The first hour can overlap the start. Maintenance checks are included. Missing intervals have no samples. These counts cannot establish uptime.':
             'No stored observations available.');
           for(const period of result.periods||[]){
             const {label,checks,ok,unknown,latency}=period;
             const row=document.createElement('section'), title=document.createElement('h3');
             const counts=document.createElement('p');
-            const share=checks?Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:2}).format(ok/checks):'No conclusive checks';
-            title.textContent=label+' · '+share;
+            title.textContent=label+' · '+(checks+unknown)+' observations';
             counts.textContent=(checks+unknown)?ok+' passed · '+(checks-ok)+' failed · '+unknown+' unknown':'No observations';
             row.append(title,counts);
             if(checks+unknown){
@@ -397,19 +431,52 @@ extension ConsolePage {
             tell(message,10000);
           }finally{busy=false;app.inert=false;schedule()}
         }
+        function setPicker(open){
+          const menu=$('#serviceMenu');
+          if(!menu)return;
+          menu.hidden=!open;
+          $('#servicePicker').setAttribute('aria-expanded',String(open));
+        }
+        document.addEventListener('keydown',e=>{
+          if(e.key==='Escape'&&$('#serviceMenu:not([hidden])')){
+            setPicker(false);$('#servicePicker').focus();
+          }
+        });
+        document.addEventListener('focusin',e=>{
+          if(!e.target.closest('.picker')&&$('#serviceMenu:not([hidden])'))setPicker(false);
+        });
         document.addEventListener('click',e=>{
+          if(e.target.closest('#servicePicker')){setPicker($('#serviceMenu').hidden);return}
+          if($('#serviceMenu:not([hidden])'))setPicker(false);
           if(e.target.closest('.skip')){e.preventDefault();$('#content').focus();return}
           const b=e.target.closest('button'); if(!b||busy)return;
+          if(b.hasAttribute('data-cancel-rename')){
+            const editor=b.closest('.rename'), form=editor.querySelector('form');
+            form.reset();form.classList.remove('edited','changed');
+            form.querySelector('.formError')?.remove();
+            dirty=!!app.querySelector('form.edited');
+            editor.open=false;editor.querySelector('summary').focus();stale();
+            if(!dirty)refresh(false);
+            return
+          }
+          if(b.dataset.reveal){
+            const part=document.getElementById(b.dataset.reveal);
+            if(part){
+              if(part.matches('details'))part.open=true;
+              part.tabIndex=-1;part.focus({preventScroll:true});part.scrollIntoView({block:'center'});
+            }
+            return
+          }
           if(b.hasAttribute('data-return')){history.back();return}
           if(b.dataset.inspect){
             if(dirty&&!confirm('Discard unsaved changes?'))return;
-            navigate({page:'Services',service:b.dataset.inspect,readiness:true},true);return
+            navigate({page:'Services',service:b.dataset.inspect,ref:b.dataset.ref,readiness:true},true);return
           }
-          if(b.dataset.node){navigate({page,service,node:b.dataset.node},true);return}
+          if(b.dataset.node){navigate({page,service,ref,node:b.dataset.node},true);return}
           if(b.id==='refresh'||b.dataset.page){
             if(dirty&&!confirm('Discard unsaved changes?'))return;
             if(b.id==='refresh'){refresh();return}
-            navigate({page:b.dataset.page,service:b.dataset.service,check:b.dataset.check},true);
+            navigate({page:b.dataset.page,service:b.dataset.service,ref:b.dataset.ref,check:b.dataset.check},true);
             return;
           }
           if(b.id==='signin'||b.id==='register')run(async()=>{
@@ -474,9 +541,10 @@ extension ConsolePage {
               a.href=URL.createObjectURL(new Blob([decode(r.file)]));a.download=r.name;a.click();
               setTimeout(()=>URL.revokeObjectURL(a.href),5000);
             }
-            if(data.action.startsWith('logout'))locked();
+            if(data.action==='adminRename')f.closest('details').open=false;
+            if(data.action.startsWith('logout')){history.replaceState(null,'','#Overview');locked()}
             else if(['history','testMonitor'].includes(command.action))return;
-            else {submitted=true;stale();if(data.action==='removeService'){page='Choose';service=node='';remember(true)} await refresh();}
+            else {submitted=true;stale();if(data.action==='removeService'){page='Choose';ref=service=node='';remember(true)} await refresh();}
           },f);
         });
         document.addEventListener('input',e=>{
@@ -486,6 +554,7 @@ extension ConsolePage {
           if(e.target.closest('.filters')||e.target.id==='filter')filter();
         });
         document.addEventListener('change',e=>{
+          if(e.target.id==='range')applyRange();
           if(e.target.id==='appearance'){
             theme(e.target.value);
             try{localStorage.setItem('ruru.appearance',e.target.value)}catch{}

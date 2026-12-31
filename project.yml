@@ -37,7 +37,9 @@ targets:
   WitnessKit:
     type: framework
     platform: macOS
-    sources: [Sources/WitnessKit]
+    sources:
+      - Sources/WitnessKit
+      - Clients/RuruClient/Sources/RuruClient/RuruApplicationDiagnostics.swift
     dependencies:
       - package: DuckDB
     settings:

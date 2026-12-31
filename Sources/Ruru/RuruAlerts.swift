@@ -232,9 +232,9 @@ enum ParticipantActivityKind: String, Equatable {
     var source: String {
         switch self {
         case .applicationReady, .operationalUnknown: "Application-reported"
-        case .onBattery, .lowBattery, .powerRestored, .sessionEnding: "SwiftBot-reported"
+        case .onBattery, .lowBattery, .powerRestored, .sessionEnding: "Application-reported"
         case .operationalReady, .operationalSynchronizing, .operationalOutdated, .operationalDegraded:
-            "SwiftBot-reported"
+            "Application-reported"
         case .operationalUnavailable, .failoverProtectionImpaired, .failoverProtectionRestored:
             "Ruru-observed"
         }

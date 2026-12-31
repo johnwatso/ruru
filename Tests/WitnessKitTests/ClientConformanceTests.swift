@@ -97,6 +97,58 @@ final class ClientConformanceTests: XCTestCase {
         XCTAssertNil(released.standbyEvidence)
     }
 
+    func testPairedDiagnosticsAreDiscoverablePrivateAndCannotSubstituteForReadinessOrAuthority() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let store = try LeaseStore(databaseURL: folder.appendingPathComponent("diagnostics.duckdb"))
+        let nodes = ["one", "two"].map { WitnessNodeToken(nodeID: $0, token: UUID().uuidString) }
+        let server = try WitnessHTTPServer(store: store, services: [
+            .init(clusterID: "bot", token: token, nodeTokens: nodes, requireLeaseSessions: true)
+        ])
+        let port = try await server.start(bindAddress: "127.0.0.1", port: 0)
+        defer { Task { await server.stop() } }
+        let endpoint = URL(string: "http://127.0.0.1:\(port)")!
+        let a = client(endpoint, node: "one", token: nodes[0].token)
+        let b = client(endpoint, node: "two", token: nodes[1].token)
+        let fallback = try await client(endpoint, node: "legacy", token: token).describe()
+        XCTAssertTrue(fallback.supports("operationalStatus"))
+        XCTAssertFalse(fallback.supports("applicationDiagnostics"))
+        let service = try await b.describe()
+        XCTAssertTrue(service.supports("applicationDiagnostics"))
+        _ = try await store.setControl(.init(priority: ["one", "two"]), for: "bot", operationID: UUID())
+        _ = try await a.reportCandidate(ready: true)
+        let grant = try await a.acquire()
+        _ = try await b.reportCandidate(ready: true)
+        try await b.reportPresence(role: .standby)
+        try await b.reportOperationalStatus(document: .init(
+            app: .init(id: "app.worker", name: "Queue Worker"), state: .degraded,
+            components: [.init(id: "storage", name: "Archive storage", state: .ready)],
+            metrics: [.init(id: "jobs", name: "Pending jobs", value: 3, unit: "count")]), dependencies: ["storage"])
+        let unready = try await a.describe()
+        XCTAssertEqual(unready.standbyEvidence?.readyCount, 0)
+        XCTAssertEqual(unready.lease?.term, grant.term)
+        XCTAssertEqual(unready.lease?.ownerNodeID, "one")
+        let reports = await server.operationalStatus.snapshot()
+        let detail = try XCTUnwrap(reports.first { $0.nodeID == "two" }?.diagnostics)
+        XCTAssertEqual(detail.app.name, "Queue Worker")
+        XCTAssertEqual(detail.labels.first?.dependency, true)
+        XCTAssertEqual(detail.metrics.first?.value, 3)
+        var request = URLRequest(url: endpoint.appendingPathComponent("v1/service"))
+        request.setValue("Bearer " + nodes[0].token, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("Queue Worker"))
+        try await b.reportOperationalStatus(document: .init(app: .init(id: "app.worker", name: "Queue Worker"),
+            state: .ready, components: [.init(id: "storage", name: "Archive storage", state: .degraded)]))
+        let ready = try await a.describe()
+        XCTAssertEqual(ready.standbyEvidence?.readyCount, 1)
+        let after = try await store.snapshot()
+        XCTAssertTrue(after.participantActivity.isEmpty)
+        XCTAssertEqual(after.leases.first?.ownerNodeID, "one")
+        XCTAssertEqual(after.leases.first?.term, grant.term)
+        try await a.release(grant)
+    }
+
     func testPublicHealthIsUnauthenticatedAndContainsReadinessOnly() async throws {
         let (server, endpoint, _) = try await authority()
         defer { Task { await server.stop() } }

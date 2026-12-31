@@ -106,6 +106,12 @@ digits, `.`, `_`, `-`), not user-provided prose. Clients must call
 authorities remain compatible. The typed `RuruLeaseClient.reportOperationalStatus`
 method is the supported Swift integration boundary.
 
+Paired clients may discover [applicationDiagnostics v1](OPERATIONAL_STATUS_API.md#optional-application-diagnostics-v1)
+and pass a typed status document to `reportOperationalStatus(document:dependencies:)`.
+The optional labels, dependency flags and measurements are local display
+evidence. They cannot grant a lease, establish a workload confirmation, or
+change standby eligibility. Keep the original report for older authorities.
+
 ## Application confirmation (v1)
 
 Discover `applicationConfirmation` first. After a worker has verified its workload

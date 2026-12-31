@@ -107,6 +107,17 @@ struct WitnessConfiguration: Codable, Equatable {
     var serviceCoordinationPolicies: [String: CoordinationPolicy] = [:]
     /// Reachability targets. Observation only; independent of guarded services.
     var monitorTargets: [MonitorTarget] = []
+    /// Service metadata ID → monitor ID → first eligible observation time.
+    /// Changing a link never changes policy, alert scope or an active probe.
+    var serviceMonitorLinks: [String: [String: Date]] = [:]
+
+    mutating func removeMonitor(id: String) {
+        monitorTargets.removeAll { $0.id == id }
+        for service in serviceMonitorLinks.keys {
+            serviceMonitorLinks[service]?[id] = nil
+            if serviceMonitorLinks[service]?.isEmpty == true { serviceMonitorLinks[service] = nil }
+        }
+    }
 
     func coordinationPolicy(for serviceID: String) -> CoordinationPolicy {
         serviceCoordinationPolicies[serviceID] ?? .init()
@@ -151,6 +162,7 @@ struct WitnessConfiguration: Codable, Equatable {
         services.removeAll { $0.id == id }
         servicePrimaryPreferences.removeValue(forKey: id)
         serviceCoordinationPolicies.removeValue(forKey: id)
+        serviceMonitorLinks.removeValue(forKey: id)
     }
 
     static func validNames(_ names: [String: String]) -> Bool {
@@ -162,7 +174,7 @@ struct WitnessConfiguration: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case setup, bindAddress, port, publicEndpoint, startAutomatically, tunnel, alerts, services, servicePrimaryPreferences, serviceCoordinationPolicies, monitorTargets
+        case setup, bindAddress, port, publicEndpoint, startAutomatically, tunnel, alerts, services, servicePrimaryPreferences, serviceCoordinationPolicies, monitorTargets, serviceMonitorLinks
     }
 
     init(from decoder: Decoder) throws {
@@ -178,6 +190,7 @@ struct WitnessConfiguration: Codable, Equatable {
         serviceCoordinationPolicies = try values.decodeIfPresent([String: CoordinationPolicy].self, forKey: .serviceCoordinationPolicies) ?? [:]
         servicePrimaryPreferences = try values.decodeIfPresent([String: WitnessPrimaryPreference].self, forKey: .servicePrimaryPreferences) ?? [:]
         monitorTargets = try values.decodeIfPresent([MonitorTarget].self, forKey: .monitorTargets) ?? []
+        serviceMonitorLinks = try values.decodeIfPresent([String: [String: Date]].self, forKey: .serviceMonitorLinks) ?? [:]
     }
 
     var isValid: Bool {
@@ -191,6 +204,14 @@ struct WitnessConfiguration: Codable, Equatable {
               Set(services.map(\.id)).count == services.count else { return false }
         guard monitorTargets.count <= MonitorTarget.maxTargets, monitorTargets.allSatisfy(\.isValid),
               Set(monitorTargets.map(\.id)).count == monitorTargets.count else { return false }
+        let monitorIDs = Set(monitorTargets.map(\.id))
+        guard serviceMonitorLinks.count <= services.count,
+              Set(serviceMonitorLinks.keys).isSubset(of: Set(services.map(\.id))),
+              serviceMonitorLinks.values.allSatisfy({ links in
+                  !links.isEmpty && links.count <= monitorIDs.count && links.allSatisfy {
+                      monitorIDs.contains($0.key) && $0.value.timeIntervalSinceReferenceDate.isFinite
+                  }
+              }) else { return false }
         guard ["127.0.0.1", "0.0.0.0", "::1"].contains(bindAddress), (1...65535).contains(port) else { return false }
         guard UUID(uuidString: tunnel.instanceID) != nil else { return false }
         if !tunnel.hostname.isEmpty || !tunnel.tunnelID.isEmpty || !tunnel.accountID.isEmpty {

@@ -51,39 +51,62 @@ extension WitnessAppModel {
                 content += UI.panel("Invitations", "<p>To invite someone, choose Full management in Settings → WebUI on the Ruru Mac. This applies to everyone.</p>")
             }
         }
-        var people = UI.row(user.ownerName, user.isOwner ? "Owner · You" : "Owner")
+        let canRename = user.isOwner && console.scope == .full
+        func person(_ id: String, _ name: String, _ role: String, actions: String = "") -> String {
+            let current = user.isOwner ? id == "owner" : id != "owner" && id == user.memberID
+            let label = role + (current ? " · You" : "")
+            let rename = canRename ? """
+                <details class=rename data-record='rename-\(id.escaped)'>
+                <summary>Rename<span class=sr> \(name.escaped)</span></summary>
+                \(UI.form("adminRename", "Save name", id, name,
+                    "<label>Display name<input name=name required autocomplete=off value='\(name.escaped)'></label>",
+                    css: "primary"))
+                <button type=button class=link data-cancel-rename>Cancel</button></details>
+                """ : ""
+            return """
+                <div class='person line'><div class=row><span><b>\(name.escaped)</b><small>\(label.escaped)</small></span>
+                <div class=actions>\(actions)</div></div>\(rename)</div>
+                """
+        }
+        var people = person("owner", user.ownerName, "Owner")
         for admin in user.people {
-            var controls = "Admin"
+            var actions = ""
+            var role = "Admin"
             if user.isOwner {
                 if admin.online > 0 {
-                    controls += " · \(admin.online) active " + (admin.online == 1 ? "session" : "sessions")
-                    controls += UI.form(
+                    role += " · \(admin.online) active " + (admin.online == 1 ? "session" : "sessions")
+                    actions += UI.form(
                         "adminEnd", "Sign out", admin.id, "", "", "Sign \(admin.name) out of all browsers?")
                 }
-                controls += UI.form(
+                actions += UI.form(
                     "adminRemove", "Remove access", admin.id, "", "",
                     "Remove all passkeys and end every session for \(admin.name)?", css: "danger")
-            } else if admin.name == user.name {
-                controls += " · You"
             }
-            people += UI.row(admin.name, controls)
+            people += person(admin.id, admin.name, role, actions: actions)
         }
-        people += "<p>Display names are set on the Ruru Mac in Settings → WebUI.</p>"
-        if !user.isOwner { people += "<p>Only the owner can invite or remove users.</p>" }
-        return content + UI.panel("People with access", people)
+        if canRename {
+            people += "<small>Use a unique name of up to 40 characters. Owner is reserved. Changing the name keeps the same role and passkeys.</small>"
+        } else if user.isOwner {
+            people += "<p>Rename users in Settings → WebUI → Administrators on the Ruru Mac, or enable Full management there.</p>"
+        } else {
+            people += "<p>Only the owner can invite, rename or remove users in this console.</p>"
+        }
+        return UI.panel("People with access", people) + content
     }
 
-    private func consoleContent(_ requested: String, _ id: String, _ user: ConsoleIdentity) -> String {
+    private func consoleContent(_ requested: String, _ selection: String, _ user: ConsoleIdentity) -> String {
         let page =
             (UI.names + ["Audit Log", "More", "Manage", "Choose", "Notifications", "Passkeys", "Storage"])
                 .contains(requested)
             ? requested : "Overview"
         let services = configuration.guardedServices
-        let current = services.first(where: { $0.id == id }) ?? services.first
+        let id = selection.hasPrefix("@")
+            ? services.first(where: { "@" + UI.routeID("Services", $0.id) == selection })?.id ?? selection : selection
+        let current = id.isEmpty ? services.first : services.first(where: { $0.id == id })
         let rev = consoleRevision
         var html = "<div class=title><h1>\(page.escaped)</h1></div>"
         switch page {
-        case "Overview": html += overviewPage()
+        case "Overview": html = overviewPage()
         case "Services", "Choose", "Manage":
             if let current, page == "Services", services.count == 1 || current.id == id {
                 var view = serviceScreen(current)
@@ -91,8 +114,10 @@ extension WitnessAppModel {
                 view.recoveryRows = history.isEmpty ? "<p>No recent recovery or ownership records.</p>" : history.map {
                     UI.event($0.title, $0.detail, $0.time.formatted(date: .abbreviated, time: .standard), 6)
                 }.joined()
-                let entries = operationalEvents(current, includeAlerts: false)
-                view.activity = entries.prefix(4).map { $0.html(compact: true) }.joined()
+                let entries = operationalEvents(current, includeAlerts: true)
+                view.activity = UI.eventFeed(entries, service: current.id)
+                let incidents = alertSnapshot.openIncidents.filter { $0.relatedService == current.id }
+                    .sorted { $0.attentionOrder < $1.attentionOrder }
                 func activity(_ id: String) -> String {
                     entries.lazy.filter { $0.node == id }.prefix(6).map { $0.html(compact: false) }.joined()
                 }
@@ -101,7 +126,9 @@ extension WitnessAppModel {
                 return UI.shell(
                     page,
                     UI.service(view, transfer: transferProgress(current, screen: view),
-                               switching: pendingHandover(current, screen: view)) + pairingPanel(current)
+                               switching: pendingHandover(current, screen: view), incidents: incidents,
+                               monitors: monitorOverview(associatedMonitors(current), linked: true),
+                               links: monitorLinkEditor(current), shared: possibleSharedIssues(service: current), choices: services) + pairingPanel(current)
                         + pairingPanel(nil), title: current.name, user: user, incidents: alertSnapshot.openIncidents.count)
             }
             if let current, page == "Manage", current.id == id {
@@ -113,6 +140,7 @@ extension WitnessAppModel {
                 list += UI.serviceCard(serviceScreen(s, summaryRevision: rev)) + pairingPanel(s)
             }
             html = "<div class=title><h1>Services</h1></div>" + pairingPanel(nil)
+            if !id.isEmpty && current == nil { html += "<p>This service is no longer listed. Choose a current service.</p>" }
             if !list.isEmpty { html += UI.panel("Guarded services", UI.filters("Search services", ["Running", "Protected", "Unprotected", "Unverified"]) + list) }
             else { html += UI.empty("No services configured", "Invite an installation or create a custom service below.", 1) }
             html += UI.panel(

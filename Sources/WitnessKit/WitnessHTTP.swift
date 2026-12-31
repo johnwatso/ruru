@@ -351,7 +351,7 @@ struct WitnessRouter: Sendable {
             do {
                 let started = ContinuousClock.now
                 async let roles = participants.snapshot()
-                async let reports = operationalStatus.snapshot()
+                async let reports = operationalStatus.readinessSnapshot(for: cluster)
                 let status = try await store.status(for: cluster)
                 let samples = await (roles, reports)
                 let duration = started.duration(to: .now).components
@@ -364,7 +364,8 @@ struct WitnessRouter: Sendable {
                                                                              authorityBuild: authorityBuild,
                                                                              rotationAvailable: rotator != nil,
                                                                              rotationPending: identity.usedPrevious,
-                                                                             standbyEvidence: evidence))
+                                                                             standbyEvidence: evidence,
+                                                                             applicationDiagnostics: identity.nodeID != nil && !identity.usedPrevious))
                 return LeaseReply(status: 200, body: body)
             } catch { return .error("authority_unavailable", status: 503) }
         }

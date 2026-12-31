@@ -11,6 +11,53 @@ final class WitnessConfigurationTests: XCTestCase {
         return configuration
     }
 
+    func testMonitorLinksRoundTripAndArePrunedWithEitherResource() throws {
+        let second = GuardedService(name: "Other", clusterID: "other")
+        let site = MonitorTarget(name: "Site", kind: .tcp, host: "example.com", port: 443, purpose: .internet)
+        let linked = Date(timeIntervalSince1970: 1_800_000_000)
+        var configuration = configured(bot, second)
+        configuration.monitorTargets = [site]
+        let data = try JSONEncoder().encode(configuration)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy["serviceMonitorLinks"] = nil
+        let restored = try JSONDecoder().decode(WitnessConfiguration.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertTrue(restored.serviceMonitorLinks.isEmpty)
+        configuration.serviceMonitorLinks = [bot.id: [site.id: linked], second.id: [site.id: linked]]
+        XCTAssertTrue(configuration.isValid)
+        let backup = try RuruBackup(configuration: configuration, leases: nil).encoded()
+        let copy = try XCTUnwrap(RuruBackup.read(backup).configuration)
+        XCTAssertEqual(copy.serviceMonitorLinks, configuration.serviceMonitorLinks)
+        var invalid = configuration
+        invalid.serviceMonitorLinks[bot.id] = ["missing": linked]
+        XCTAssertFalse(invalid.isValid)
+        invalid.serviceMonitorLinks = ["removed": [site.id: linked]]
+        XCTAssertFalse(invalid.isValid)
+        try configuration.removeGuardedService(id: bot.id)
+        configuration.services.append(.init(name: bot.name, clusterID: bot.clusterID))
+        XCTAssertEqual(configuration.serviceMonitorLinks, [second.id: [site.id: linked]])
+        configuration.removeMonitor(id: site.id)
+        XCTAssertTrue(configuration.serviceMonitorLinks.isEmpty)
+        XCTAssertTrue(configuration.isValid)
+    }
+
+    func testMonitorLinkMapUsesExistingResourceBounds() {
+        var configuration = WitnessConfiguration()
+        let linked = Date()
+        configuration.monitorTargets = (0..<MonitorTarget.maxTargets).map { n in
+            MonitorTarget(name: "Target \(n)", kind: .tcp, host: "example.com", port: 443)
+        }
+        let targets = Dictionary(uniqueKeysWithValues: configuration.monitorTargets.map { ($0.id, linked) })
+        for n in 0..<32 {
+            let service = GuardedService(name: "Service \(n)", clusterID: "group-\(n)")
+            configuration.services.append(service)
+            configuration.serviceMonitorLinks[service.id] = targets
+        }
+        XCTAssertTrue(configuration.isValid)
+        configuration.removeMonitor(id: configuration.monitorTargets[0].id)
+        XCTAssertTrue(configuration.serviceMonitorLinks.values.allSatisfy { $0.count == 31 })
+        XCTAssertTrue(configuration.isValid)
+    }
+
     func testStandbyTargetIsOptInBoundedAndSurvivesConfigurationRoundTrip() throws {
         let old = #"{"id":"00000000-0000-4000-8000-000000000001","name":"Worker","clusterID":"worker"}"#
         var service = try JSONDecoder().decode(GuardedService.self, from: Data(old.utf8))

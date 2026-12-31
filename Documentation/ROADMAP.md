@@ -20,6 +20,24 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
+## 2026-12-31 — Adaptive WebUI and account names
+
+- Overview reflects the whole installation, including setup and monitoring alone.
+  Service pages separate reported work, ownership and recovery eligibility. Each
+  uses the same authority snapshot and existing readiness assessment.
+- Added optional versioned application evidence to the Swift client and
+  status API. Bounded, escaped measurements and dependencies inform inspection
+  only. Existing participants keep their original contract.
+- Added explicit service-to-monitor links, possible shared connectivity incidents,
+  scoped activity, observed history and linkable detail views. Incomplete samples
+  cannot establish uptime. The owner with Full management can rename a user,
+  including their own account, with passkey verification and an audit record.
+- [Local checks and screenshots](WEB_UI_ACCEPTANCE.md) cover 498 Xcode tests,
+  20 installations, both appearances, Chromium, WebKit and a disposable passkey
+  rehearsal. The [fixture guide](WEB_UI_FIXTURES.md) describes reproduction.
+  Physical Intel, remote, assistive technology and production verification
+  remain open. Run fresh release qualification on the exact shipping revision.
+
 ## 2026-12-31 — Receiver commit boundary
 
 - Qualification rejected a second delayed acceptance in 26a. Check the captured session, installed lease and both deadlines before committing local work. Preserve refused attempts and exercise a forced pause without a successor in 26d. Keep the term-only external receiver and archived failure as negative controls. Remote delivery still needs receiver enforcement or reconciliation.

@@ -149,6 +149,7 @@ final class RuruClientTests: XCTestCase {
         XCTAssertEqual(description.leaseSeconds, 60)
         XCTAssertTrue(description.supports("lease"))
         XCTAssertFalse(description.supports("coordination"))
+        XCTAssertFalse(description.supports("applicationDiagnostics"))
         XCTAssertFalse(description.supports("lease", version: 2))
         XCTAssertEqual(StubProtocol.requests.first?.httpMethod, "GET")
     }
@@ -162,6 +163,64 @@ final class RuruClientTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/v1/operational-status/report")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
         XCTAssertEqual(body["state"] as? String, "degraded")
+        XCTAssertNil(body["diagnostics"])
+    }
+
+    func testTypedOperationalDiagnosticsSendOnlyThePrivatePushProfile() async throws {
+        StubProtocol.replies = [(200, #"{"version":1,"accepted":true}"#)]
+        let document = RuruStatusDocument(
+            app: .init(id: "app.jobs", name: "Job Worker", version: "omitted-version", build: "omitted-build"),
+            state: .degraded, reasonCode: "retrying", uptimeSeconds: 130,
+            components: [.init(id: "storage", name: "Archive storage", state: .degraded, reasonCode: "unavailable")],
+            metrics: [.init(id: "queued", name: "Queued jobs", value: 14, unit: "count")],
+            links: [.init(rel: .dashboard, title: "Admin", url: URL(string: "https://private.example.org/")!)])
+        try await client().reportOperationalStatus(document: document, dependencies: ["storage"])
+        XCTAssertEqual(StubProtocol.requests.count, 1)
+        let request = try XCTUnwrap(StubProtocol.requests.first)
+        XCTAssertEqual(request.url?.path, "/v1/operational-status/report")
+        let data = try XCTUnwrap(request.httpBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let metadata = try XCTUnwrap(body["diagnostics"] as? [String: Any])
+        let checks = try XCTUnwrap(body["components"] as? [[String: Any]])
+        XCTAssertEqual(body["state"] as? String, "degraded")
+        XCTAssertEqual(checks.first?["namespace"] as? String, "app.jobs")
+        XCTAssertEqual(checks.first?["reasonCode"] as? String, "unavailable")
+        XCTAssertEqual(metadata["version"] as? Int, 1)
+        XCTAssertNil(metadata["state"])
+        XCTAssertEqual(metadata["reasonCode"] as? String, "retrying")
+        XCTAssertEqual((metadata["labels"] as? [[String: Any]])?.first?["dependency"] as? Bool, true)
+        XCTAssertEqual((metadata["metrics"] as? [[String: Any]])?.first?["value"] as? Int, 14)
+        for forbidden in ["omitted-version", "omitted-build", "private.example.org", "uptimeSeconds", "links"] {
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(forbidden))
+        }
+    }
+
+    func testUnsafeOrOversizeDiagnosticReportsAreRejectedLocally() async {
+        let app = RuruStatusDocument.App(id: "worker", name: "Job Worker")
+        let component = RuruStatusDocument.Component(id: "queue", name: "Queue", state: .ready)
+        let oversized = (0..<16).map {
+            RuruStatusDocument.Component(id: "component" + String(repeating: "x", count: 35) + String($0),
+                name: "Background worker queue processing service", state: .degraded,
+                reasonCode: String(repeating: "a", count: 48))
+        }
+        let invalid: [RuruStatusDocument] = [
+            .init(app: .init(id: "app", name: "Bearer private"), state: .ready),
+            .init(app: .init(id: "app", name: "a<style>"), state: .ready),
+            .init(app: app, state: .ready, components: [component, component]),
+            .init(app: app, state: .ready, metrics: [.init(id: "n", name: "Count", value: .nan)]),
+            .init(app: app, state: .ready, metrics: [.init(id: "n", name: "Count", value: 1, unit: "unknown")]),
+            .init(app: .init(id: String(repeating: "a", count: 48), name: "Worker"), state: .ready,
+                  components: oversized)
+        ]
+        for document in invalid {
+            do { try await client().reportOperationalStatus(document: document); XCTFail("Sent invalid diagnostics") }
+            catch { XCTAssertEqual(error as? RuruError, .invalidRequest) }
+        }
+        do {
+            try await client().reportOperationalStatus(document: .init(app: app, state: .ready), dependencies: ["other"])
+            XCTFail("Allowed a dependency outside this report")
+        } catch { XCTAssertEqual(error as? RuruError, .invalidRequest) }
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
     }
 }
 

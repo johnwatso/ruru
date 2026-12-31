@@ -17,7 +17,7 @@ extension ConsoleService {
             switch self {
             case .pass: .good
             case .fail: .bad
-            case .warning, .stale: .warn
+            case .warning: .warn
             default: .quiet
             }
         }
@@ -130,7 +130,7 @@ extension ConsolePage {
     static func readinessLink(_ s: ConsoleService) -> String {
         let tone: Tone = s.protected && !s.standbyShortfall ? .good : s.running && s.available && s.managed ? .warn : .quiet
         return """
-            <button class=inspect data-inspect='\(s.id.escaped)' aria-label='\(s.protection) · Inspect recovery readiness for \(s.name.escaped)'>
+            <button class=inspect data-ref='\(routeID("Services", s.id))' data-inspect='\(s.id.escaped)' aria-label='\(s.protection) · Inspect recovery readiness for \(s.name.escaped)'>
             \(badge(s.protection, tone))</button>
             """
     }

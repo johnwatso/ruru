@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import RuruAlerting
 import WitnessKit
 
 struct ConsoleService: Sendable {
@@ -11,6 +12,7 @@ struct ConsoleService: Sendable {
         var contact: String = "Presence unknown"
         var active = false
         var report: String?
+        var diagnostics: ApplicationEvidence?
         var reportIssue = false
         var reportUnknown = false
         var freshFor: Double = .infinity
@@ -196,7 +198,7 @@ extension ConsolePage {
             + "</span><span class=outdated>Last observation</span>"
     }
 
-    private static func serviceIcon(_ s: ConsoleService) -> String {
+    static func serviceIcon(_ s: ConsoleService) -> String {
         if s.icon.isEmpty { return "<span class='serviceIcon generic'>\(icon(12))</span>" }
         return "<span class=serviceIcon><img src='\(s.icon)' alt=''></span>"
     }
@@ -227,11 +229,13 @@ extension ConsolePage {
         return form("switch", icon(16) + label.escaped, s.id, s.rev, hidden("node", node.id), review, css: "operational")
     }
 
-    static func service(_ s: ConsoleService, transfer: String = "", switching: Bool = false) -> String {
+    static func service(
+        _ s: ConsoleService, transfer: String = "", switching: Bool = false, incidents: [AlertIncident] = [],
+        monitors: String = "", links: String = "", shared: String = "", choices: [GuardedService] = []
+    ) -> String {
         var panels = ""
-        func device(_ node: ConsoleService.Node, holder: Bool) -> String {
+        func device(_ node: ConsoleService.Node, holder: Bool) {
             let state = s.posture(node, holder: holder)
-            let wire = holder && s.granted ? "holder" : node.ready && !holder && s.available && s.running ? "ready" : ""
             let name = node.name.escaped
             let app = node.report ?? "Unknown"
             let contact = node.contact.escaped
@@ -240,6 +244,7 @@ extension ConsolePage {
             let role = node.role.escaped
             let grant = !s.available ? "Unknown" : holder ? "Term \(s.term) · \(s.remaining)s at update" : "No grant"
             let details = row("Node ID", "<code>\(id)</code>") + row("Selection", node.rank)
+                + row("Pairing", node.paired ? "Paired" : "Unpaired")
                 + row("Connection", node.contactFresh ? "Fresh report" : "Unverified")
                 + row("Last contact", contact) + row("Reported role", role)
                 + row("Application", (app + node.reportAge).escaped)
@@ -247,28 +252,17 @@ extension ConsolePage {
             let activity = node.activity.isEmpty ? "<p>No recent events for this node.</p>" : node.activity
             panels += """
                 <div class=nodePanel data-panel='\(id)' hidden>
-                <button class=link data-return>\(icon(22))\(s.name.escaped) topology</button>
+                <button class=link data-return>\(icon(22))\(s.name.escaped) service path</button>
                 <div class=title><h1>\(name)</h1><span class=outdated>Last observation</span></div>
                 <div class=grid>\(section("Node status", "<span class=observed>\(marker)</span>", details))
                 <div class=stack>\(section("Recovery",link("Manage","Manage",s.id),
                     "<p class=observed>\(state.reason.escaped)</p><p class=observed>\(s.explanation.escaped)</p><span class=observed>\(readinessLink(s))</span>"))
-                \(panel("Recent node activity",activity))</div></div></div>
-                """
-            return """
-                <button class='device \(wire)' data-node='\(id)' aria-label='Inspect \(name)'>
-                <span class=row><i>\(icon(holder ? 11 : 12))</i><b>\(name)</b>\(icon(21))</span>
-                <span class=observed>\(marker)</span><span class=outdated>Last observation</span>
-                <span class=attributes><span>\(node.rank)</span><span>\(contact)</span></span>
-                <span class=attributes><span>Role · \(role)</span><span class='\(node.reportIssue ? "warningText" : "")'>App · \(app.escaped)</span></span>
-                <small class=observed>\(state.reason.escaped)</small></button>
+                \(panel("Recent node activity",activity))</div></div>
+                \(panel("Application report", reports(node.diagnostics)))</div>
                 """
         }
-        var devices = s.owner.map { device($0, holder: true) }
-            ?? "<div class=device>\(empty(s.available ? "No lease holder" : "Owner unknown", s.explanation, 11))</div>"
-        devices += s.otherNodes.map { device($0, holder: false) }.joined()
-        if s.otherNodes.isEmpty {
-            devices += "<div class=device>\(empty("No standby", "Pair another installation to prepare for failover.", 12))</div>"
-        }
+        if let owner = s.owner { device(owner, holder: true) }
+        for node in s.otherNodes { device(node, holder: false) }
         func fact(_ label: String, _ value: String) -> String {
             "<span><small>\(label)</small><b>\(value.escaped)</b></span>"
         }
@@ -313,23 +307,33 @@ extension ConsolePage {
         }
         let posture = switching ? "Handover requested. Verify the target grant and application reports." : s.explanation
         let title = serviceIcon(s) + "<span>\(s.name.escaped)</span>" + icon(17)
-        let controls = form("pair", icon(9) + "Pair a Mac", s.id, s.rev)
-            + link("Manage", icon(8) + "Manage", s.id, css: "")
+        let pair = permission?.permits("pair", target: s.id) == false ? "" : form("pair", icon(9) + "Pair a Mac", s.id, s.rev)
+        let controls = pair + link("Manage", icon(8) + "Manage", s.id, css: "")
+        let incidentLinks = incidents.map { incident in
+            let status = incident.verification == .verified ? incident.severity.title : "Unverified"
+            return destination("Incidents", incident.id, "\(status) · \(incident.ruleName.escaped)" + icon(21))
+        }.joined()
+        let evidence = s.granted ? reports(s.owner?.diagnostics) : "<p>No current owner report to display.</p>"
+        let life = s.displayWindow.isFinite ? "data-lease='\(s.displayWindow)'" : ""
         return """
-            <div id=topology class=stack><div class=title><h1>\(link("Choose",title))</h1><div class=actions>\(controls)</div></div>
-            \(transfer)
-            <section><div class=row><h2>Failover topology</h2>\(serviceBadges(s))</div>
-            <div class=authority><i>\(icon(18))</i><div><b>Ruru authority</b>
-            <small>\(s.authority.escaped) · Lease coordination</small></div><small class=outdated>Lease evidence stale</small><div class="lease observed">\(lease)</div></div>
-            <div class=devices>\(devices)</div>
+            <div id=topology class=stack \(life)>
+            <div class=title>\(servicePicker(title, s, choices))<div class=actions>\(controls)</div></div>
+            \(transfer)\(serviceAdvisory(s, incidents: incidents))\(shared)
+            \(serviceVitals(s))
+            <div class=panorama><div class=stack>\(s.activity)
+            <section class=reports><details id=application><summary>Application report</summary>\(evidence)</details></section>
+            </div><div class=stack>\(relationships(s))\(monitors)</div></div>
+            <section class=serviceControls><div class=row><h2>Recovery readiness</h2>\(serviceBadges(s))</div>
+            <div class=actions>\(incidentLinks)</div>
             <div class='row foot'><div><b class=observed>\(posture.escaped)</b>
             \(s.readinessWarning.map { "<small class='observed warningText'>\($0.escaped)</small>" } ?? "")
             <small class=outdated>Refresh to verify recovery readiness.</small></div>
-            <div class=actions>\(actions)</div></div></section>
-            <div class=grid>\(section("Failover", link("Manage","Edit priority",s.id),policy))
-            \(section("Recent activity",link("Activity","See all",s.id),s.activity.isEmpty ? "<p>No service events yet.</p>" : s.activity))</div>
-            <section class=recovery>\(details("Recovery history", "<p>\(RecoveryRecord.note)</p>" + s.recoveryRows))</section>
-            </div>\(panels)\(readinessPanel(s))
+            <div class=actions>\(actions)</div></div>
+            <details id=leaseFacts><summary>Ownership details</summary>
+            <div class="lease observed">\(lease)</div></details>
+            \(details("Failover policy", policy + link("Manage","Edit priority",s.id)))
+            \(details("Recovery history", "<p>\(RecoveryRecord.note)</p>" + s.recoveryRows))
+            \(links)</section></div>\(panels)\(readinessPanel(s))
             """
     }
 }

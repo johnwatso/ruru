@@ -453,7 +453,7 @@ final class ManagementTests: XCTestCase {
             ConsoleCommand(id: UUID(), action: "history", target: "check", revision: "1", fields: [:]))
         let deniedHistory = await site.handle(history)
         XCTAssertEqual(deniedHistory.status, 401)
-        for action in ["planWindow", "cancelWindow"] {
+        for action in ["planWindow", "cancelWindow", "monitorLink"] {
             let body = try JSONEncoder().encode(
                 ConsoleCommand(id: UUID(), action: action, target: "check", revision: "1", fields: [:]))
             var withoutCSRF = try request("/command", cookie: session)
@@ -551,8 +551,24 @@ final class ManagementTests: XCTestCase {
         XCTAssertNil(pendingAfterFinish)
         let repeated = await site.handle(adminFinish)
         XCTAssertEqual(repeated.status, 401)
-        try await site.renameMember("owner", to: "John")
-        try await site.renameMember(sam.id, to: "Sam")
+        // The browser owner reuses native validation, with explicit scope, fresh
+        // step-up approval, replay protection and a revision for each distinct person.
+        let beforeRename = await site.account
+        let renamedOwner = try await perform("adminRename", ["name": "  John "], target: "owner", revision: "Owner")
+        XCTAssertEqual(renamedOwner.status, 200)
+        let staleRename = try await perform("adminRename", ["name": "Alex"], target: "owner", revision: "Owner")
+        XCTAssertEqual(staleRename.status, 409)
+        let duplicateName = try await perform("adminRename", ["name": "JOHN"], target: sam.id, revision: sam.name)
+        XCTAssertEqual(duplicateName.status, 400)
+        let renamedSam = try await perform("adminRename", ["name": "Sam"], target: sam.id, revision: sam.name)
+        XCTAssertEqual(renamedSam.status, 200)
+        let unchanged = await site.account
+        XCTAssertEqual(beforeRename.keys.map(\.ref), unchanged.keys.map(\.ref))
+        XCTAssertEqual(beforeRename.keys.map(\.member), unchanged.keys.map(\.member))
+        await site.setFullManagement(false)
+        let restrictedRename = try await perform("adminRename", ["name": "Alex"], target: "owner", revision: "John")
+        XCTAssertEqual(restrictedRename.status, 403)
+        await site.setFullManagement(true)
         for rejected in ["john", "OWNER", "", "<script>"] {
             do {
                 try await site.renameMember(sam.id, to: rejected)
@@ -582,9 +598,19 @@ final class ManagementTests: XCTestCase {
         XCTAssertEqual(identity.keys.count, 1)
         XCTAssertEqual(identity.sessions.count, 1)
         XCTAssertTrue(identity.audit.contains { $0.contains("Sam signed in") })
+        XCTAssertTrue(identity.audit.contains { $0.contains("WebUI · Owner") && $0.contains("Renamed Owner to John") })
+        XCTAssertTrue(identity.audit.contains { $0.contains("Renamed " + sam.name + " to Sam") })
+        let activeRename = try await perform("adminRename", ["name": "Sam Lee"], target: sam.id, revision: "Sam")
+        XCTAssertEqual(activeRename.status, 200)
+        let renamedIdentity = await site.identity(samID)
+        XCTAssertEqual(renamedIdentity.name, "Sam Lee")
+        XCTAssertFalse(renamedIdentity.isOwner)
+        XCTAssertEqual(renamedIdentity.memberID, sam.id)
+        XCTAssertEqual(renamedIdentity.sessions.map(\.ref), identity.sessions.map(\.ref))
+        XCTAssertTrue(renamedIdentity.audit.contains { $0.contains("Sam signed in") })
         XCTAssertFalse(identity.audit.contains { $0.contains(invitation) || $0.contains(revocableToken) })
         var samCommand = try request("/command", cookie: samCookie, csrf: samCSRF)
-        for denied in ["trialRoute", "adminInvite", "adminRemove"] {
+        for denied in ["trialRoute", "adminInvite", "adminRemove", "adminRename"] {
             samCommand.body = try JSONEncoder().encode(
                 ConsoleCommand(id: UUID(), action: denied, target: sam.id, revision: "", fields: [:]))
             let result = await site.handle(samCommand)
@@ -874,8 +900,12 @@ extension ManagementTests {
         user.people = [.init(id: "sample", name: "Max", online: 1)]
         func render() -> String { model.renderConsole("Users", "", user) }
         XCTAssertFalse(render().contains("data-action='adminInvite'"))
+        XCTAssertFalse(render().contains("data-action='adminRename'"))
         model.console.permitFixtureService("example", full: true)
         let page = render()
+        XCTAssertEqual(page.components(separatedBy: "data-action='adminRename'").count - 1, 2)
+        XCTAssertTrue(page.contains("data-target='owner' data-rev='John'"))
+        XCTAssertTrue(page.contains("data-target='sample' data-rev='Max'"))
         for label in ["John", "Max", "Invite User", "adminEnd", "adminRemove", "10 minutes"] {
             XCTAssertTrue(page.contains(label), label)
         }
@@ -888,7 +918,7 @@ extension ManagementTests {
         XCTAssertFalse(render().contains("data-action='adminInvite'"))
         user.pending = nil
         user.isOwner = false
-        for action in ["adminInvite", "adminRemove", "adminEnd", "adminCancel"] {
+        for action in ["adminInvite", "adminRemove", "adminEnd", "adminCancel", "adminRename"] {
             XCTAssertFalse(render().contains("data-action='" + action + "'"))
         }
     }

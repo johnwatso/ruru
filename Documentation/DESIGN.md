@@ -91,7 +91,8 @@ the owl wordmark. The [WebUI](REMOTE_ACCESS.md) is off by default.
   Web address, Connection and Owner passkey. Keep the invitation behind
   Copy invitation. Guide the user directly from registration to sign-in.
   Users lists people, pending invitations and owner controls in the browser.
-  Use More → Users on mobile. Display names are edited on the Mac.
+  Use More → Users on mobile. Edit display names on the Mac or as the
+  owner with Full management under Users. Keep roles visible after a rename.
 - Cloudflare setup (assistant and Remote Access) is token → choose one of the
   token's domains → subdomain (default "ruru") with a live address preview →
   Connect, showing a step checklist, then "Reachable from the internet".
@@ -128,6 +129,22 @@ the owl wordmark. The [WebUI](REMOTE_ACCESS.md) is off by default.
 No macOS 26-only APIs, third-party UI libraries or dependencies on SwiftBot's
 app target are permitted. Use the native Sequoia equivalent where SwiftBot uses
 newer Liquid Glass controls.
+
+## Signed-in WebUI
+
+Use the [CodeXr UI](https://codexrui.com/) reference for softly rounded
+controls, restrained translucency on the service switcher, selected states
+and short transitions. Keep the Ruru owl, system typography, quiet lavender
+selection and high-contrast status colours. A solid surface backs incident
+text and observations. Pair colour with words, shapes and disclosure. Keep
+keyboard focus visible and honour reduced motion.
+
+The [adaptive Overview](WEB_UI_OPERATIONS.md) compares services, shows
+infrastructure independently and puts active problems first. The detailed
+reference layout belongs to one service. Its incident summary sits above
+three independent indicators. A timeline shares space with the service path
+and linked checks. On narrow screens keep the same reading order, label
+the facts in each service row and allow all names to wrap.
 
 ## Overview composition
 

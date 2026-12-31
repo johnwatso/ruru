@@ -1,6 +1,11 @@
 # Adding Ruru status to your app
 
-> **Deferred:** this is a proposed integration, not a Release feature. Ruru
+For guarded applications, use [authenticated application diagnostics](OPERATIONAL_STATUS_API.md#optional-application-diagnostics-v1).
+The Swift SDK can send a limited projection of `RuruStatusDocument` on the
+normal readiness report. That path needs no publicly accessible route.
+The rest of this guide covers a separate experimental HTTP monitor.
+
+> **Deferred:** HTTP monitor discovery is a proposed integration. Ruru
 > exposes it only behind a developer toggle in Debug builds while the work is
 > parked on the [roadmap](ROADMAP.md#2026-10-20--enhanced-monitoring-deferred).
 

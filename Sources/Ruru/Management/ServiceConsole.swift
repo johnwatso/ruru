@@ -30,7 +30,7 @@ extension WitnessAppModel {
         return Data(SHA256.hash(data: data + Data(state.rawValue.utf8))).web64
     }
 
-    func consoleNode(_ id: String, _ s: GuardedService) -> ConsoleService.Node {
+    func consoleNode(_ id: String, _ s: GuardedService, diagnosticsElapsed: Double? = nil) -> ConsoleService.Node {
         let cluster = s.clusterID
         let control = serviceControls[cluster]
         let status = candidateStatus[cluster]?[id]
@@ -92,6 +92,10 @@ extension WitnessAppModel {
         if let info, info.fresh, let power = info.powerSource, power != .unknown {
             node.power = power.rawValue.uppercased() + (info.batteryPercent.map { " · \($0)%" } ?? "")
         }
+        if let diagnosticsElapsed, let report {
+            let evidence = ApplicationEvidence(report: report, elapsed: diagnosticsElapsed)
+            if evidence.retained { node.diagnostics = evidence }
+        }
         return node
     }
 
@@ -101,14 +105,19 @@ extension WitnessAppModel {
         let lease = lease(for: cluster)
         let elapsed = consoleSample?.duration(to: .now) ?? .seconds(3600)
         let age = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        // Only a selected service needs the richer application detail. Overview
+        // and the alert detector consume the same ordinary readiness snapshot.
+        func selectedNode(_ id: String) -> ConsoleService.Node {
+            consoleNode(id, s, diagnosticsElapsed: summaryRevision == nil ? age : nil)
+        }
         let currentGrant = lease.map { $0.remainingSeconds <= 0 || $0.remainingSeconds > age } ?? true
         let active = state == .running && snapshot != nil && elapsed < .seconds(8) && !recovering(cluster) && currentGrant
         let remaining = max(0, Int(ceil((lease?.remainingSeconds ?? 0) - Double(elapsed.components.seconds))))
-        let owner = lease.flatMap { remaining > 0 && !$0.ownerNodeID.isEmpty ? consoleNode($0.ownerNodeID, s) : nil }
+        let owner = lease.flatMap { remaining > 0 && !$0.ownerNodeID.isEmpty ? selectedNode($0.ownerNodeID) : nil }
         let paired = pairedNodes[cluster] ?? []
         let pairedIDs = paired.map(\.nodeID)
         let priority = control?.priority ?? pairedIDs
-        let others = priority.filter { $0 != owner?.id }.map { consoleNode($0, s) }
+        let others = priority.filter { $0 != owner?.id }.map(selectedNode)
         var visible = pairedIDs
         for participant in participantObservations where participant.clusterID == cluster && participant.fresh {
             if !visible.contains(participant.nodeID) { visible.append(participant.nodeID) }
@@ -134,7 +143,7 @@ extension WitnessAppModel {
             preferred: priority.first.map { consoleNode($0, s).name } ?? "None", remaining: remaining,
             auto: control?.automaticFailover ?? false, failback: control?.automaticFailback ?? false,
             activity: "",
-            nodes: others + additional.map { consoleNode($0, s) },
+            nodes: others + additional.map(selectedNode),
             term: lease.map { String($0.term) } ?? "", duration: s.leaseSeconds)
         view.minimumReadyStandbys = s.minimumReadyStandbys
         if view.granted, let lease {

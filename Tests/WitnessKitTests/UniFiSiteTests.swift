@@ -233,18 +233,23 @@ final class UniFiSiteTests: XCTestCase {
 
     func testWebViewEscapesSiteDataAndDoesNotExposeConnectionSettings() async throws {
         let model = WitnessAppModel(preview: true)
-        var target = MonitorTarget(name: "Auckland", kind: .tcp, purpose: .internet)
+        // Configured labels must be escaped. Probe diagnostics are untrusted,
+        // even when they look like usable display text.
+        var target = MonitorTarget(name: "Mobile <network>", kind: .tcp, purpose: .internet)
         target.needsAttention = true
         target.uniFiSite = site
         try await model.saveMonitorTarget(target)
         var state = MonitorState()
-        state.record(.init(ok: true, detail: "Mobile <network>", uplink: .likelyCellular), failureThreshold: 3)
+        state.record(.init(ok: true, detail: "Private <diagnostic> https://example.invalid/?key=fixture", uplink: .likelyCellular), failureThreshold: 3)
         model.monitorStates[target.id] = state
         let html = model.monitorPage("Internet")
         XCTAssertEqual(model.checkDisplay(target), .degraded)
         XCTAssertFalse(html.contains("Review configuration on the Ruru Mac."))
         XCTAssertTrue(html.contains("Likely cellular"))
         XCTAssertTrue(html.contains("Mobile &lt;network&gt;"))
+        XCTAssertFalse(html.contains("Private"))
+        XCTAssertFalse(html.contains("diagnostic&gt;"))
+        XCTAssertFalse(html.contains("key=fixture"))
         XCTAssertFalse(html.contains("one:1"))
         XCTAssertFalse(html.contains("Mobile <network>"))
         try await model.removeMonitorTarget(id: target.id)

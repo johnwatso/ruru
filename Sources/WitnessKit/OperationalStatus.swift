@@ -51,6 +51,11 @@ public struct OperationalStatusObservation: Sendable, Equatable {
     public let components: [OperationalComponent]
     public let ageSeconds: Double
     public let fresh: Bool
+    /// Only validated metadata supplied with the current individual credential.
+    public internal(set) var diagnostics: RuruApplicationDiagnostics?
+    /// Receipt time comes from Ruru. Wall time is for display only.
+    public internal(set) var receivedAt: Date?
+    public internal(set) var receivedInstant: ContinuousClock.Instant?
 }
 
 /// Bounded, in-memory operational observations. They expire after restart or
@@ -63,7 +68,38 @@ public actor OperationalStatusRegistry {
     public static let maxComponents = 16
     private var authorization = WitnessAuthorization()
     private var tokens: [String: Data] = [:]
-    private struct Entry { let report: OperationalStatusReport; let at: Double }
+    private var nodeTokens: [String: [String: Data]] = [:]
+
+    private struct Entry {
+        let report: OperationalStatusReport
+        let at: Double
+        let receivedAt: Date
+        let receivedInstant: ContinuousClock.Instant
+        var diagnostics: RuruApplicationDiagnostics?
+
+        func observation(at now: Double, includeDetails: Bool) -> OperationalStatusObservation {
+            let age = max(0, now - at)
+            return OperationalStatusObservation(clusterID: report.clusterID, nodeID: report.nodeID,
+                nodeName: includeDetails ? WitnessNodeName.normalized(report.nodeName) : nil, state: report.state,
+                components: includeDetails ? report.components : [], ageSeconds: age, fresh: age < OperationalStatusRegistry.freshSeconds,
+                diagnostics: includeDetails ? diagnostics : nil, receivedAt: includeDetails ? receivedAt : nil,
+                receivedInstant: includeDetails ? receivedInstant : nil)
+        }
+    }
+
+    /// Preserve v1 semantics. Optional presentation metadata cannot turn a
+    /// valid base readiness report into a refusal or supply a different state.
+    private struct Envelope: Decodable {
+        let report: OperationalStatusReport
+        let diagnostics: RuruApplicationDiagnostics?
+        private enum Key: CodingKey { case diagnostics }
+
+        init(from decoder: Decoder) throws {
+            report = try OperationalStatusReport(from: decoder)
+            let values = try decoder.container(keyedBy: Key.self)
+            diagnostics = try? values.decode(RuruApplicationDiagnostics.self, forKey: .diagnostics)
+        }
+    }
     private var entries: [String: [String: Entry]] = [:]
     private let clock: @Sendable () -> Double
 
@@ -75,12 +111,22 @@ public actor OperationalStatusRegistry {
         self.clock = { ProcessInfo.processInfo.systemUptime }
         authorization = try WitnessAuthorization(services: services)
         tokens = Self.tokenHashes(services)
+        nodeTokens = Self.individualHashes(services)
     }
 
     public func configureServices(_ services: [WitnessServiceCredential]) throws {
         let updated = try WitnessAuthorization(services: services)
         let newTokens = Self.tokenHashes(services)
         entries = entries.filter { newTokens[$0.key] != nil && newTokens[$0.key] == tokens[$0.key] }
+        let updatedNodes = Self.individualHashes(services)
+        for (cluster, nodes) in entries {
+            for (node, entry) in nodes where entry.diagnostics != nil && nodeTokens[cluster]?[node] != updatedNodes[cluster]?[node] {
+                // A new installation can reuse an ID. Do not carry the prior
+                // installation's optional claims across this boundary.
+                entries[cluster]?[node]?.diagnostics = nil
+            }
+        }
+        nodeTokens = updatedNodes
         tokens = newTokens
         authorization = updated
     }
@@ -94,8 +140,10 @@ public actor OperationalStatusRegistry {
         }
         let cluster = identity.clusterID
         guard !request.body.isEmpty, request.body.count <= HTTPParser.maxBodyBytes,
-              let report = try? JSONDecoder().decode(OperationalStatusReport.self, from: request.body),
-              report.version == 1, report.clusterID == cluster,
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: request.body)
+        else { return .error("invalid_request", status: 400) }
+        let report = envelope.report
+        guard report.version == 1, report.clusterID == cluster,
               WitnessPrimaryPreference.validNodeID(report.nodeID),
               report.nodeName == nil || WitnessNodeName.normalized(report.nodeName) != nil,
               report.components.count <= Self.maxComponents,
@@ -110,19 +158,35 @@ public actor OperationalStatusRegistry {
         guard entries[cluster]?[report.nodeID] != nil || (entries[cluster]?.count ?? 0) < Self.maxNodesPerService else {
             return .error("participant_limit", status: 429)
         }
-        entries[cluster, default: [:]][report.nodeID] = Entry(report: report, at: now)
+        var entry = Entry(report: report, at: now, receivedAt: Date(), receivedInstant: .now)
+        if identity.nodeID == report.nodeID, !identity.usedPrevious, let metadata = envelope.diagnostics,
+           metadata.isValid(for: report.components.map { ($0.namespace, $0.id, $0.reasonCode) }) {
+            entry.diagnostics = metadata
+        }
+        entries[cluster, default: [:]][report.nodeID] = entry
         return LeaseReply(status: 200, body: Data(#"{"version":1,"accepted":true,"freshSeconds":45,"reportAfterSeconds":15}"#.utf8))
     }
 
     public func snapshot() -> [OperationalStatusObservation] {
         let now = clock()
         prune(at: now)
-        return entries.values.flatMap { $0.values }.map {
-            let age = max(0, now - $0.at)
-            return OperationalStatusObservation(clusterID: $0.report.clusterID, nodeID: $0.report.nodeID,
-                nodeName: WitnessNodeName.normalized($0.report.nodeName), state: $0.report.state,
-                components: $0.report.components, ageSeconds: age, fresh: age < Self.freshSeconds)
-        }.sorted { ($0.clusterID, $0.nodeID) < ($1.clusterID, $1.nodeID) }
+        return entries.values.flatMap { $0.values }.map { $0.observation(at: now, includeDetails: true) }
+            .sorted { ($0.clusterID, $0.nodeID) < ($1.clusterID, $1.nodeID) }
+    }
+
+    /// Service discovery only needs the base state and its age. Keep the
+    /// presentation payload and other services out of the standby calculation.
+    func readinessSnapshot(for cluster: String) -> [OperationalStatusObservation] {
+        let now = clock()
+        prune(at: now)
+        return entries[cluster]?.values.map { $0.observation(at: now, includeDetails: false) } ?? []
+    }
+
+    private static func individualHashes(_ services: [WitnessServiceCredential]) -> [String: [String: Data]] {
+        Dictionary(uniqueKeysWithValues: services.map { service in
+            let nodes = service.nodeTokens.map { ($0.nodeID, Data(SHA256.hash(data: Data($0.token.utf8)))) }
+            return (service.clusterID, Dictionary(uniqueKeysWithValues: nodes))
+        })
     }
 
     private static func tokenHashes(_ services: [WitnessServiceCredential]) -> [String: Data] {

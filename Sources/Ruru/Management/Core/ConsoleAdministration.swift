@@ -79,8 +79,9 @@ extension ConsoleAuthority {
         }
     }
 
-    /// Only the Mac can label an account. WebAuthn handles and roles stay bound to the member ID.
-    func renameMember(_ id: String, to input: String) throws {
+    /// Shared by Mac settings and an authenticated owner with Full management.
+    /// WebAuthn handles, passkeys, sessions and roles stay bound to the member ID.
+    func renameMember(_ id: String, to input: String, actor: String = "Ruru Mac") throws {
         sweep()
         guard enabled, !account.keys.isEmpty, account.handle(for: id) != nil else {
             throw ConsoleError.conflict
@@ -101,7 +102,7 @@ extension ConsoleAuthority {
         }
         let previous = account.name(for: id)
         try commit(draft)
-        record("Ruru Mac · Renamed \(previous) to \(name)")
+        record("\(actor) · Renamed \(previous) to \(name)")
     }
 
     func endSessions(_ id: String) {
@@ -120,12 +121,21 @@ extension ConsoleAuthority {
         sweep()
         guard enabled, member(session) == "owner" else { throw ConsoleError.denied }
         switch c.action {
+        case "adminRename":
+            guard fullManagement else { throw ConsoleError.denied }
+            guard c.fields.count == 1, let name = c.fields["name"] else { throw ConsoleError() }
+            guard account.handle(for: c.target) != nil, c.revision == account.name(for: c.target) else {
+                throw ConsoleError("This user changed. Refresh Users before renaming.", 409)
+            }
+            let actor = "WebUI · " + account.name(for: "owner") + " · " + String(c.id.uuidString.prefix(8))
+            try renameMember(c.target, to: name, actor: actor)
+            return .json(["message": "Display name saved."])
         case "adminInvite":
             let admins = account.admins ?? []
             guard fullManagement, inviteAdmin == nil, admins.count < 7 else {
                 throw ConsoleError.conflict
             }
-            guard c.fields.isEmpty else { throw ConsoleError("Set display names on the Ruru Mac.") }
+            guard c.fields.isEmpty else { throw ConsoleError("Rename the user after they finish registering.") }
             let used = Set(([account.name(for: "owner")] + admins.map(\.name)).map { $0.lowercased() })
             guard let name = (1...8).map({ "Admin \($0)" }).first(where: { !used.contains($0.lowercased()) })
             else { throw ConsoleError.conflict }

@@ -80,7 +80,7 @@ extension ConsoleAuthority {
             "WebUI · " + account.name(for: id)
             + (id == "owner" ? "" : " · Admin " + String(id.prefix(8))) + " · key "
             + session.key.prefix(8)
-        let membership = ["adminInvite", "adminCancel", "adminEnd", "adminRemove"]
+        let membership = ["adminInvite", "adminCancel", "adminEnd", "adminRemove", "adminRename"]
             .contains(command.action)
         if id != "owner"
             && (membership
@@ -88,6 +88,10 @@ extension ConsoleAuthority {
         {
             record(actor + " · " + command.action + " · denied")
             throw ConsoleError("Only the owner can do this.", 403)
+        }
+        if command.action == "adminRename" && !fullManagement {
+            record(actor + " · adminRename · denied")
+            throw ConsoleError("Renaming users requires Full management on the Ruru Mac.", 403)
         }
         guard !busy else { throw ConsoleError("An operation is still running. Check Activity.", 409) }
         guard executed[command.id] == nil else { throw ConsoleError.conflict }
@@ -126,11 +130,14 @@ extension ConsoleAuthority {
         let target = command.target.isEmpty ? "" : " · " + (person ?? "target \(ref)")
         let actionLabel = command.action.replacingOccurrences(
             of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
-        let entry = "\(actor) · \(actionLabel)\(target) · \(command.id.uuidString.prefix(8))"
+        let relation = command.action == "monitorLink"
+            ? " · \(command["operation"] == "unlink" ? "remove" : "add") monitor \(ConsoleAudit.reference(command["monitor"]))"
+            : ""
+        let entry = "\(actor) · \(actionLabel)\(target)\(relation) · \(command.id.uuidString.prefix(8))"
         do {
             var response = ConsoleReply()
             switch command.action {
-            case "adminInvite", "adminCancel", "adminEnd", "adminRemove":
+            case "adminInvite", "adminCancel", "adminEnd", "adminRemove", "adminRename":
                 response = try manage(command, session: sid)
                 if command.action == "adminInvite", let inviteAdmin {
                     record(actor + " · Invited admin · " + inviteAdmin.admin.name)

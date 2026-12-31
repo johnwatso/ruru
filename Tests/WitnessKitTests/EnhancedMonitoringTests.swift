@@ -120,6 +120,7 @@ final class MonitorStatusStateTests: XCTestCase {
         var state = MonitorState()
         state.record(result(1, .document(doc())), failureThreshold: 3)
         XCTAssertNil(state.history.last?.status, "History keeps results, not document copies")
+        XCTAssertEqual(state.history.last?.reportedState, .ready)
         XCTAssertEqual(state.statusDocument?.app.name, "A")
         XCTAssertTrue(state.statusDocumentIsCurrent)
 
@@ -128,10 +129,23 @@ final class MonitorStatusStateTests: XCTestCase {
         XCTAssertFalse(state.statusDocumentIsCurrent)
 
         state.record(result(3, .issue(.invalid)), failureThreshold: 3)
+        XCTAssertEqual(state.history.last?.reportedState, .unknown)
         XCTAssertEqual(state.statusIssue, .invalid)
         XCTAssertEqual(state.status, .up, "An invalid document never makes an answering server down")
         state.record(result(4, .document(doc())), failureThreshold: 3)
         XCTAssertNil(state.statusIssue)
+    }
+
+    func testHistoricalDegradationSurvivesWithoutRetainingTheDocument() throws {
+        var state = MonitorState()
+        state.record(result(1, .document(doc(state: .degraded))), failureThreshold: 3)
+        state.record(result(2, .document(doc())), failureThreshold: 3)
+        let old = try XCTUnwrap(state.history.first)
+        XCTAssertNil(old.status)
+        XCTAssertEqual(old.reportedState, .degraded)
+        XCTAssertEqual(MonitorMark(old, maintenance: false), .degraded)
+        XCTAssertEqual(MonitorMark(old, maintenance: true), .maintenance)
+        XCTAssertEqual(state.statusDocument?.state, .ready)
     }
 
     func testStateVersionAndRestartEvents() {
@@ -197,7 +211,7 @@ final class EnhancedMonitorProbeTests: XCTestCase {
             listener = try NWListener(using: .tcp, on: .any)
             listener.newConnectionHandler = { [weak self] connection in
                 connection.start(queue: .global())
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
                     let request = String(decoding: data ?? Data(), as: UTF8.self)
                     let line = request.components(separatedBy: "\r\n").first ?? ""
                     if let self { self.lock.lock(); self.lines.append(line); self.lock.unlock() }

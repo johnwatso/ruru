@@ -12,6 +12,57 @@ servers:
 security:
   - bearer: []
 paths:
+  /v1/operational-status/report:
+    post:
+      summary: Report participant readiness with optional display diagnostics
+      description: >
+        Discover operationalStatus v1. Requests are limited to 4096 bytes in total.
+        Paired clients discovering applicationDiagnostics v1 can include optional
+        metadata. Only a current matching node credential may supply it. Invalid
+        or unsupported metadata is ignored independently of the base report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, clusterID, nodeID, state, components]
+              properties:
+                version: { type: integer, const: 1 }
+                clusterID: { type: string }
+                nodeID: { type: string }
+                nodeName: { type: string }
+                state: { $ref: "#/components/schemas/OperationalState" }
+                components:
+                  type: array
+                  maxItems: 16
+                  items:
+                    type: object
+                    required: [namespace, id, state]
+                    properties:
+                      namespace: { type: string, pattern: "^[a-zA-Z0-9._-]{1,48}$" }
+                      id: { type: string, pattern: "^[a-zA-Z0-9._-]{1,64}$" }
+                      state: { $ref: "#/components/schemas/OperationalState" }
+                      reasonCode: { type: string, pattern: "^[a-zA-Z0-9._-]{1,64}$" }
+                diagnostics: { $ref: "#/components/schemas/ApplicationDiagnostics" }
+      responses:
+        "200":
+          description: Base readiness accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, accepted]
+                properties:
+                  version: { type: integer, const: 1 }
+                  accepted: { type: boolean, const: true }
+                  freshSeconds: { type: integer, const: 45 }
+                  reportAfterSeconds: { type: integer, const: 15 }
+        "400": { description: Invalid base report }
+        "401": { description: Unauthorized }
+        "403": { description: Credential cannot report for this node }
+        "413": { description: Request exceeds 4096 bytes }
+        "429": { description: Participant or request limit reached }
   /v1/operational-status/application-ready:
     post:
       summary: Record active application readiness for one lease term
@@ -401,6 +452,53 @@ components:
       description: Error
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   schemas:
+    OperationalState:
+      type: string
+      enum: [ready, synchronizing, outdated, degraded, unknown]
+    DiagnosticCode:
+      type: string
+      pattern: "^[a-z0-9._-]{1,48}$"
+    DiagnosticLabel:
+      type: string
+      minLength: 1
+      maxLength: 48
+      description: Up to six short non-sensitive words using letters, digits, spaces and hyphens.
+    ApplicationDiagnostics:
+      type: object
+      description: >
+        Display only. The app id must match every component namespace. Each
+        component requires one matching label. Metric IDs must be unique.
+      required: [version, app, labels, metrics]
+      properties:
+        version: { type: integer, const: 1 }
+        app:
+          type: object
+          required: [id, name]
+          properties:
+            id: { $ref: "#/components/schemas/DiagnosticCode" }
+            name: { $ref: "#/components/schemas/DiagnosticLabel" }
+        reasonCode: { $ref: "#/components/schemas/DiagnosticCode" }
+        labels:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            required: [id, name, dependency]
+            properties:
+              id: { $ref: "#/components/schemas/DiagnosticCode" }
+              name: { $ref: "#/components/schemas/DiagnosticLabel" }
+              dependency: { type: boolean }
+        metrics:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [id, name, value]
+            properties:
+              id: { $ref: "#/components/schemas/DiagnosticCode" }
+              name: { $ref: "#/components/schemas/DiagnosticLabel" }
+              value: { type: number, minimum: -1000000000000, maximum: 1000000000000 }
+              unit: { type: string, enum: ["count", "ms", "s", "%", "bytes", "MiB", "requests/s"] }
     Error:
       type: object
       required: [error]

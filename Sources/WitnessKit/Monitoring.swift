@@ -262,7 +262,9 @@ public struct MonitorResult: Equatable, Sendable {
     public let inconclusive: Bool
     /// Enhanced HTTP checks only: what the status document said, or why it
     /// could not be used. `MonitorState` keeps the latest one, not every copy.
-    public let status: MonitorStatusOutcome?
+    public private(set) var status: MonitorStatusOutcome?
+    /// Preserves a small, typed historical state without retaining remote documents.
+    public let reportedState: MonitorStatusDocument.State?
     public let uplink: UniFiUplink?
     public let siteReading: UniFiSiteReading?
 
@@ -272,12 +274,18 @@ public struct MonitorResult: Equatable, Sendable {
         self.uplink = uplink
         self.time = time; self.ok = ok && !inconclusive; self.latencyMilliseconds = latencyMilliseconds
         self.detail = detail; self.inconclusive = inconclusive; self.status = status
+        switch status {
+        case .document(let document): reportedState = document.state
+        case .issue: reportedState = .unknown
+        case nil: reportedState = nil
+        }
     }
 
     /// The same result without its status document, for retained history.
     var withoutStatus: MonitorResult {
-        status == nil ? self : MonitorResult(time: time, ok: ok, latencyMilliseconds: latencyMilliseconds, detail: detail,
-                                             inconclusive: inconclusive, uplink: uplink, siteReading: siteReading)
+        var copy = self
+        copy.status = nil
+        return copy
     }
 
     /// A confirmed failure: the check ran with working local conditions and failed.

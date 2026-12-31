@@ -173,6 +173,35 @@ if (try await client.describe()).supports("operationalStatus") {
 }
 ```
 
+### Optional application diagnostics
+
+A paired client can use the same report to label checks and include aggregate
+metrics. Discover support at setup and use the current individual credential.
+
+```swift
+let service = try await client.describe()
+let status = RuruStatusDocument(
+    app: .init(id: "app.jobs", name: "Job Worker"), state: .degraded,
+    components: [.init(id: "queue", name: "Job queue", state: .degraded,
+                       reasonCode: "queue_backlog"),
+                 .init(id: "storage", name: "Archive storage", state: .ready)],
+    metrics: [.init(id: "queued", name: "Queued jobs", value: 42, unit: "count")])
+if service.supports("operationalStatus") {
+    if service.supports("applicationDiagnostics") {
+        try await client.reportOperationalStatus(document: status, dependencies: ["storage"])
+    } else {
+        try await client.reportOperationalStatus(state: status.state, components: status.components.map {
+            .init(namespace: status.app.id, id: $0.id, state: $0.state, reasonCode: $0.reasonCode)
+        })
+    }
+}
+```
+
+Use only static display labels, machine codes and non-sensitive aggregates.
+The SDK omits links, build, version and uptime. It rejects invalid labels,
+unknown dependency IDs and reports over 4 KiB before sending. No HTTP status
+endpoint is needed. [Review the limits](../../Documentation/OPERATIONAL_STATUS_API.md#optional-application-diagnostics-v1).
+
 ## Displaying standby evidence
 
 Use the optional `standbyEvidence` on the result of `try await client.describe()`.
