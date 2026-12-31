@@ -32,6 +32,9 @@ No new transport, scheduler or distributed processing has been tested.
   scoped activity, observed history and linkable detail views. Incomplete samples
   cannot establish uptime. The owner with Full management can rename a user,
   including their own account, with passkey verification and an audit record.
+- Raised release qualification to 470 distinct WitnessKit and 28 RuruClient
+  tests. Added a regression for a missing result masked by a duplicate in
+  each test bundle. An earlier revision’s evidence cannot qualify this build.
 - [Local checks and screenshots](WEB_UI_ACCEPTANCE.md) cover 498 Xcode tests,
   20 installations, both appearances, Chromium, WebKit and a disposable passkey
   rehearsal. The [fixture guide](WEB_UI_FIXTURES.md) describes reproduction.

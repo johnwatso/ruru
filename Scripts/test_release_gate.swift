@@ -14,7 +14,8 @@ let progress = ["ChaosScenarioTests 24", "ChaosStorageTests 3", "ChaosLoadTests 
     let parts = $0.split(separator: " ")
     return "END \(parts[0]) 12:00:00 exit=0 passed=\(parts[1]) failed=0"
 }.joined(separator: "\n")
-let tests = [("WitnessKitTests", 444), ("RuruClientTests", 26)].map { suite, count in
+let bundles = [("WitnessKitTests", 470), ("RuruClientTests", 28)]
+let tests = bundles.map { suite, count in
     (0..<count).map { "Test Case '-[\(suite).Example test\($0)]' passed (0.010 seconds).\n" }.joined()
         + "Test Suite '\(suite).xctest' passed\n"
 }.joined() + "** TEST SUCCEEDED **\n"
@@ -61,6 +62,12 @@ try check()
 try put("complete", candidate)
 try put("tests.log", "** TEST SUCCEEDED **\n")
 try check()
+// Dropping one case and padding the log with a duplicate must fail each bundle.
+for (suite, count) in bundles {
+    let incomplete = tests.replacingOccurrences(of: "\(suite).Example test\(count - 1)]", with: "\(suite).Example test0]")
+    try put("tests.log", incomplete)
+    try check()
+}
 try put("tests.log", tests)
 try put("logs/progress.log", progress.replacingOccurrences(of: "passed=24", with: "passed=23"))
 try check()

@@ -61,7 +61,7 @@ let tests = read(directory.appendingPathComponent("tests.log"))
 let cases = tests.split(separator: "\n").filter { $0.hasPrefix("Test Case ") && $0.contains(" passed (") }
 guard tests.contains("** TEST SUCCEEDED **"), !tests.contains("** TEST FAILED **"),
       !tests.contains(" skipped ("), !tests.contains(" failed (") else { fail("Xcode tests did not pass.") }
-for (suite, minimum) in ["WitnessKitTests": 444, "RuruClientTests": 26] {
+for (suite, minimum) in ["WitnessKitTests": 470, "RuruClientTests": 28] {
     guard tests.contains("Test Suite '\(suite).xctest' passed"),
           Set(cases.filter { $0.hasPrefix("Test Case '-[\(suite).") }
             .map { $0.prefix(while: { $0 != "]" }) }).count >= minimum else {
