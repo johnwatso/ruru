@@ -3,12 +3,12 @@
     <channel>
         <title>Ruru</title>
         <item>
-            <title>0.4.1</title>
-            <pubDate>Fri, 18 Dec 2026 16:30:00 +1300</pubDate>
-            <sparkle:version>2026121816</sparkle:version>
-            <sparkle:shortVersionString>0.4.1</sparkle:shortVersionString>
+            <title>0.5.0</title>
+            <pubDate>Thu, 31 Dec 2026 16:51:19 +1300</pubDate>
+            <sparkle:version>2026123114</sparkle:version>
+            <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/johnwatso/ruru/releases/download/v0.4.1/Ruru-0.4.1.zip" length="79715089" type="application/octet-stream" sparkle:edSignature="Fr3NwzpCicQrsFF7B5DfDdIQQrIzgNjeIAG8258R9A+uiSM1j/eWEznyfWRBz31TMhjIoZD8saTGbBK4j2vhBg=="/>
+            <enclosure url="https://github.com/johnwatso/ruru/releases/download/v0.5.0/Ruru-0.5.0.zip" length="80334736" type="application/octet-stream" sparkle:edSignature="t1ao6mhfN56VwI6F+1bOXy23B8c0+ojnh3q7T2BURvHyb5A0y8rXc09GbJ97j5GdunJqfyRpFs2TehvnwctSDA=="/>
         </item>
     </channel>
 </rss>
