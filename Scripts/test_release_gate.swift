@@ -56,6 +56,40 @@ try put("logs/all-summaries.jsonl", hypothetical.replacingOccurrences(of: #""loc
 try check()
 try put("logs/all-summaries.jsonl", hypothetical)
 try check(true)
+// Prove that the portable record carries the same safety checks while excluding raw logs.
+let exported = directory.appendingPathComponent("report.json")
+let exportArgs = [directory.path, "fixture", "0", "0", "--export", exported.path]
+let importArgs = [exported.path, "fixture", "0", "0", "--report"]
+try put("tests.log", tests + "diagnostic-only-local-line\n")
+guard try run(binary.path, exportArgs) == 0, try run(binary.path, importArgs) == 0 else {
+    fatalError("Failed portable evidence round trip")
+}
+let publicReport = try String(contentsOf: exported, encoding: .utf8)
+guard !publicReport.contains("diagnostic-only-local-line"), !publicReport.contains("maxGap") else {
+    fatalError("Unrelated data in published record")
+}
+try put("report.json", publicReport.replacingOccurrences(of: #""localCommitRefusals" : 1"#, with: #""localCommitRefusals" : 0"#))
+guard try run(binary.path, importArgs) == 1 else { fatalError("Ignored a missing refusal") }
+try put("report.json", publicReport.replacingOccurrences(of: "fixture 0 0", with: "other 0 0"))
+guard try run(binary.path, importArgs) == 1 else { fatalError("Ignored mismatched source") }
+try put("tests.log", tests)
+
+// Only the publisher's verified, single-file child of the tested SHA may supply a report.
+let verifySource = directory.appendingPathComponent("verifySource")
+guard try run("/usr/bin/xcrun", ["swiftc", "Scripts/qualification_source.swift", "-o", verifySource.path]) == 0
+else { fatalError("Cannot compile proof source verifier") }
+let source = String(repeating: "1", count: 40)
+let child = String(repeating: "2", count: 40)
+let metadata = """
+{"sha":"\(child)","author":{"id":22411022},"committer":{"id":19864447},"commit":{"verification":{"verified":true,"reason":"valid"}},"parents":[{"sha":"\(source)"}],"files":[{"filename":"Documentation/Audit/Qualification/\(source).json","status":"added"}]}
+"""
+for (key, replacement) in [("", ""), ("22411022","1"), ("19864447","2"), ("true","false"),
+                           ("valid","unknown"), ("added","modified"), ("Qualification","Other"),
+                           (source,child), (child,"not-a-revision")] {
+    try put("metadata.json", key.isEmpty ? metadata : metadata.replacingOccurrences(of: key, with: replacement))
+    guard try run(verifySource.path, [directory.appendingPathComponent("metadata.json").path, source]) == (key.isEmpty ? 0 : 1)
+    else { fatalError("Unexpected source verification result for \(key)") }
+}
 try check(build: "1")
 try put("complete", "")
 try check()

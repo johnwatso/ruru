@@ -1,5 +1,20 @@
 # Release notes
 
+## 0.5.0
+
+- See services, protection, infrastructure and active incidents together. Overview adapts to setup, a single service, a fleet or monitoring alone.
+- Inspect an individual service's timeline, application reports, ownership and standby readiness. Link monitors to reveal possible shared connectivity incidents.
+- Distinguish stale reports, missing observations, distinct UniFi readings and destination-specific alert outcomes. Existing services keep their current standby policy until you set a target.
+- Sign in with the refreshed passkey window. The owner with Full management can rename users in the WebUI without replacing their passkeys.
+- Add optional, bounded application diagnostics to RuruClient. Existing applications and lease requests remain compatible. Delayed responses cannot restore retired sessions. A new local commit check lets a worker refuse work after expiry.
+
+### Upgrading
+
+Ruru (formerly SwiftMesh Witness) runs on Intel and Apple silicon with macOS 15 or later.
+[Back up DuckDB](Documentation/STORAGE.md) before the planned authority restart.
+Keep the previous app and settings. An outstanding grant can delay takeover during restart quarantine.
+There is no automatic SQLite migration. Replace legacy SQLite authorities offline with a new cluster configuration.
+
 ## 0.4.1
 
 - Separates service health from failover protection in the Mac console and WebUI. Inspect readiness checks, standby eligibility, node details and lease evidence before a switch.

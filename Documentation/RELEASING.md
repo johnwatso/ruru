@@ -92,7 +92,7 @@ installed it or preserved authority state.
 
    The release phases check the source revision, version, build, both test bundles, five completed chaos groups, 43 tests and all 85 scenario summaries. The current suite requires at least 470 distinct WitnessKit cases and 28 distinct RuruClient cases. Keep the minimum counts in `Scripts/release_gate.swift` and the fixture in `Scripts/test_release_gate.swift` current as coverage grows. Repeating a case cannot replace a missing case. The only expected delayed effects are the rejected suspension controls in scenario 16. A late acceptance, term reuse, ambiguous overlap, missing result or unmatched grant blocks qualification. The archived 26a example remains a regression fixture. The local worker now checks both the captured session and the installed grant after preparation, at commit. Declined attempts are retained as `commit_refused` in the participant journal and counted in `localCommitRefusals`. Scenario 26d suspends the only participant just before its second commit, requires a successful valid effect and requires refusal of the expired operation. The gate still rejects every late acceptance. Scenario 16 separately keeps the already-dispatched external receiver control, where the worker cannot stop delivery. Run `swift Scripts/test_release_gate.swift` to test rejection and acceptance using synthetic identities.
 
-   For a local universal build with ad hoc signing, use `RURU_VALIDATION_ONLY=YES` on the Xcode build command. Such a bundle has no receipt and cannot pass distribution validation. Archive builds require qualification. Keep evidence from a trusted clean runner outside the source tree. ShipHook must forward the qualification directory to Xcode, retain it for the final distribution check, and require a successful check before publishing. The repository cannot prevent an external publisher serving a previously built archive.
+   For a local universal build with ad hoc signing, use `RURU_VALIDATION_ONLY=YES` on the Xcode build command. Such a bundle has no receipt and cannot pass distribution validation. Archive builds require qualification. Keep evidence from a trusted clean runner outside the source tree. The build needs the qualification directory or the verified hosted archive handoff described below. Retain the original for final distribution validation. The repository cannot prevent an external publisher serving a previously built archive.
 
 3. Run `validate_release.swift` against the final app. Verify all bundled code, including `RuruAlerting.framework` and Sparkle helpers, has **x86_64 and arm64** slices and supports macOS **15.0**. Check the generated `ruru.icns` fallback and launch an isolated `--preview`.
 4. Run the fault-injection suite on an idle Mac. It runs only against temporary storage on 127.0.0.1, never against live services.
@@ -108,6 +108,23 @@ installed it or preserved authority state.
      boundary. Never promise exactly-once delivery to an external receiver.
    - Archive the new results beside the previous ones.
 5. Verify behaviour on the Intel Sequoia/OpenCore deployment Mac. Complete Primary loss, recovery, authority loss, restart quarantine, and network-partition drills with paired bots before describing that revision as deployment-validated.
+
+## Qualification on a separate ShipHook Mac
+
+The full run and raw logs stay on a trusted runner. Set `RURU_QUALIFICATION` for a local build and for final distribution validation. Never reuse a result after changing the commit, version or build. The release check still requires a clean checkout. Only ShipHook's generated `.shiphook/` and `release-artifacts/` directories have been added to the ignore list.
+
+For a hosted archive without a local evidence directory, export a public report after the full campaign succeeds. Supply the exact version and build from the qualified checkout. Use an output path outside the source tree.
+
+```sh
+MARKETING_VERSION=0.5.0 CURRENT_PROJECT_VERSION=2026123114 \
+  Scripts/qualify_release.sh --export "$RURU_QUALIFICATION" "$RURU_QUALIFICATION/public.json"
+```
+
+Review the exported data before publishing. It includes the candidate identity, allowlisted XCTest results, the five group results and typed safety counts. It excludes raw logs, paths and credentials. Keep the original evidence for final verification. Do not publish the original qualification folder.
+
+1. Create the branch `qualification-<full source SHA>` in johnwatso/ruru at the clean candidate. Use the repository owner's authenticated GitHub account and [createCommitOnBranch](https://github.blog/changelog/2021-09-13-a-simpler-api-for-authoring-commits/) with that expected head to add exactly one file, `Documentation/Audit/Qualification/<full source SHA>.json`. Keep that commit off the release branch. It records the evidence without changing the source being qualified.
+2. For an archive only, the pre-build and post-build phases query GitHub for the qualification branch. They require GitHub's verified signature verdict, the pinned owner ID, the owner or GitHub web interface as committer, the exact single parent and the expected added path. They download only that JSON at the verified immutable commit. No downloaded code runs. The same gate rechecks all required cases, results and identity fields. A failed lookup, rate limit, mismatched source, missing evidence or invalid local folder blocks the build. An explicit local path always takes precedence.
+3. ShipHook remains the only release signer and publisher. Verify the receipt in the downloaded app against the original completion record and run the distribution checks from the qualified checkout. A passing parser fixture or a validation-only build is insufficient.
 
 ## Isolated local preview
 

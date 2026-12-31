@@ -16,3 +16,6 @@ xcuserdata/
 *.dSYM/
 *.xcresult/
 /.artifacts/
+# ShipHook generates logs and archive products inside its checkout.
+/.shiphook/
+/release-artifacts/

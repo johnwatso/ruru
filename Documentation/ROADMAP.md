@@ -20,6 +20,12 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
+## 2026-12-31 — Ruru 0.5.0 release candidate
+
+- Included the adaptive dashboard, passkey sign-in changes, account names and reliability work in one candidate. Kept the lease protocol and existing standby defaults.
+- Added a [verified qualification handoff](RELEASING.md#qualification-on-a-separate-shiphook-mac) for an archive built on another Mac. The public report excludes private build logs. The same safety checks run on local and transported results. Fixture tests reject changed candidates, unexpected authors, unsigned evidence, wrong parents and expired work.
+- The earlier reliability revision passed 470 Xcode tests and all 43 fault tests. Dashboard development passed 498 Xcode tests. These cannot qualify this release. Keep exact-candidate results, Intel execution, signed distribution and live rollout outcomes in the separate release record.
+
 ## 2026-12-31 — WebUI sign-in
 
 - Centred the passkey action under the unframed Ruru owl. Softened the owl’s lavender shading and moved a larger orange shield closer to its right side. Ruru blinks at uneven intervals and stops while waiting for a passkey. The shield lifts on passkey focus or hover. Coloured pulses travel along the connection lines behind the owl. Reduce Motion keeps the artwork still.

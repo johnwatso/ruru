@@ -13,8 +13,8 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "0.4.1"
-    CURRENT_PROJECT_VERSION: "2026121816"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "2026123114"
   configs:
     Debug:
       ONLY_ACTIVE_ARCH: YES
@@ -92,7 +92,7 @@ targets:
             echo "Local validation only. This build is ineligible for distribution."
             exit 0
           fi
-          ./Scripts/qualify_release.sh --check "${RURU_QUALIFICATION:-}"
+          ./Scripts/qualify_release.sh --for-build
     postBuildScripts:
       - name: Record release qualification
         basedOnDependencyAnalysis: false
@@ -104,8 +104,7 @@ targets:
             exit 0
           fi
           cd "$SRCROOT"
-          ./Scripts/qualify_release.sh --check "${RURU_QUALIFICATION:-}"
-          cp "$RURU_QUALIFICATION/complete" "$RECORD"
+          ./Scripts/qualify_release.sh --for-build "$RECORD"
       - name: Sign bundled cloudflared
         basedOnDependencyAnalysis: false
         script: |
