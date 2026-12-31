@@ -8,7 +8,8 @@ extension ConsolePage {
           document.documentElement.dataset.theme=['light','dark'].includes(value)?value:'system';
           if($('#appearance'))$('#appearance').value=document.documentElement.dataset.theme;
         }
-        try{theme(localStorage.getItem('ruru.appearance'))}catch{theme('system')}
+        let consoleTheme='system';
+        try{consoleTheme=localStorage.getItem('ruru.appearance')||'system'}catch{}
         // Fragments carry opaque, stable locators for authenticated reads. Node identities,
         // drafts, filters and other interaction state remain in this tab only.
         function locationRoute(){
@@ -79,7 +80,7 @@ extension ConsolePage {
           const login=$('#login').content;
           app.replaceChildren(login.cloneNode(true));
           login.querySelector('#invitation').replaceChildren();
-          theme(document.documentElement.dataset.theme);checkInvitation();
+          theme('system');checkInvitation();
         }
         const encode=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
         const decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -257,7 +258,7 @@ extension ConsolePage {
               panel.hidden=false;$('#topology').hidden=true;heading=panel.querySelector('h1');
             }else{node='';tell('The node is no longer listed. Review the current topology.')}
           }
-          theme(document.documentElement.dataset.theme);
+          theme(consoleTheme);
           if(!force||restore){
             for(const el of app.querySelectorAll('details')){
               if(open.has(disclosureKey(el)))el.open=true;
@@ -416,11 +417,13 @@ extension ConsolePage {
         }
         async function run(fn,form){
           if(busy)return;
-          busy=true;app.inert=true; tell('Working…',0);
+          const signingIn=!!$('#signin');
+          busy=true;app.inert=true; tell(signingIn?'Waiting for your passkey…':'Working…',0);
           try{await fn()}
           catch(e){
             const message=e.name==='NotAllowedError'?'Passkey check cancelled or unavailable.':
-              e.name==='Error'?e.message:form?.dataset.action==='switch'?
+              e.name==='Error'?e.message:signingIn?'Could not connect to Ruru. Check your connection and try again.':
+              form?.dataset.action==='switch'?
                 'Handover outcome unknown. Verify lease ownership before retrying.':'Connection interrupted. Review Activity before retrying.';
             if(form?.isConnected){
               const error=document.createElement('p');
@@ -491,6 +494,8 @@ extension ConsolePage {
               if(result.digits)show('Compare '+result.digits,'Confirm these digits on the previous WebUI address, then sign in here.');
               else tell('Passkey created. Sign in with your new passkey.',10000);
             }else await refresh();
+          }).then(()=>{
+            if(!box.open)(b.isConnected?b:$('#signin'))?.focus();
           });
         });
         document.addEventListener('submit',async e=>{
@@ -556,8 +561,9 @@ extension ConsolePage {
         document.addEventListener('change',e=>{
           if(e.target.id==='range')applyRange();
           if(e.target.id==='appearance'){
-            theme(e.target.value);
-            try{localStorage.setItem('ruru.appearance',e.target.value)}catch{}
+            consoleTheme=e.target.value;
+            theme(consoleTheme);
+            try{localStorage.setItem('ruru.appearance',consoleTheme)}catch{}
           }
         });
         window.addEventListener('offline',()=>{disconnected=true;stale()});

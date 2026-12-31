@@ -49,7 +49,7 @@ extension ConsolePage {
         aside{position:fixed;inset:0 auto 0 0;width:var(--side);padding:1.4rem 1rem 1rem;background:var(--paper);border-right:1px solid var(--line);overflow:auto;display:flex;flex-direction:column;gap:1.3rem}
         .brand{font-weight:780;font-size:1.68rem;letter-spacing:-.055em;color:var(--ink)}
         aside .brand{padding-left:.6rem}.brand-dot{color:var(--accent)}
-        .brand img,.welcome img{background:var(--brand);border-radius:28%;width:2.55rem;aspect-ratio:1;padding:.23rem;object-fit:contain}
+        .brand img{background:var(--brand);border-radius:28%;width:2.55rem;aspect-ratio:1;padding:.23rem;object-fit:contain}
         .navGroup+.navGroup{margin-top:1.4rem}
         nav button:has(.incidentCount){position:relative}
         .incidentCount{margin-left:auto;line-height:1.55;min-width:1.55em;padding-inline:.4em;border-radius:1rem;color:var(--bad);background:color-mix(in srgb,var(--bad) 11%,var(--paper));font-size:.76rem;font-weight:var(--heavy)}
@@ -185,11 +185,8 @@ extension ConsolePage {
         :is(details,section)>form+form,section>p+form,section>form+details{margin-top:1rem}
         :is(details,section)>form:has(label)+form,:is(details,section)>form+form:has(label),form[data-action=restore]{padding-top:1rem;border-top:1px solid var(--line)}
         form.edited>button[type=submit]:last-child{border-color:var(--accent)}
-        .welcome,.loading{min-height:100svh;display:grid;place-items:center;padding:1rem;text-align:center}
-        .welcome section{width:min(25rem,100%);padding:2.4rem 1.7rem;box-shadow:0 10px 40px #19224f0c}
-        .welcome img{width:4rem;margin-bottom:.6rem}.welcome .primary{width:100%;margin:1.2rem 0;min-height:3rem}
-        .welcome details{text-align:left}.welcome .appearance{border-top:1px solid var(--line);padding-top:1rem;margin-top:1rem}
-        .loading{place-content:center;gap:1rem}.loading:after{content:"";height:6rem;width:min(22rem,86vw);background:var(--line);border-radius:var(--radius)}
+        .loading{min-height:100svh;display:grid;place-items:center;padding:1rem;text-align:center;place-content:center;gap:1rem}
+        .loading:after{content:"";height:6rem;width:min(22rem,86vw);background:var(--line);border-radius:var(--radius)}
         dialog{color:var(--ink);width:min(27rem,94vw);max-height:88dvh;overflow:auto;margin:auto}
         dialog::backdrop{background:#0d102488}dialog p,code{white-space:pre-wrap;margin:1rem 0}
         code{display:block;background:var(--in);padding:.9rem;border-radius:var(--small);user-select:all}
@@ -527,6 +524,132 @@ extension ConsolePage {
           .moment[open] .provenance{animation:reveal .18s cubic-bezier(.18,.8,.15,1)}
           @keyframes reveal{from{opacity:.3;transform:translateY(-.25rem)}}
         }
+        \(loginStyles)
         @media(prefers-reduced-motion:reduce){:root{--speed:0ms}}
+        """
+
+    private static let loginStyles = """
+        .welcome{
+          position:relative;display:grid;place-items:center;min-height:100dvh;overflow:clip;text-align:center;
+          padding:calc(5rem + env(safe-area-inset-top)) max(1.25rem,env(safe-area-inset-right))
+                  calc(5rem + env(safe-area-inset-bottom)) max(1.25rem,env(safe-area-inset-left));
+          background:light-dark(#fdfdff,#101019)
+        }
+        .signInPanel{width:100%;isolation:isolate}
+        .loginArt{
+          position:relative;display:grid;place-items:center;pointer-events:none;
+          font-size:min(3.6vw,1rem);height:10em;margin:0 auto 2.1em
+        }
+        .loginOwl{
+          width:11.25em;height:auto;stroke:none;filter:drop-shadow(0 7px 7px #43229324)
+        }
+        .loginOwl .lucide-shield-check{
+          transform-origin:12px 12px;transform:rotate(6deg);filter:drop-shadow(0 1px .8px #49166545)
+        }
+        .loginConnections{
+          position:absolute;z-index:-1;width:clamp(64rem,108vw,115rem);height:auto;stroke:none;
+          --wire:light-dark(#dedfeb,#303044);
+          mask-image:linear-gradient(90deg,transparent,#000 19%,#000 81%,transparent)
+        }
+        .loginConnections .wire{stroke:var(--wire);stroke-width:1.45}
+        .loginConnections .socket{fill:light-dark(#fdfdff,#191927);stroke:var(--wire);stroke-width:1.5}
+        .leftWires>g:nth-child(1){color:#a15af5;--timing:7.4s -.8s}
+        .leftWires>g:nth-child(2){color:#8060f0;--timing:10.6s -4s}
+        .leftWires>g:nth-child(3){color:#667aff;--timing:9.6s -2.3s}
+        .leftWires>g:nth-child(4){color:#539afe;--timing:8.4s -6.6s}
+        .leftWires>g:nth-child(5){color:#4dc0ea;--timing:7.7s -4.2s}
+        .rightWires>g:nth-child(1){color:#ffad4d;--timing:7.5s -3.8s}
+        .rightWires>g:nth-child(2){color:#ff885c;--timing:9s -2.1s}
+        .rightWires>g:nth-child(3){color:#fe6c91;--timing:9.3s -6.2s}
+        .rightWires>g:nth-child(4){color:#d364ea;--timing:10.2s -.8s}
+        .rightWires>g:nth-child(5){color:#9a67f7;--timing:8.6s -5.6s}
+        .loginConnections .pulse use{stroke:currentColor;opacity:0}
+        .loginConnections .trail{stroke-dasharray:14 130;--offset:0px;--alpha:.2}
+        .loginConnections .beam{stroke-dasharray:7 130;--offset:7px;--alpha:.65}
+        .loginConnections .tip{stroke-width:5;stroke-dasharray:.02 130;--offset:14px;--alpha:1}
+        .welcome h1{font-size:2.85rem;font-weight:660;line-height:1.12;letter-spacing:-.03em;text-wrap:balance}
+        .signInPanel>p{font-size:1.1rem;margin:.68rem 0 1.9rem}
+        .signInActions{width:min(100%,20rem);margin:auto}
+        .signInActions button{width:100%;min-height:3.25rem;font-size:1rem;border-radius:.88rem}
+        #signin{
+          background:linear-gradient(#fff3,transparent 52%,#1c0a551a),var(--brand);
+          border-color:#5432be;box-shadow:inset 0 1px 1px #ffffff85,0 2px 0 #4623aa,0 8px 16px -7px #5431bc82;
+          gap:.6rem;text-shadow:0 1px 2px #2f156c77;transition:transform var(--speed),filter var(--speed)
+        }
+        #signin svg{width:1.55rem;height:1.55rem}
+        #signin svg g{display:none}
+        #signin:active{filter:brightness(.93)}
+        #invitation details{margin-top:.8rem;text-align:left}
+        #invitation summary{
+          display:flex;align-items:center;justify-content:center;gap:.3rem;min-height:2.75rem;list-style:none;
+          font-weight:var(--heavy);color:var(--accent);border-radius:var(--small)
+        }
+        #invitation summary::-webkit-details-marker{display:none}
+        #invitation summary svg{width:1rem;height:1rem;transition:transform var(--speed)}
+        #invitation details[open] summary{margin-bottom:.3rem}
+        #invitation details[open] summary svg{transform:rotate(180deg)}
+        #invitation label{gap:.5rem}
+        #invitation input{min-height:3rem}
+        #app:has(.welcome) + #notice:not(:empty){bottom:calc(1rem + env(safe-area-inset-bottom));text-align:center}
+        @media(max-width:46rem){.loginConnections{width:56rem}}
+        @media(max-width:35rem){
+          .loginConnections{width:155vw;height:70vw;transform:translateY(-.95em)}
+          .loginConnections circle{transform:scaleY(.78)}
+          .loginConnections .socket{r:10px}
+          .loginConnections .socket+circle{r:5px}
+          .loginConnections .wire{stroke-width:2}
+          .loginConnections .tip{stroke-width:7}
+          .welcome h1{font-size:2rem}
+          .signInPanel>p{font-size:1rem}
+        }
+        @media(max-height:35rem){
+          .welcome{padding-block:calc(3rem + env(safe-area-inset-top)) calc(1.5rem + env(safe-area-inset-bottom))}
+          .loginArt{font-size:.52rem;margin-bottom:1.65em}
+          .loginConnections{width:min(155vw,53rem);height:auto;transform:none}
+          .loginConnections circle{transform:none}
+          .welcome h1{font-size:1.85rem}
+          .signInPanel>p{margin:.4rem 0 1rem}
+          #invitation details{margin-top:.4rem}
+          #app:has(.welcome) + #notice:not(:empty){
+            top:calc(.5rem + env(safe-area-inset-top));bottom:auto;padding:.55rem .8rem
+          }
+        }
+        @media(forced-colors:active){.loginConnections{display:none}.loginOwl{forced-color-adjust:none}}
+        @media(hover:hover){
+          #signin:hover:not(:active){filter:brightness(1.06)}
+          #invitation summary:hover{text-decoration:none}
+        }
+        @media(prefers-reduced-motion:no-preference){
+          .loginConnections .pulse use{animation:loginPulse var(--timing) cubic-bezier(.25,0,.5,1) infinite}
+          @keyframes loginPulse{
+            0%{opacity:0;stroke-dashoffset:calc(16px - var(--offset))}
+            9%{opacity:var(--alpha)}
+            48%{opacity:var(--alpha);stroke-dashoffset:calc(-94px - var(--offset))}
+            54%,100%{opacity:0;stroke-dashoffset:calc(-110px - var(--offset))}
+          }
+          #signin:active{transform:translateY(2px)}
+          #signin svg{transition:transform .42s cubic-bezier(.2,1.3,.35,1)}
+          #signin:is(:hover,:focus-visible) svg{transform:scale(1.12)}
+          #signin:is(:hover,:focus-visible) svg>path{opacity:.28;transition:opacity .14s}
+          #signin:is(:hover,:focus-visible) svg g{display:inline}
+          #signin:is(:hover,:focus-visible) svg g path{
+            stroke-dasharray:var(--length) 36px;
+            animation:traceRidge .62s ease-in-out var(--delay) backwards
+          }
+          #signin svg g path:nth-child(1){--length:10px;--delay:.08s}
+          #signin svg g path:nth-child(2){--length:16px;--delay:.21s}
+          #signin svg g path:nth-child(3){--length:26px;--delay:.34s}
+          @keyframes traceRidge{from{stroke-dashoffset:calc(var(--length) + 1px)}to{stroke-dashoffset:0}}
+          #app:not([inert]) .owlEyes{
+            transform-box:fill-box;transform-origin:50% 58%;animation:owlBlink 24s ease-in-out infinite
+          }
+          @keyframes owlBlink{
+            0%,12%,13%,39%,40%,56%,57%,86%,87%,100%{transform:scaleY(1)}
+            12.35%,12.5%,39.35%,39.5%,56.35%,56.5%,86.35%,86.5%{transform:scaleY(.12)}
+          }
+          .loginOwl .lucide-shield-check{transition:transform .32s cubic-bezier(.2,1.3,.35,1)}
+          .welcome:has(#signin:is(:hover,:focus-visible)) .lucide-shield-check{transform:translateY(-1.5px)}
+          #app[inert] .loginConnections .pulse use{animation-play-state:paused}
+        }
         """
 }

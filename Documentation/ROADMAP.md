@@ -20,6 +20,15 @@ optional throughout. This planning update changes no runtime behaviour and
 does not relax the [v1 scope gate](ARCHITECTURE.md#v1-scope-and-feature-gate).
 No new transport, scheduler or distributed processing has been tested.
 
+## 2026-12-31 — WebUI sign-in
+
+- Centred the passkey action under the unframed Ruru owl. Softened the owl’s lavender shading and moved a larger orange shield closer to its right side. Ruru blinks at uneven intervals and stops while waiting for a passkey. The shield lifts on passkey focus or hover. Coloured pulses travel along the connection lines behind the owl. Reduce Motion keeps the artwork still.
+- Removed the sign-in button’s grid texture. The larger Lucide fingerprint traces from the centre out over 0.96 seconds on hover or keyboard focus. Reduce Motion keeps the full fingerprint visible.
+- Sign-in follows the system appearance, including live changes. The console applies the saved Settings preference after sign-in. Removed the appearance picker and troubleshooting disclosure from sign-in. Invitation setup appears only while an invitation is available.
+- Reused the vector layers from `ruru.icon` and Lucide 0.469.0 Shield Check. Removed the separate key and app tiles. The login page uses bundled assets and the existing passkey and invitation routes.
+- Added browser checks for shield placement, system appearance changes, saved console preferences, reduced motion, narrow and landscape screens, the default sign-in controls and focus after a rejected sign-in. Checked the updated artwork in eight layouts each in Chromium and WebKit.
+- The Debug build and all 24 console view and management tests passed. Chromium and WebKit passed the desktop and mobile interaction checks. Automated accessibility checks found no violations in the tested login states. A virtual authenticator completed registration, sign-in and sign-out on loopback. Physical devices, hardware passkeys and VoiceOver remain unverified.
+
 ## 2026-12-31 — Adaptive WebUI and account names
 
 - Overview reflects the whole installation, including setup and monitoring alone.

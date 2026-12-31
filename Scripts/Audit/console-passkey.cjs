@@ -29,7 +29,9 @@ async function rehearsal(folder) {
     await page.fill('#token',code);
     await page.click('#register');
     await page.getByText(/Passkey created/).waitFor();
-    await page.click('#signin');
+    assert.equal(await page.locator('#register').count(),0);
+    await page.waitForSelector('#signin:focus');
+    await page.keyboard.press('Enter');
     await page.click('.bottom [data-page=More]');
     await page.click('.more [data-page=Users]');
     const editor=page.locator('.person').filter({has:page.locator('[data-target=owner]')});
@@ -77,6 +79,7 @@ async function rehearsal(folder) {
     await page.click('.bottom [data-page=More]');
     await page.click('#content [data-action=logout] button');
     await page.waitForSelector('#signin');
+    assert.equal(await page.locator('#register').count(),0);
     assert.deepEqual(errors,[]);
     fs.writeFileSync(folder+'/done','');
     console.log('Backup and sign-out passed');

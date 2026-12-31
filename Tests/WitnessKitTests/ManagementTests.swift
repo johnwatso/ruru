@@ -105,7 +105,7 @@ final class ManagementTests: XCTestCase {
         XCTAssertFalse(text.contains("SwiftBot"))
         XCTAssertTrue(text.contains(ConsolePage.wordmark))
         XCTAssertTrue(ConsolePage.brand.contains(ConsolePage.wordmark))
-        XCTAssertTrue(text.contains(ConsolePage.passkeyIcon + " Sign in with passkey"))
+        XCTAssertTrue(text.contains(ConsolePage.signInIcon + " Sign in with passkey"))
         XCTAssertTrue(text.contains("frame-ancestors 'none'"))
         XCTAssertEqual(ConsolePage.asset("/view").status, 404)
         XCTAssertEqual(ConsolePage.asset("/v1/health").status, 404)

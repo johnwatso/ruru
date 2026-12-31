@@ -353,11 +353,64 @@ async function run(browser) {
         await page.screenshot({path:dir+'/'+fixture+'-tablet.png',fullPage:true});
       }
     }
+    const colorScheme = () => page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme);
+    await page.emulateMedia({colorScheme:'dark'});
     await visit('Settings');
     await page.selectOption('#appearance','light');
+    assert.equal(await colorScheme(),'light');
     await visit('Login');
+    assert.equal(await page.locator('#appearance').count(),0);
+    assert.equal(await colorScheme(),'dark');
+    await page.emulateMedia({colorScheme:'light'});
+    assert.equal(await colorScheme(),'light');
+    await page.emulateMedia({colorScheme:'dark'});
+    assert.equal(await colorScheme(),'dark');
+    assert.equal(await page.locator('#register').count(),0);
+    const signIn = page.getByRole('button',{name:'Sign in with passkey'});
+    assert.equal(await page.locator('.welcome details').count(),0);
+    const loginMotion = () => page.locator('.loginConnections').evaluate(art => art.getAnimations({subtree:true}).length);
+    const blinking = () => page.locator('.owlEyes').evaluate(eyes =>
+      eyes.getAnimations().some(a => a.animationName === 'owlBlink'));
+    const fingerprintMotion = () => signIn.locator('svg').evaluate(icon => icon.getAnimations({subtree:true})
+      .filter(a => a.animationName === 'traceRidge').map(a => a.effect.getTiming().iterations));
+    await signIn.hover();
+    assert.equal(await loginMotion(),0);
+    assert.equal(await blinking(),false);
+    assert.deepEqual(await fingerprintMotion(),[]);
+    await page.mouse.move(1,1);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    assert.ok(await loginMotion() > 0);
+    assert.equal(await blinking(),true);
+    assert.deepEqual(await fingerprintMotion(),[]);
+    await signIn.hover();
+    assert.deepEqual(await fingerprintMotion(),[1,1,1]);
+    await page.mouse.move(1,1);
+    assert.deepEqual(await fingerprintMotion(),[]);
+    await signIn.hover();
+    assert.deepEqual(await fingerprintMotion(),[1,1,1]);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await loginMotion(),0);
+    assert.equal(await blinking(),false);
+    assert.deepEqual(await fingerprintMotion(),[]);
+    for (const [width,height] of [[320,568],[740,360],[568,320]]) {
+      await page.setViewportSize({width,height});
+      const bounds = await signIn.boundingBox();
+      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= height);
+      const bird = await page.locator('.loginOwl').boundingBox();
+      const shield = await page.locator('.loginOwl .lucide-shield-check').boundingBox();
+      assert.ok(bird && shield && shield.x > bird.x + bird.width / 2 && shield.y + shield.height < bounds.y);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.route('**/login',route=>route.fulfill({status:429,json:{error:'Please wait a minute before trying again.'}}));
+    await signIn.press('Enter');
+    await page.getByRole('status').filter({hasText:'Please wait a minute'}).waitFor();
+    const notice = await page.locator('#notice').boundingBox();
+    const owl = await page.locator('.loginOwl').boundingBox();
+    assert.ok(notice && owl && notice.y + notice.height <= owl.y);
+    assert.ok(await signIn.evaluate(button=>button===document.activeElement));
+    await visit('Settings');
     assert.equal(await page.inputValue('#appearance'),'light');
-    await page.selectOption('#appearance','system');
+    assert.equal(await colorScheme(),'light');
     console.log('Interactions passed');
   }
   console.log('Checked', widths, JSON.stringify(problems));

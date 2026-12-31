@@ -69,6 +69,6 @@ and swift-log-LICENSE.txt. SwiftCBOR is distributed under the Unlicense.
 See SwiftCBOR-LICENSE.txt. ManagementSwiftBot.png uses the SwiftBot artwork
 covered by the SwiftBot notice above.
 
-The passkey fingerprint uses the Lucide 0.469.0 fingerprint paths from
-SwiftBot’s bundled icon set (https://github.com/lucide-icons/lucide).
+The console uses the fingerprint, shield-check and rotate-cw
+icons from Lucide 0.469.0 (https://github.com/lucide-icons/lucide).
 See Lucide-LICENSE.txt for the ISC notice.
